@@ -1,4 +1,5 @@
 """Tests of .claude/hooks/usage_guard.py with a stand-in for the `claude` command."""
+import importlib.util
 import json
 import os
 import subprocess
@@ -154,6 +155,32 @@ class UsageGuardTest(unittest.TestCase):
         with ThreadPoolExecutor(8) as pool:
             results = list(pool.map(lambda _: self.run_hook().returncode, range(8)))
         self.assertEqual((results, self.calls()), ([0] * 8, 1))
+
+    def test_calls_that_wait_for_a_hanging_question_are_denied_in_time(self):
+        (self.folder / "claude").write_text("#!/bin/sh\nexec sleep 30\n")
+        # The real waits are 40 seconds each; here they are 2, so every call must be denied after about 4.
+        code = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('guard', sys.argv[1]); "
+                "guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard); "
+                "guard.PROBE_TIMEOUT = guard.LOCK_TIMEOUT = 2; sys.exit(guard.main())")
+
+        def call(_):
+            start = time.monotonic()
+            result = subprocess.run([sys.executable, "-c", code, str(HOOK)], input='{"tool_name":"Read"}',
+                                    capture_output=True, text=True, env=self.env)
+            return result.returncode, time.monotonic() - start
+
+        with ThreadPoolExecutor(5) as pool:
+            results = list(pool.map(call, range(5)))
+        self.assertEqual([code for code, _ in results], [2] * 5)
+        self.assertLess(max(seconds for _, seconds in results), 6)
+
+    def test_both_waits_together_are_shorter_than_the_timeout_of_the_hook(self):
+        spec = importlib.util.spec_from_file_location("guard", HOOK)
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        hooks = json.loads((ROOT / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
+        timeout = next(item["hooks"][0]["timeout"] for item in hooks if "usage_guard" in item["hooks"][0]["command"])
+        self.assertLessEqual(guard.LOCK_TIMEOUT + guard.PROBE_TIMEOUT + 5, timeout)
 
     def test_the_hook_is_installed_for_every_tool_with_enough_time(self):
         hooks = json.loads((ROOT / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]

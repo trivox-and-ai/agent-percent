@@ -8,6 +8,9 @@ description: Finish a built ticket - review and test by two separate agents, a r
 Runs after the build of `<KEY>` is committed on its branch with a build record. The session that built the ticket
 runs these steps but never writes a verdict, a test result or the retro itself.
 
+Every commit on the branch holds only this ticket's work and records. Other tickets and decisions that travel along
+get a commit of their own.
+
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Commit, push, open the pull request.
 2. **Review and test**, at the same time, on the same commit. Record paths are `runs/<KEY>/NN-review.md` and
    `runs/<KEY>/NN-test.md`, `NN` being the next free two-digit numbers. Do not describe the change to either agent.
@@ -24,7 +27,6 @@ runs these steps but never writes a verdict, a test result or the retro itself.
 
    They agree when the review says `merge` and the test says `pass`. Otherwise:
    - `change` or `fail`: fix what they found, add a build record, commit, and repeat this step with **new** agents.
-     A fix commit holds only the fix and the records of this ticket.
      After the third round without agreement, stop and bring the ticket to the maintainer.
    - `park`: stop and bring the ticket to the maintainer.
 
@@ -37,8 +39,8 @@ runs these steps but never writes a verdict, a test result or the retro itself.
      none, create one with `tools/board.py new`.
    - `maintainer`: write `admin/requests/<date>-<slug>.md`. Never apply it.
 
-   Make all changes to anything but records together, commit them and repeat step 2 once, not the retro. The board tool checks
-   this: a review and a test count only for the code they saw.
+   Make all changes to anything but records together, commit them and repeat step 2 once, not the retro. The board
+   tool checks this: a review and a test count only for the code they saw.
 5. **Close.** Tick the items that only the retro and its settled proposals could prove. Then
    `python3 tools/board.py move <KEY> done`. Validate the board, commit, push, wait for CI to be green.
 6. **Merge without asking**, when `python3 tools/board.py ready <KEY>` agrees, the pushed commit is the one it names

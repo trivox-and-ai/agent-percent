@@ -1,0 +1,23 @@
+......EF........
+======================================================================
+ERROR: test_both_waits_together_are_shorter_than_the_timeout_of_the_hook (test_usage_guard.UsageGuardTest.test_both_waits_together_are_shorter_than_the_timeout_of_the_hook)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 183, in test_both_waits_together_are_shorter_than_the_timeout_of_the_hook
+    self.assertLessEqual(guard.LOCK_TIMEOUT + guard.PROBE_TIMEOUT + 5, timeout)
+                         ^^^^^^^^^^^^^^^^^^
+AttributeError: module 'guard' has no attribute 'LOCK_TIMEOUT'. Did you mean: 'PROBE_TIMEOUT'?
+
+======================================================================
+FAIL: test_calls_that_wait_for_a_hanging_question_are_denied_in_time (test_usage_guard.UsageGuardTest.test_calls_that_wait_for_a_hanging_question_are_denied_in_time)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 175, in test_calls_that_wait_for_a_hanging_question_are_denied_in_time
+    self.assertLess(max(seconds for _, seconds in results), 6)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 10.095172650006134 not less than 6
+
+----------------------------------------------------------------------
+Ran 16 tests in 12.125s
+
+FAILED (failures=1, errors=1)

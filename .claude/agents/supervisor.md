@@ -25,7 +25,8 @@ short assessment of each stage that ran and a table of at most five proposals, t
 
 - **Kind:** `fix` (wording, a clarification, a tighter gate, a new check, any other small change that can be made
   now), `ticket` (too big to fix now; name the open ticket it belongs to, and propose a new one only when no open
-  ticket is really about it) or `maintainer` (a new rule or stage, a changed owner, anything that loosens a rule, guard or gate).
+  ticket is really about it) or `maintainer` (a new rule or stage, a changed owner, anything that loosens a rule,
+  guard or gate).
 - **Outcome:** leave it empty; the session fills it in.
 
 Each proposal names the file and the exact change. No evidence, no proposal. Zero proposals is a valid retro:

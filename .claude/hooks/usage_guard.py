@@ -7,7 +7,8 @@ limits are. Exit code 2 denies the tool call. When usage cannot be read the call
 
 What it does not stop: a tool call that is already running, an answer that uses no tool, sessions outside this
 repository or started without its settings, and somebody who gets around it on purpose: by changing this file, its
-settings or its memory, or by hiding a switch in a script. Use between two questions is seen up to five minutes late.
+settings or its memory, or by hiding a switch in a script or splitting its name. Use between two
+questions is seen up to five minutes late.
 
 Each question is noted with its cost in usage-log.jsonl beside the memory, in the user's cache directory.
 
@@ -26,7 +27,9 @@ from pathlib import Path
 
 LIMIT = 80.0
 MAX_AGE = 300
-PROBE_TIMEOUT = 40  # below the timeout of the hook in settings.json: a hook that times out denies nothing
+# Both waits together stay below the timeout of the hook in settings.json: a hook that times out denies nothing.
+LOCK_TIMEOUT = 40
+PROBE_TIMEOUT = 40
 SWITCHES = ("AGENT_PERCENT_USAGE_OVERRIDE", "AGENT_PERCENT_PROBE")
 WINDOWS = {"five_hour": "5-hour", "seven_day": "weekly"}
 PROBE = ["claude", "-p", "Reply with: ok", "--model", "haiku", "--max-turns", "1", "--output-format", "stream-json",
@@ -70,12 +73,23 @@ def over(state, now):
             if used >= limit() and reset > now]
 
 
+def wait_for(lock):
+    end = time.monotonic() + LOCK_TIMEOUT
+    while True:
+        try:
+            return fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() > end:
+                raise TimeoutError from None
+            time.sleep(0.1)
+
+
 def current(folder):
     """The last known usage, asked for again when it is too old or a window was reset since."""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "usage.json"
     with open(folder / "usage.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # one session asks, the others wait for its answer
+        wait_for(lock)  # one session asks, the others wait for its answer
         now = time.time()
         try:
             state = json.loads(path.read_text())
