@@ -12,7 +12,7 @@ ended: 2026-12-14
 
 ## Summary
 
-Reviewed commit 8e2d99c on `agent/AP-11-review-and-retro` against `main`. Every Definition-of-Done item is proven,
+Reviewed commit 70744bc on `agent/AP-11-review-and-retro` against `main`. Every Definition-of-Done item is proven,
 except the last, which can only be proven by this review and the retro that follow.
 No blocking findings; two notes.
 

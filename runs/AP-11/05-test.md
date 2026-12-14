@@ -3,7 +3,7 @@ ticket: AP-11
 stage: test
 role: tester
 result: done
-commit: 144aab69630cee797660b0c39ee32453ef8b74cf
+commit: b7a9b03985aea6e412a03cfd02845731fca3bbb5
 model:
 tokens_in:
 tokens_out: total 69030

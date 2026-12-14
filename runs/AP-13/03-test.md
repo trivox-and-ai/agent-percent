@@ -3,7 +3,7 @@ ticket: AP-13
 stage: test
 role: tester
 result: fail
-commit: c0e54c0e7f9c13caa65078ef6780095579e99e01
+commit: 753c1018d7173838efaf63b3fa5145939d6a2846
 model: claude-sonnet-5-5
 tokens_in:
 tokens_out: total 73857
