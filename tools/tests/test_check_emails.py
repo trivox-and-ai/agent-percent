@@ -90,14 +90,23 @@ class EmailTest(unittest.TestCase):
     def test_the_merge_hook(self):
         safe = f"gh pr merge 5 --merge --author-email {GOOD}"
         for command in (safe, f"gh pr merge 5 -A '{GOOD}'", "gh pr merge --help", "gh pr view 5", "git merge main",
-                        "ls"):
+                        "ls", f"gh pr merge 5 --author-email={GOOD}", f"bash -c 'gh pr merge 5 -A {GOOD}'",
+                        "gh pr view 5 # then gh pr merge 5", "echo 'it is"):
             with self.subTest(allowed=command):
                 self.assertEqual(self.merge_hook(command), 0)
         for command in ("gh pr merge 5 --merge", f"gh pr merge 5 --author-email {BAD}", f"{safe}; gh pr merge 6",
                         "gh -R a/b pr merge 5", "cd x && gh pr merge 5", "gh pr merge 5 \\\n --merge",
-                        "gh api -X PUT repos/a/b/pulls/5/merge"):
+                        "gh api -X PUT repos/a/b/pulls/5/merge", f"gh pr merge 5 -A {GOOD}.example.com",
+                        "gh pr merge 5 # --help", f"gh pr merge 5 # -A {GOOD}", f"gh pr merge 5 # x\n-A {GOOD}",
+                        f"gh pr merge 5 -A {GOOD} -A {BAD}", "bash -c 'gh pr merge 5'", "echo $(gh pr merge 5)",
+                        'echo "$(gh pr merge 5)"', "/usr/bin/gh pr merge 5", "gh pr merge 5 'unbalanced",
+                        f"gh pr merge 5 & echo -A {GOOD}", f"gh api repos/a/b/merges -f x='-A {GOOD}'"):
             with self.subTest(denied=command):
                 self.assertEqual(self.merge_hook(command), 2)
+
+    def test_the_merge_hook_denies_input_it_cannot_read(self):
+        result = subprocess.run([sys.executable, str(MERGE_HOOK)], capture_output=True, text=True, input="not json")
+        self.assertEqual(result.returncode, 2)
 
 
 if __name__ == "__main__":

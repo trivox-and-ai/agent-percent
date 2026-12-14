@@ -19,7 +19,7 @@ runs these steps but never writes a verdict, a test result or the retro itself.
        git -C <dir> switch -q --detach <hash> && git -C <dir> remote remove origin
 
    Give `reviewer` and `tester` the key, their clone, the commit and a record path inside the clone. The base of the
-   change is the branch `base`. Afterwards copy only the record back.
+   change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count, whatever the agent reported.
 
    They agree when the review says `merge` and the test says `pass`. Otherwise:
    - `change` or `fail`: fix what they found, add a build record, commit, and repeat this step with **new** agents.
