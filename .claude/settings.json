@@ -39,6 +39,7 @@
         "hooks": [
           {
             "type": "command",
+            "timeout": 60,
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/private_data.py\"; [ ! -f \"$f\" ] || python3 \"$f\""
           }
         ]

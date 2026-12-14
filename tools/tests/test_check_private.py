@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -356,6 +357,30 @@ class PrivateTest(unittest.TestCase):
         start = time.monotonic()
         self.assertNotEqual(self.check("files").returncode, 0)
         self.assertLess(time.monotonic() - start, 5)
+
+    def test_the_data_hook_denies_a_file_that_is_too_large(self):
+        with open(self.repo / "large.bin", "wb") as file:
+            file.truncate(250_000_000)
+        start = time.monotonic()
+        self.assertEqual(self.data_hook("gh gist create large.bin"), 2)
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_the_data_hook_denies_when_it_takes_too_long(self):
+        (self.repo / "slow.txt").write_text("eyJ-" * 500_000)  # one pattern needs minutes for this
+        code = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('hook', sys.argv[1]); "
+                "hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook); "
+                "hook.TIME_LIMIT = 1; sys.exit(hook.main())")
+        call = {"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "gh gist create slow.txt"}}
+        result = subprocess.run([sys.executable, "-c", code, str(DATA_HOOK)], capture_output=True, text=True, env=self.env,
+                                input=json.dumps(call), timeout=10)
+        self.assertEqual(result.returncode, 2)
+
+    def test_the_time_limit_is_below_the_timeout_of_the_hook(self):
+        hooks = json.loads((TOOLS.parent / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
+        timeout = next(item["hooks"][0].get("timeout", 0) for item in hooks if "private_data" in item["hooks"][0]["command"])
+        limit = re.search(r"^TIME_LIMIT = (\d+)", DATA_HOOK.read_text(), re.M)
+        self.assertTrue(limit, "the hook has no time limit")
+        self.assertLessEqual(int(limit[1]) + 10, timeout)
 
     def test_the_data_hook_is_installed(self):
         hooks = json.loads((TOOLS.parent / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]

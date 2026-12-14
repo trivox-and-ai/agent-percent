@@ -16,10 +16,14 @@ the shell. Text written about these commands can be denied as well; use the file
 """
 import json
 import re
+import signal
 import sys
 from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parent
+# A hook that runs into its timeout in settings.json denies nothing, so this one gives up earlier and denies.
+TIME_LIMIT = 30
+SIZE_LIMIT = 10_000_000  # bytes, of all files that a command names
 READS = {
     "pr": {"view", "list", "status", "checks", "diff", "checkout"},
     "issue": {"view", "list", "status"},
@@ -153,6 +157,8 @@ def gh_problem(args, text, alone, folder):
             return str(error)
         scan.text("the command", text)
         scan.text("the command", "\n".join(args))
+        if sum(path.stat().st_size for path in files) > SIZE_LIMIT:
+            return f"the files are larger than {SIZE_LIMIT // 1_000_000} MB together, too large to be checked here"
         for path in files:
             scan.content(path.name, path.read_bytes())
     except OSError:
@@ -213,12 +219,19 @@ def problem_of(call):
     return None
 
 
+def give_up(*_):
+    raise TimeoutError
+
+
 def main():
     try:
+        signal.signal(signal.SIGALRM, give_up)
+        signal.alarm(TIME_LIMIT)
         sys.path.insert(0, str(HOOKS))
         problem = problem_of(json.load(sys.stdin))
     except BaseException as error:  # any exit code other than 2 would let the call through
         problem = f"the command cannot be checked ({type(error).__name__})"
+    signal.alarm(0)
     if problem:
         print(f"Denied: {problem}. To write about such commands in a file, use the file tools.", file=sys.stderr)
         return 2
