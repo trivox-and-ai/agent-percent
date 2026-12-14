@@ -24,7 +24,7 @@ the session then merges without asking.
 ## Evidence
 
 - `evidence/tests-before.txt`: the changed and new tests fail without the checks.
-- `evidence/tests-after.txt`: all 21 tests pass with them.
+- `evidence/tests-after.txt`: all 22 tests pass with them.
 
 ## Decisions and open points
 
@@ -32,6 +32,8 @@ the session then merges without asking.
 - A branch that takes in a newer `main` with other code needs a new review and test. This costs tokens but is right:
   the combination was never checked.
 - The tool cannot prove that different agents wrote the records.
+- Two notes of the AP-11 test are fixed here: a record that is not UTF-8 is refused in one line, with a test seen to
+  fail first, and `CLAUDE.md` no longer names `STATUS.md` as the place for decisions.
 - AP-12, a ticket without a build, travels in this pull request.
 
 ## Workflow observations

@@ -192,6 +192,13 @@ class BoardTest(unittest.TestCase):
                 self.record("AP-1", "03-test.md", "pass", commit)
                 self.refused("03-test.md names no known commit", "move", "AP-1", "done")
 
+    def test_a_damaged_record_is_refused_in_one_line(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.reviewed("AP-1")
+        (self.root / "runs/AP-1/02-review.md").write_bytes(b"---\nresult: \xff\n---\n")
+        result = self.run_tool("move", "AP-1", "done")
+        self.assertEqual((result.returncode, result.stderr), (1, "refused: 02-review.md: not UTF-8 text\n"))
+
     def test_ready_needs_a_closed_ticket_and_a_clean_tree(self):
         self.new(body=BODY.replace("- [ ]", "- [x]"))
         self.reviewed("AP-1")

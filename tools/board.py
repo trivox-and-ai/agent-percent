@@ -53,7 +53,10 @@ class Document:
 
     def __init__(self, path):
         self.path = path
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise Refused(f"{path.name}: not UTF-8 text") from None
         match = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S)
         if not match:
             raise Refused(f"{path.name}: no frontmatter")

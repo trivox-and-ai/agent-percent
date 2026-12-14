@@ -18,9 +18,9 @@ It is the maintainer's portfolio project. Success is measured by three things, i
 conflict: it is **spectacular** (a stranger keeps watching), it is **visible** (every decision, ticket and
 deploy can be inspected from the website), and it is **autonomous** (the workflow runs without a person).
 
-**Stage (2026-12-14): scaffold.** Only the board tool, its CI check and the review, test and retro agents exist. There is no build system and no
-server yet; the stack is undecided and is chosen through tickets and ADRs, not here. `STATUS.md` is the single source
-of truth for phase, decisions and open items.
+**Stage (2026-12-14): scaffold.** Only the board tool, its CI check and the review, test and retro agents
+exist. There is no build system and no server yet; the stack is undecided and is chosen through tickets and ADRs, not
+here. `STATUS.md` is the single source of truth for phase and open items; decisions are in `docs/decisions/`.
 
 **One public repository holds everything** (ADR-001): agents, rules, skills, services, the board and the
 kitchen. The always-on rules are in `.claude/rules/RULES.md` and load with every session; this file keeps what
