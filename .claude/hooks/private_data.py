@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""PreToolUse hook: nothing private leaves through a GitHub command, and the private list is not read.
+
+- A `gh` command that is not known only to read must be alone and written out in full. Its text and every file it
+  names go through tools/check_private.py. It is denied when a part of it comes from a variable, another command,
+  standard input, an editor or a file that cannot be read.
+- `gh` commands that print a token, and calls of GitHub's API without `gh`, are denied.
+- `git` may not skip its hooks, which check each commit and each push.
+- No tool may name the directory of the maintainer's private list.
+
+Exit code 2 denies the call. A denial never repeats the command or what was found in it.
+
+This stops mistakes. It does not see what a script, an alias or another program sends or reads, a command whose name
+is put together from pieces, a search through the whole home directory, or text sent with a tool other than the
+shell. Text written about these commands can be denied as well; use the file tools for it.
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+HOOKS = Path(__file__).resolve().parent
+READS = {
+    "pr": {"view", "list", "status", "checks", "diff", "checkout"},
+    "issue": {"view", "list", "status"},
+    "run": {"view", "list", "watch", "download", "rerun", "cancel"},
+    "workflow": {"view", "list"},
+    "repo": {"view", "list", "clone"},
+    "release": {"view", "list", "download"},
+    "gist": {"view", "list", "clone"},
+    "label": {"list"}, "ruleset": {"list", "view", "check"}, "cache": {"list"}, "secret": {"list"},
+    "variable": {"list", "get"}, "auth": {"status"}, "search": None, "status": None, "browse": None, "help": None,
+    "version": None, "--version": None,
+}
+# Words that run the command that follows them.
+PREFIXES = {"env", "sudo", "command", "exec", "nohup", "time", "timeout", "xargs", "nice", "find", "watch", "then", "do",
+            "else", "if", "elif", "while", "until", "!", "{", "builtin", "noglob", "stdbuf", "setsid"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "ssh", "su"} | PREFIXES
+ASSIGNMENT = re.compile(r"\w+\+?=")
+FILE_OPTIONS = {"--body-file", "--notes-file", "--input", "--template"}
+BODY = {"-b", "--body", "-F", "--body-file", "-f", "--fill", "--fill-first", "--fill-verbose"}
+PRIVATE_LIST = re.compile(r"agent-percent-private|\.config/*(?=$|[\s;|&)<>])|\.config/+[^\s/]*[*?\[{]|XDG_CONFIG_HOME|"
+                          r"AGENT_PERCENT_PRIVATE")
+
+
+def expands(text):
+    """True when the shell would replace a part of the text: a variable, a command, a file pattern."""
+    quote, i = "", 0
+    while i < len(text):
+        char, after = text[i], text[i + 1:i + 2]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+        elif char == "\\":
+            i += 1
+        elif char == '"' or (char == "'" and not quote):
+            quote = "" if quote else char
+        elif char == "`" or (char == "$" and re.match(r"[\w({@*#?!$'\"-]", after) and not (quote and after in "'\"")):
+            return True
+        elif not quote and (char in "*?[{" or (char == "~" and (i == 0 or text[i - 1] in " \t=:"))):
+            return True
+        i += 1
+    return False
+
+
+def program(words):
+    """(name, arguments) of a simple command, past assignments and words like `env` or `timeout 5`."""
+    position = 0
+    while position < len(words) and ASSIGNMENT.match(words[position]):
+        position += 1
+    if position == len(words):
+        return "", []
+    if words[position].rsplit("/", 1)[-1] in PREFIXES:
+        for later in range(position + 1, len(words)):
+            if words[later].rsplit("/", 1)[-1] in ("gh", "git", "curl", "wget") or words[later][:1] == "$":
+                position = later
+                break
+    return words[position].rsplit("/", 1)[-1], words[position + 1:]
+
+
+def git_problem(args):
+    """Switching the git hooks off."""
+    for word in args:
+        if word.startswith("--no-veri") or (not re.search(r"\s", word) and "hookspath" in word.lower()):
+            return "the git hooks check every commit and push and are not switched off"
+    if "commit" in args and any(re.match(r"-[aepqsvzio]*n", word) for word in args[args.index("commit"):]):
+        return "the git hooks check every commit and push and are not switched off"
+    return None
+
+
+def reads_only(args):
+    """True when a `gh` command is known to send no text."""
+    words, rest = [], iter(args)
+    for word in rest:
+        if word in ("-R", "--repo", "--hostname"):
+            next(rest, None)
+        elif not word.startswith("-") or word == "--version":
+            words.append(word)
+    if not words or (args[-1] in ("--help", "-h") and len(args) <= 3):
+        return True
+    if words[0] == "api":
+        return not any(re.match(r"-[fF]|--(raw-)?field|--input", word) for word in args)
+    known = READS.get(words[0], set())
+    return known is None or words[1:2] == [] or words[1] in known
+
+
+def files_named(args, folder):
+    """Every file the arguments name; raises when one that must be there is not."""
+    files = []
+    for position, word in enumerate(args):
+        option, _, value = word.partition("=")
+        must = None
+        if option in FILE_OPTIONS or (word[:2] in ("-F", "-T") and args[0] != "api"):
+            if word in FILE_OPTIONS or len(word) == 2:
+                must = (args[position + 1:position + 2] or [""])[0]
+            else:
+                must = value if option in FILE_OPTIONS else word[2:].removeprefix("=")
+        elif re.search(r"(^|=)@", word):  # gh api -F body=@file
+            must = re.split(r"(?:^|=)@", word, maxsplit=1)[1]
+        if must is not None:
+            path = folder / must
+            if must == "-" or not path.is_file():
+                raise FileNotFoundError
+            files.append(path)
+        for text in {word, value, word[2:] if word[:1] == "-" else ""}:
+            if text and len(text) < 4096 and "\n" not in text and (folder / text).is_file():
+                files.append(folder / text)
+    return list(dict.fromkeys(files))
+
+
+def gh_problem(args, text, alone, folder):
+    if args[:2] == ["auth", "token"] or ("auth" in args and any(re.match(r"-\w*t|--show-t", word) for word in args)):
+        return "this would print a token"
+    if reads_only(args):
+        return None
+    if not alone or expands(text):
+        return ("a command that sends text to GitHub runs alone and is written out: no other command, pipe, variable, "
+                "file pattern or $(...). Put a long text in a file and name it with --body-file")
+    if "-" in args or any(word in ("-e", "--editor", "-w", "--web") for word in args):
+        return "the text to send cannot be read from standard input, an editor or the browser"
+    words = [word for word in args if not word.startswith("-")]
+    if ({"pr", "issue"} & set(words)) and ({"create", "comment"} & set(words)) and "delete" not in words:
+        if not any(word.partition("=")[0] in BODY or re.match(r"-[bF].", word) for word in args):
+            return "there is no text to check; give it with --body or --body-file"
+    try:
+        files = files_named(args, folder)
+        sys.path.insert(0, str(HOOKS.parent.parent / "tools"))
+        from check_private import Refused, Scan
+        try:
+            scan = Scan()
+        except Refused as error:
+            return str(error)
+        scan.text("the command", text)
+        scan.text("the command", "\n".join(args))
+        for path in files:
+            scan.content(path.name, path.read_bytes())
+    except OSError:
+        return "a file that the command names cannot be read"
+    if scan.problems:
+        return "something private would be published: " + "; ".join(dict.fromkeys(scan.problems))
+    return None
+
+
+def command_problem(text, folder, outermost=True):
+    """Why a shell text is denied, or None."""
+    from merge_email import commands
+    try:
+        found = [words for words in commands(text) if words]
+    except ValueError:  # unbalanced quotes, often a text for a file: only what is plainly there
+        if re.search(r"\bgh\s+(-\S+\s+)*(pr|issue|api|release|gist|auth)\b|--no-veri|hookspath", text, re.I):
+            return "the command cannot be read because its quotes do not match"
+        return None
+    for words in found:
+        name, args = program(words)
+        shell = any(word.rsplit("/", 1)[-1] in SHELLS for word in words)
+        for word in words:
+            # A quoted argument can hold a command: bash -c '...', "$(...)".
+            if word != text and (re.search(r"\$\(|`", word) or (shell and re.search(r"\s", word))):
+                inside = re.search(r"\$\((.*)\)|`(.*)`", word, re.S)
+                inner = word if shell else inside and (inside[1] or inside[2])
+                problem = command_problem(inner, folder, False) if inner else None
+                if problem and name != "gh":
+                    return problem
+        problem = None
+        if name == "gh":
+            problem = gh_problem(args, text, outermost and len(found) == 1 and words[0] == "gh", folder)
+        elif name == "git":
+            problem = git_problem(args)
+            if any(re.match(r"GIT_CONFIG", word) for word in words[:len(words) - len(args)]):
+                problem = "the git hooks check every commit and push and are not switched off"
+        elif name in ("curl", "wget", "http", "https", "xh") and re.search(r"(api|uploads)\.github\.com", " ".join(args)):
+            problem = "GitHub's API is used with gh, so that what is sent can be checked"
+        elif name.startswith("$") and {"pr", "issue", "api", "release", "gist"} & set(args[:4]):
+            problem = "write the name of the command out"
+        if problem:
+            return problem
+    return None
+
+
+def problem_of(call):
+    tool, given = call.get("tool_name"), call.get("tool_input", {})
+    named = [given.get(name) for name in ("file_path", "path", "notebook_path", "glob")]
+    if tool == "Glob":
+        named.append(given.get("pattern"))
+    if tool == "Bash":
+        named = [re.sub(r"[\"'\\]", "", given["command"])]
+    if any(PRIVATE_LIST.search(str(text)) for text in named if text):
+        return "the private list is the maintainer's alone"
+    if tool == "Bash":
+        return command_problem(given["command"], Path(call.get("cwd") or "."))
+    return None
+
+
+def main():
+    try:
+        sys.path.insert(0, str(HOOKS))
+        problem = problem_of(json.load(sys.stdin))
+    except Exception as error:  # any exit code other than 2 would let the call through
+        problem = f"the command cannot be checked ({type(error).__name__})"
+    if problem:
+        print(f"Denied: {problem}. To write about such commands in a file, use the file tools.", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -37,7 +37,7 @@ billed; the rules are not.
 | Stage | Model tier | Why |
 |---|---|---|
 | intake, chat triage, stream commentary | smallest | high volume, low stakes |
-| product review, safety check, test intent, review | middle | reading and judgement over a bounded input |
+| product review, compliance, test intent, review | middle | reading and judgement over a bounded input |
 | plan, build, test | middle, largest on a recorded reason | most of the volume is here |
 | architecture, decider, retro | largest | few calls, decisions that everything else inherits |
 

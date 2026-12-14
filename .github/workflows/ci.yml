@@ -23,7 +23,7 @@ jobs:
       - name: The board can be exported
         run: python3 tools/board.py export
 
-  emails:
+  private:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,11 +31,13 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Email check tests
-        run: python3 tools/check_emails.py --self-test
-      - name: No personal address in the new commits
+      - name: Tests of the scan and its hooks
+        run: python3 tools/check_private.py --self-test
+      - name: Nothing private in the files
+        run: python3 tools/check_private.py files
+      - name: Nothing private in the new commits
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if git cat-file -e "$BASE^{commit}" 2>/dev/null; then range="$BASE..HEAD"; else range="HEAD"; fi
-          python3 tools/check_emails.py commits "$range"
+          python3 tools/check_private.py commits "$range"

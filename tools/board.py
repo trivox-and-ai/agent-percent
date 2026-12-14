@@ -178,22 +178,36 @@ class Board:
         self.check_records(key)
         return f"{key} is ready to merge at {self.git('rev-parse', 'HEAD').stdout.strip()}"
 
+    def latest(self, key, stage, wanted):
+        """The latest record of a stage, which must have the wanted result."""
+        records = sorted((self.root / "runs" / key).glob(f"[0-9][0-9]-{stage}.md"))
+        if not records:
+            raise Refused(f"{key} has no {stage} record (runs/{key}/NN-{stage}.md)")
+        record = Document(records[-1])
+        if record.get("result") != wanted:
+            raise Refused(f"{key}: the result in {record.path.name} is {record.get('result') or 'empty'}, not {wanted}")
+        return record
+
+    def check_plan(self, key):
+        """Work starts only on a plan that the compliance agent has cleared."""
+        cleared = self.latest(key, "compliance-plan", "clear").path.name
+        plans = sorted(path.name for path in (self.root / "runs" / key).glob("[0-9][0-9]-plan.md"))
+        if plans and plans[-1] > cleared:
+            raise Refused(f"{key}: {plans[-1]} is newer than {cleared}")
+
     def check_records(self, key):
-        """A ticket closes only when its latest review and test agree on the present code and its retro is settled."""
+        """A ticket closes only when the latest compliance look, review and test agree on the present code and its retro
+        is settled."""
         folder = self.root / "runs" / key
-        for stage, wanted in (("review", "merge"), ("test", "pass")):
-            records = sorted(folder.glob(f"[0-9][0-9]-{stage}.md"))
-            if not records:
-                raise Refused(f"{key} has no {stage} record (runs/{key}/NN-{stage}.md)")
-            latest = Document(records[-1])
-            if latest.get("result") != wanted:
-                raise Refused(f"{key}: the result in {records[-1].name} is {latest.get('result') or 'empty'}, "
-                              f"not {wanted}")
-            changed = self.changed_since(latest.get("commit"), records[-1].name)
+        self.check_plan(key)
+        for stage, wanted in (("compliance", "clear"), ("review", "merge"), ("test", "pass")):
+            latest = self.latest(key, stage, wanted)
+            name = latest.path.name
+            changed = self.changed_since(latest.get("commit"), name)
             if changed:
-                raise Refused(f"{key}: {', '.join(changed)} changed after {records[-1].name}")
+                raise Refused(f"{key}: {', '.join(changed)} changed after {name}")
             if self.promised(key, latest.get("commit")) != [text for _, text in dod_items(self.find(key).body)]:
-                raise Refused(f"{key}: the Definition of Done changed after {records[-1].name}")
+                raise Refused(f"{key}: the Definition of Done changed after {name}")
         retro = folder / "retro.md"
         if not retro.is_file() or Document(retro).get("result") != "done":
             raise Refused(f"{key} has no finished retro (runs/{key}/retro.md with result: done)")
@@ -231,6 +245,8 @@ class Board:
         blockers = self.open_blockers(ticket)
         if blockers:
             raise Refused(f"{key} is blocked by {', '.join(blockers)}")
+        if column in ("in-progress", "in-review"):
+            self.check_plan(key)
         if column == "done":
             items = dod_items(ticket.body)
             unticked = [text for done, text in items if not done]

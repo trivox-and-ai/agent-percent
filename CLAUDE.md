@@ -50,8 +50,8 @@ agent-percent/
 ├── CHANGELOG.md
 ├── .claude/
 │   ├── rules/RULES.md   always-on rules, injected into every session (keep it short)
-│   ├── skills/          finish (review, test, retro, merge); one skill per stage, /run, /ticket, /admin to come
-│   ├── agents/          one agent per role: reviewer, tester, supervisor; pm, safety, architect, designer, decider to come
+│   ├── skills/          finish (compliance, review, test, retro, merge); one skill per stage, /run, /ticket, /admin to come
+│   ├── agents/          one agent per role: compliance, reviewer, tester, supervisor; pm, architect, designer, decider to come
 │   ├── hooks/           guards: stage order, git, secrets, stream safety
 │   └── settings.json
 ├── board/               the ticketing system: {backlog,todo,in-progress,in-review,done}/NNN-AP-n.md, epics/
@@ -80,8 +80,8 @@ person approved there is decided here by an agent**, and people enter only throu
 how a stage, a guard or a run record is shaped; write ours fresh. Never copy its files, its ticket texts or
 anything from that hub into this public repository.
 
-- **Path of a ticket:** intake → product review → safety check → architecture (only when structure changes) →
-  design (only when something is seen) → test intent → plan → build → review → test → deploy → close → retro.
+- **Path of a ticket:** intake → product review → architecture (only when structure changes) → design (only when
+  something is seen) → test intent → plan → compliance → build → compliance → review → test → deploy → close → retro.
   Stages, owners and exit criteria: `docs/workflow.md`.
 - **One entry point:** `/run <KEY>` names the next stage from the run records, authorises exactly that stage
   and stops when it is recorded. The foreman calls the same entry point; there is no second path for

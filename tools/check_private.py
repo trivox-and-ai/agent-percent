@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Refuse files, commits and texts that would publish something private.
+
+Finds email addresses, credentials, home directory paths, IP addresses, international phone numbers, and the values in
+the maintainer's private list. A finding names the place and the kind, never the value: this output can end up in a
+public log. Nothing can be marked as allowed inside a file; a test puts its examples together when it runs.
+
+The private list is ~/.config/agent-percent-private/values.txt, outside every repository. Only the maintainer reads
+and writes it. CI does not have it, so CI finds every kind but that one.
+
+What it does not find: a private fact that has no such form and is not on the list, text inside a picture, an archive
+or an encoding like base64, and anything in what a script sends by itself. The compliance agent looks for those.
+"""
+import argparse
+import ipaddress
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+LIST = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".config" / "agent-percent-private" / "values.txt"
+MORE = "AGENT_PERCENT_PRIVATE_MORE"  # one more list, for the tests; it cannot replace the first one
+LIST_HELP = """# Private values that must never be published by the Agent% repository. One value on each line.
+#
+# For example: full name, phone number, street, other email addresses, employer, names of family members, the names
+# of private projects, the address of a server. Case, spaces and punctuation do not matter. A value is also found
+# inside longer words, so leave out very short or common ones; fewer than 4 letters or digits are refused.
+#
+# Keep this file here. Never paste its content into a chat or a ticket.
+"""
+
+NO_REPLY = re.compile(r"([\w+-]+(\[bot\])?@users\.noreply\.github\.com|noreply@github\.com|noreply@anthropic\.com)", re.I)
+HARMLESS = re.compile(r"(.+[@.](example\.(com|org|net)|example|invalid|test)|git@github\.com)", re.I)
+ADDRESS = re.compile(r"(?<![\w.+\[\]-])[\w.+\[\]-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}")
+HOME = re.compile(r"(?<![\w.])/(?:home|Users)/(?!(?:runner|user|someone)\b)[\w.-]+|[A-Z]:\\+Users\\+\w+|"
+                  r"(?<!\w)-(?:home|Users)-[^\W\d_]\w*-")
+IP4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
+IP6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){3,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+DOCUMENTATION = [ipaddress.ip_network(net) for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
+                                                       "2001:db8::/32")]
+PHONE = re.compile(r"(?<![\w+/.=-])\+(?!(?:19|20)\d\d-\d\d-\d\d)\d(?:[ ().-]{0,2}\d){8,14}(?!\w)")
+CREDENTIALS = [re.compile(pattern) for pattern in (
+    r"-----BEGIN [A-Z ]*PRIVATE KEY",
+    r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|sk-[\w-]{20,}|[sr]k_live_\w{16,}|"
+    r"xox[abeoprs]-[\w-]{10,}|A(?:KIA|SIA)[A-Z0-9]{16}|AIza[\w-]{30,}|ya29\.[\w-]{20,}|npm_\w{30,}|hf_\w{30,}|"
+    r"live_\d+_\w{20,}|eyJ[\w-]{10,}\.eyJ[\w-]{10,})",
+    r"://[^\s/:@\"'<>$]+:[^\s/@\"'<>${]{3,}@",
+    r"(?i)\bbearer\s+(?=[\w.~+/-]*\d)[\w.~+/-]{20,}",
+    # A name like password or token with a value: in quotes anything, without quotes letters and digits mixed.
+    r"(?i)(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|access[_-]?key|stream[_-]?key)[\"']?\s*(?::|=)\s*"
+    r"(?:\"[^\"\s$<{]{8,}\"|'[^'\s$<{]{8,}'|(?=[\w+/.~-]*\d)(?=[\w+/.~-]*[a-z])[\w+/.~-]{12,})",
+)]
+
+MARK = "# installed by tools/check_"
+HOOKS = {"pre-commit": "staged", "pre-merge-commit": "staged", "commit-msg": "message", "pre-push": "pre-push"}
+
+
+class Refused(Exception):
+    """The check cannot be done; the message says why and holds no private value."""
+
+
+def entry_pattern(value):
+    """Plain text as a pattern that skips case, spaces and punctuation; None when it is too short to be useful."""
+    parts = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", value))
+    if sum(map(len, parts)) < 4:
+        return None
+    if all(part.isdigit() for part in parts):  # a phone number can be grouped in any way
+        parts = list("".join(parts))
+    return re.compile(r"[\W_]{0,3}".join(map(re.escape, parts)), re.I)
+
+
+def private_list():
+    """The patterns of the private list; warns when there are none."""
+    patterns = []
+    for path in filter(None, (LIST, os.environ.get(MORE) and Path(os.environ[MORE]))):
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError):
+            raise Refused("the private list cannot be read") from None
+        for number, line in enumerate(lines, 1):
+            if line.strip() and not line.startswith("#"):
+                pattern = entry_pattern(line)
+                if not pattern:
+                    raise Refused(f"line {number} of the private list has fewer than 4 letters or digits")
+                patterns.append(pattern)
+    if not patterns and not os.environ.get("CI"):
+        print("WARNING: the private list is missing or empty, so names, streets and the like are NOT checked. "
+              "The maintainer fills it: tools/check_private.py install creates it.", file=sys.stderr)
+    return patterns
+
+
+def unsafe_ip(text):
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return not (address.is_loopback or address.is_unspecified or text == "255.255.255.255"
+                or any(address in net for net in DOCUMENTATION))
+
+
+class Scan:
+    def __init__(self):
+        self.private = private_list()
+        self.problems = []
+
+    def found(self, text, binary=False):
+        """(line, kind) of everything private in a text."""
+        text = unicodedata.normalize("NFC", text)
+        spots = [(match, "an email address") for match in ADDRESS.finditer(text)
+                 if not NO_REPLY.fullmatch(match[0]) and not HARMLESS.fullmatch(match[0])]
+        spots += [(match, "a credential") for pattern in CREDENTIALS for match in pattern.finditer(text)]
+        spots += [(match, "a home directory path") for match in HOME.finditer(text)]
+        spots += [(match, "a value from the private list") for pattern in self.private for match in pattern.finditer(text)]
+        if not binary:
+            spots += [(match, "an IP address") for pattern in (IP4, IP6) for match in pattern.finditer(text)
+                      if unsafe_ip(match[0])]
+            spots += [(match, "a phone number") for match in PHONE.finditer(text)]
+        return sorted({(text.count("\n", 0, match.start()) + 1, kind) for match, kind in spots})
+
+    def text(self, place, text):
+        self.problems += [f"{place}, line {line}: {kind}" for line, kind in self.found(text)]
+
+    def name(self, name, place="a file name"):
+        """Check a name; returns it when it can be printed."""
+        kinds = [kind for _, kind in self.found(name)]
+        self.problems += [f"{place} holds {kind}" for kind in kinds]
+        return f"a file ({place} is private)" if kinds else name
+
+    def content(self, name, data):
+        place = self.name(name)
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            self.text(place, data.decode("utf-16", errors="replace"))
+        elif b"\0" in data:  # a picture or the like: only the readable pieces, such as its author and its place
+            pieces = "\n".join(piece.decode("ascii") for piece in re.findall(rb"[\x20-\x7e]{8,}", data))
+            kinds = {kind for _, kind in self.found(pieces, binary=True)}
+            self.problems += [f"{place}: {kind}" for kind in sorted(kinds)]
+        else:
+            self.text(place, data.decode("utf-8", errors="replace"))
+
+    def identity(self, place, name, address):
+        """Who a commit is from: only a no-reply address passes, not even an example."""
+        if not NO_REPLY.fullmatch(address):
+            self.problems.append(f"{place}: the address is not a no-reply address")
+        self.problems += [f"{place}: the name holds {kind}" for _, kind in self.found(name)]
+
+    # what git holds
+
+    def objects(self, wanted):
+        """Check objects of git, given as (hash, name)."""
+        wanted = list(dict.fromkeys(wanted))
+        data = git("cat-file", "--batch", data="".join(f"{sha}\n" for sha, _ in wanted).encode())
+        start = 0
+        for sha, name in wanted:
+            end = data.index(b"\n", start)
+            head = data[start:end].split()
+            if len(head) != 3:
+                raise Refused("git cannot read an object")
+            size = int(head[2])
+            content, start = data[end + 1:end + 1 + size], end + size + 2
+            if head[1] == b"blob":
+                self.content(name, content)
+            elif head[1] == b"tag":
+                self.text(f"tag {sha[:7]}", content.decode("utf-8", errors="replace"))
+
+    def commits(self, *revisions):
+        log = text_of(git("log", "-z", "--format=%h%n%an%n%ae%n%cn%n%ce%n%B", *revisions, "--"))
+        for entry in log.split("\0"):
+            if entry.strip():
+                commit, *who, message = (entry.lstrip("\n").split("\n", 5) + [""])[:6]
+                self.identity(f"{commit}, author", *who[:2])
+                self.identity(f"{commit}, committer", *who[2:])
+                self.text(f"{commit}, message", message)
+        listed = text_of(git("rev-list", "--objects", *revisions, "--")).splitlines()
+        self.objects((line[:40], line[41:] or "a file") for line in listed)
+        # A file that only got another name adds no object.
+        for name in set(text_of(git("log", "-z", "-m", "--format=", "--name-only", *revisions, "--")).split("\0")):
+            if name.strip():
+                self.name(name.strip("\n"))
+
+    def staged(self):
+        for who in ("author", "committer"):
+            found = re.match(r"(.*)<(.*)>", text_of(git("var", f"GIT_{who.upper()}_IDENT")))
+            self.identity(f"the {who} of this commit (git config user.email)", *(found.groups() if found else ("", "")))
+        fields = text_of(git("diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev")).split("\0")
+        changes = [(head.split(), name) for head, name in zip(fields[::2], fields[1::2])]
+        self.objects((head[3], name) for head, name in changes if head[4] != "D" and head[1] != "160000")
+
+    def push(self, lines, remote):
+        """What a push publishes for the first time (input of the pre-push hook)."""
+        for line in lines:
+            local_ref, local, remote_ref, _ = line.split()
+            if set(local) != {"0"}:
+                self.name(local_ref, "a branch or tag name")
+                self.name(remote_ref, "a branch or tag name")
+                self.commits(local, "--not", f"--remotes={remote}")
+
+    def files(self):
+        top = Path(text_of(git("rev-parse", "--show-toplevel")).rstrip("\n"))
+        names = git("-C", str(top), "ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")
+        for name in sorted({os.fsdecode(name) for name in names if name}):
+            path = top / name
+            if path.is_symlink():
+                self.content(name, os.fsencode(os.readlink(path)))
+            elif path.is_file():
+                self.content(name, path.read_bytes())
+
+
+def git(*args, data=None):
+    result = subprocess.run(["git", *args], capture_output=True, input=data)
+    if result.returncode:
+        raise Refused(f"git {'ls-files' if args[0] == '-C' else args[0]} failed, so nothing can be checked")
+    return result.stdout
+
+
+def text_of(data):
+    return data.decode("utf-8", errors="replace")
+
+
+def create_list():
+    LIST.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        with open(os.open(LIST, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as file:
+            file.write(LIST_HELP)
+        print("created: the private list, ~/.config/agent-percent-private/values.txt, for the maintainer to fill")
+    except FileExistsError:
+        LIST.chmod(0o600)
+
+
+def install():
+    """Copy this file beside the git hooks, so that it works on every branch."""
+    folder = Path(text_of(git("rev-parse", "--path-format=absolute", "--git-path", "hooks")).rstrip("\n"))
+    folder.mkdir(parents=True, exist_ok=True)
+    for hook in HOOKS:
+        path = folder / hook
+        if path.exists() and MARK not in path.read_text(encoding="utf-8"):
+            raise Refused(f"there is already another {hook} hook")
+    shutil.copy(__file__, folder / "check_private.py")
+    for hook, command in HOOKS.items():
+        path = folder / hook
+        path.write_text(f'#!/bin/sh\n{MARK}private.py\nexec python3 "$(dirname "$0")/check_private.py" {command} "$@"\n',
+                        encoding="utf-8")
+        path.chmod(0o755)
+    (folder / "check_emails.py").unlink(missing_ok=True)  # the name of this tool before AP-14
+    print(f"installed: {', '.join(HOOKS)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--self-test", action="store_true", help="run the tests of this tool and of its hooks")
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("commits", help="check the commits of a range and every file version they add"
+                        ).add_argument("revisions", nargs="+")
+    commands.add_parser("files", help="check every file of the checkout")
+    commands.add_parser("staged", help="check what the next commit would hold (pre-commit hook)")
+    commands.add_parser("message", help="check a commit message (commit-msg hook)").add_argument("file", type=Path)
+    push = commands.add_parser("pre-push", help="check what a push would publish (pre-push hook)")
+    push.add_argument("remote")
+    push.add_argument("url", nargs="?")
+    commands.add_parser("install", help="install the git hooks in this clone and create the private list")
+    args = parser.parse_args()
+    if args.self_test:
+        return subprocess.call([sys.executable, "-m", "unittest", "discover", "-s",
+                                str(Path(__file__).resolve().parent / "tests"), "-p", "test_check_private.py"])
+    sys.stderr.reconfigure(errors="backslashreplace")
+    try:
+        if args.command == "install":
+            install()
+            create_list()
+            return 0
+        scan = Scan()
+        if args.command == "commits":
+            scan.commits(*args.revisions)
+        elif args.command == "files":
+            scan.files()
+        elif args.command == "staged":
+            scan.staged()
+        elif args.command == "message":
+            scan.text("the commit message", args.file.read_text(encoding="utf-8", errors="replace"))
+        elif args.command == "pre-push":
+            scan.push(sys.stdin, args.remote)
+        else:
+            parser.error("a command is needed")
+    except Refused as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 1
+    except Exception as error:  # a traceback could show what was being checked
+        print(f"refused: the check failed ({type(error).__name__})", file=sys.stderr)
+        return 1
+    if scan.problems:
+        print("refused: something private would be published\n" + "\n".join(dict.fromkeys(scan.problems)),
+              file=sys.stderr)
+    return 1 if scan.problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

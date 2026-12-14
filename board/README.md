@@ -6,7 +6,7 @@ the key and never changes. The column a file sits in and its `status:` field alw
 
 | Column | Means |
 |---|---|
-| `backlog/` | proposed; not yet through product review and the safety check |
+| `backlog/` | proposed; not yet through product review |
 | `todo/` | accepted and safe; architecture, design and test intent happen here |
 | `in-progress/` | plan and build |
 | `in-review/` | review, test, deploy |

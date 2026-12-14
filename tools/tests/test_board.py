@@ -66,7 +66,13 @@ class BoardTest(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(f"---\nticket: {key}\nresult: {result}\ncommit: {commit or self.commit()}\n---\n\n## Summary\n")
 
+    def planned(self, key):
+        """The compliance agent has cleared the plan."""
+        self.record(key, "01-compliance-plan.md", "clear")
+
     def reviewed(self, key):
+        self.planned(key)
+        self.record(key, "02-compliance.md", "clear")
         self.record(key, "02-review.md", "merge")
         self.record(key, "03-test.md", "pass")
         self.record(key, "retro.md", "done")
@@ -143,6 +149,11 @@ class BoardTest(unittest.TestCase):
 
     def test_move_to_done_refuses_without_a_passed_review_and_a_retro(self):
         self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.planned("AP-1")
+        self.refused("no compliance record", "move", "AP-1", "done")
+        self.record("AP-1", "01-compliance.md", "block")
+        self.refused("the result in 01-compliance.md is block", "move", "AP-1", "done")
+        self.record("AP-1", "02-compliance.md", "clear")
         self.refused("review", "move", "AP-1", "done")
         self.record("AP-1", "02-review.md", "merge")
         self.refused("no test record", "move", "AP-1", "done")
@@ -155,6 +166,21 @@ class BoardTest(unittest.TestCase):
         self.refused("10-review.md", "move", "AP-1", "done")
         self.record("AP-1", "11-review.md", "merge")
         self.ok("move", "AP-1", "done")
+
+    def test_no_work_starts_before_compliance_cleared_the_latest_plan(self):
+        self.new()
+        for column in ("in-progress", "in-review", "done"):
+            self.edit("backlog/001-AP-1.md", "- [ ]", "- [x]") if column == "done" else None
+            self.refused("no compliance-plan record", "move", "AP-1", column)
+        self.record("AP-1", "01-plan.md", "done")
+        self.record("AP-1", "02-compliance-plan.md", "block")
+        self.refused("the result in 02-compliance-plan.md is block", "move", "AP-1", "in-progress")
+        self.record("AP-1", "03-plan.md", "done")
+        self.record("AP-1", "02-compliance-plan.md", "clear")
+        self.refused("03-plan.md is newer than 02-compliance-plan.md", "move", "AP-1", "in-progress")
+        self.record("AP-1", "04-compliance-plan.md", "clear")
+        self.ok("move", "AP-1", "todo")
+        self.ok("move", "AP-1", "in-progress")
 
     def test_move_to_done_refuses_an_unsettled_proposal(self):
         self.new(body=BODY.replace("- [ ]", "- [x]"))
@@ -170,7 +196,8 @@ class BoardTest(unittest.TestCase):
         self.ok("move", "AP-1", "done")
 
     def test_move_to_done_refuses_code_that_changed_after_a_check(self):
-        for stale in ("02-review.md", "03-test.md"):
+        results = {"02-review.md": "merge", "03-test.md": "pass", "02-compliance.md": "clear"}
+        for stale, result in results.items():
             with self.subTest(stale=stale):
                 self.setUp()
                 self.new(body=BODY.replace("- [ ]", "- [x]"))
@@ -178,9 +205,9 @@ class BoardTest(unittest.TestCase):
                 before = self.commit()
                 (self.root / "tool.py").write_text("new")
                 self.reviewed("AP-1")
-                self.record("AP-1", stale, "merge" if "review" in stale else "pass", before)
+                self.record("AP-1", stale, result, before)
                 self.refused(f"tool.py changed after {stale}", "move", "AP-1", "done")
-                self.record("AP-1", stale, "merge" if "review" in stale else "pass")
+                self.record("AP-1", stale, result)
                 (self.root / "STATUS.md").write_text("a record may change")
                 self.ok("move", "AP-1", "done")
 

@@ -1,0 +1,41 @@
+............FF....F......
+======================================================================
+FAIL: test_move_to_done_refuses_code_that_changed_after_a_check (test_board.BoardTest.test_move_to_done_refuses_code_that_changed_after_a_check) (stale='02-compliance.md')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 209, in test_move_to_done_refuses_code_that_changed_after_a_check
+    self.refused(f"tool.py changed after {stale}", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_to_done_refuses_without_a_passed_review_and_a_retro (test_board.BoardTest.test_move_to_done_refuses_without_a_passed_review_and_a_retro)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 153, in test_move_to_done_refuses_without_a_passed_review_and_a_retro
+    self.refused("no compliance record", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'no compliance record' not found in 'refused: AP-1 has no review record (runs/AP-1/NN-review.md)\n'
+
+======================================================================
+FAIL: test_no_work_starts_before_compliance_cleared_the_latest_plan (test_board.BoardTest.test_no_work_starts_before_compliance_cleared_the_latest_plan)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 174, in test_no_work_starts_before_compliance_cleared_the_latest_plan
+    self.refused("no compliance-plan record", "move", "AP-1", column)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+----------------------------------------------------------------------
+Ran 25 tests in 8.149s
+
+FAILED (failures=3)

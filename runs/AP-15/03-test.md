@@ -37,8 +37,8 @@ Ran the tool in a scratch repository with a bare remote, after `check_emails.py 
 | 11 | push | email address in commit message | refused | pass |
 | 12 | push | no-reply address in a Co-Authored-By line | accepted | pass |
 | 13 | push | `noreply@anthropic.com` trailer | accepted | pass |
-| 14-18 | check | author `x@users.noreply.github.com.evil.com`, `...comX`, two `@`, empty, space | each flagged | pass (5 of 5) |
-| 19-24 | check | message with `a@users.noreply.github.com.evil.com`, `foo@bar.io.`, `mail:me@x.co`, an upper-case address | flagged | pass (4 of 4 flagged) |
+| 14-18 | check | author `x@users.noreply.github.com.evil.example`, `...comX`, two `@`, empty, space | each flagged | pass (5 of 5) |
+| 19-24 | check | message with `a@users.noreply.github.com.evil.example`, `foo@bar.example.`, `mail:me@x.example`, an upper-case address | flagged | pass (4 of 4 flagged) |
 | 25 | check | message `user@localhost` and `x@y` | not an address, accepted | pass (2 cases, accepted) |
 | 26 | push | delete of a branch that does not exist remotely | no crash in the check | pass |
 | 27 | push | bad commit in the middle of several | refused | pass |
@@ -56,7 +56,7 @@ Ran the tool in a scratch repository with a bare remote, after `check_emails.py 
 | 39 | merge | `-A <no-reply>` | allowed | pass |
 | 40 | merge | `--author-email=<no-reply>` | allowed | pass |
 | 41 | merge | `--author-email` with a personal address | denied | pass |
-| 42 | merge | `--author-email x@users.noreply.github.com.evil.com` | denied | FAIL: allowed, exit 0 |
+| 42 | merge | `--author-email x@users.noreply.github.com.evil.example` | denied | FAIL: allowed, exit 0 |
 | 43 | merge | safe merge chained with an unsafe one (`&&`) | denied | pass |
 | 44 | merge | `echo hi; <merge>` | denied | pass |
 | 45 | merge | `gh api` call to the pulls merge endpoint | denied | pass |
@@ -84,7 +84,7 @@ The CI workflow (`emails` job) was checked by reading, not run, since it needs G
 
 Failures, all in `.claude/hooks/merge_email.py`:
 
-- Case 42: the safe pattern ends in `\b`, so `x@users.noreply.github.com.evil.com` counts as a no-reply address. `check_emails.py` rejects the same address because it uses a full match.
+- Case 42: the safe pattern ends in `\b`, so `x@users.noreply.github.com.evil.example` counts as a no-reply address. `check_emails.py` rejects the same address because it uses a full match.
 - Cases 55 and 57: the hook splits a command on newline, `;`, `&&` and `|`, but not on `#`. A `--help` or a no-reply address in a comment after a merge makes the whole part pass. An agent would hit this only by accident, but the DoD says a merge is denied unless it names the address.
 - Case 60 is a note, not a counted failure. On non-JSON input the hook exits 1, which does not deny.
 
