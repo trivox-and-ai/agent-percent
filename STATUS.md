@@ -24,7 +24,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       provide a small rented server; its size is not known yet.
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
-- [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.
+- [ ] An account on a streaming platform: the maintainer's action, after AP-1 and AP-4. Videos are hosted on the
+      project's own website (AP-20); the maintainer adds a video platform later.
 - [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
 - [ ] The list of private values is empty, so names and streets are not checked:
       `admin/requests/2026-12-14-private-list.md`.

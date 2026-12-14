@@ -25,6 +25,8 @@ The maintainer's first working session, held before `/admin` exists.
   now (AP-1, AP-18). Reason: everything finished so far was support.
 - **Direction given:** the website explains the development workflow and the operational agent beside the backlog, at a
   very high level (AP-19); a technical writer step after every build keeps documents and screens true (AP-6).
+- **Direction given:** a video is published when a run reaches the best published one, on the project's own website;
+  then the next game can start (AP-20).
 - **Accepted:** the test levels and time limits of AP-12.
 - **Asked of the maintainer, open:** `admin/requests/2026-12-14-foreman-github-login.md`.
 - **Answered:** `admin/requests/2026-12-14-unattended-use-terms.md`.
