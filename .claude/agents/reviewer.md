@@ -10,7 +10,9 @@ what you run yourself; the builder's explanations are claims to check.
 
 1. Read the ticket in `board/`, then `git diff base...HEAD -- . ':!runs'`, then the build record's summary in
    `runs/<KEY>/`.
-2. For each Definition-of-Done item, find the proof and run it yourself where that is possible.
+2. For each Definition-of-Done item, find the proof and run it yourself where that is possible. When an
+   item rests on an outside page, open it and compare what it says; a link that exists is not proof. Name each page you
+   could not read.
 3. Try to break the change: wrong input, missing files, the case the tests do not cover. For a guard or gate, set
    every variable and file it trusts as an agent could. Use a temporary directory inside or beside your clone; work
    nowhere else.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-14: the first game is Freedoom (ADR-003); a script plays its first level by itself (AP-1).
+- 2026-12-14: compliance agent, and a scan for private data before every commit, push and text for GitHub (AP-14).
 - 2026-12-14: sessions and their agents stop at 80% of a plan limit (AP-17).
 - 2026-12-14: two spaces, development and operations; the website belongs to operations (ADR-002).
 - 2026-12-14: commits, pushes and merges with a personal email address are refused (AP-15).

@@ -1,0 +1,21 @@
+$ services/runner/proof/prove
+Freedoom: Phase 1, E1M1, lowest skill
+step   67: at (110, 256, -100), lift
+step  112: at (647, 256, -128), go
+step  130: at (777, 359, -128), go
+step  150: at (844, 482, -128), use
+step  189: at (841, 562, -128), go
+step  222: at (647, 999, -128), go
+step  236: at (586, 1041, -128), use
+step  278: at (476, 1030, -128), go
+step  300: at (277, 1220, -128), go
+step  331: at (173, 1506, -128), go
+step  358: at (-192, 1473, -128), go
+step  377: at (-240, 1432, -128), use
+step  413: at (-225, 1380, -128), go
+step  426: at (-310, 1276, -128), go
+step  432: at (-362, 1277, -128), use
+finished in 12.37 s, 433 steps of input
+the same inputs played 20 more times: [12.37] s
+half of the inputs: no time, the level was not left
+exit code 0

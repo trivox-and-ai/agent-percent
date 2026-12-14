@@ -132,5 +132,5 @@ anything from that hub into this public repository.
   decoration added afterwards.
 - **Cost is a design constraint.** An agent that plays frame by frame through a model, or a stream that needs
   a model call per second, is wrong by construction. See `docs/token-budget.md`.
-- **Which game is not decided** and constrains everything downstream: it must be legal to stream and to
-  redistribute footage of, scriptable from code, and fun to watch fail. It is ticket AP-1.
+- **The first game is Freedoom (ADR-003).** Titles never say "Doom", footage shows the project's notice, and there is
+  no sound until a sound font's licence is checked.

@@ -38,3 +38,5 @@ The maintainer's first working session, held before `/admin` exists.
   after three rounds no longer waits for the maintainer. Reason: the maintainer expects this to go on by itself.
 - **Decided:** the CI job that looks for private data is required for a merge into `main`, once AP-14 is merged. The
   first game is Freedoom (AP-1).
+- **Decided:** the foreman (AP-8) is postponed. `/admin` (AP-7) waits for it and is defined then: until agents run by
+  themselves, this session is the admin dialogue.

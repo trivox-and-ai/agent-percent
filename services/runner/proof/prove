@@ -1,0 +1,8 @@
+#!/bin/sh
+# Proof for AP-1: builds the container and lets the script play the first level. Needs Docker.
+# The game runs without network, without any folder of this computer but this one, read-only, and as an ordinary user.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+docker build --quiet --tag agent-percent-proof "$here" >/dev/null
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --memory 1g \
+    --volume "$here:/proof:ro" agent-percent-proof python3 -u /proof/proof.py

@@ -8,18 +8,18 @@ last_updated: 2026-12-14
 # Status
 
 **Phase: scaffold.** The repository layout, the always-on rules and the seed backlog exist. The board tool
-(AP-2) and the review, test and retro agents (AP-11, AP-13) are written. No service is written and no server is rented. The
+(AP-2) and the review, test and retro agents (AP-11, AP-13) are written. No service is written, only a proof that a script can
+play the first game, and no server is rented. The
 repository is public on GitHub.
 
-**Next:** a first working prototype: choose the game (AP-1), then a script that speedruns it on a screen that can be
-watched (AP-18). After that product and support take turns, and an obvious bug goes before both. The order is the rank
+**Next:** a first working prototype: the game is chosen (AP-1, ADR-003); now a script speedruns it on a screen
+that can be watched (AP-18). After that product and support take turns, and an obvious bug goes before both. The order is the rank
 of the tickets in `board/backlog/`.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
 
 ## Open items
 
-- [ ] Which game and category first (AP-1). Blocks the runner, the overlay and the videos.
 - [ ] Stack and hosting of the two spaces, development and operations (AP-4, ADR-002). The maintainer will
       provide a small rented server; its size is not known yet.
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
@@ -36,5 +36,6 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 
 ## Key facts
 
+- First game: Freedoom, level E1M2 on the lowest difficulty; the time to reach is 55.49 s (ADR-003).
 - GitHub account: `trivox-and-ai`.
 - Ticket keys: `AP-n`, next free number in `board/README.md`.
