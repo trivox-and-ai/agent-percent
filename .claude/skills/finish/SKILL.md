@@ -35,7 +35,9 @@ get a commit of their own.
    - `park`: stop and bring the ticket to the maintainer.
 
    Tick the Definition-of-Done items that both records show as proven, and no others.
-3. **Retro.** Start the `supervisor` agent with the key, a clone made as in step 2 and the record path inside it.
+3. **Retro.** Commit the records first, read what `git commit` prints and check that `git status` is clean: the scan
+   may have refused one, and a clone holds only what is committed. Then start the `supervisor` agent with the key, a
+   clone made as in step 2 and the record path inside it.
 4. **Settle every proposal** and fill in its Outcome in `retro.md`:
    - `fix`: apply it, or drop it with a reason. If it would loosen a gate, it is not a `fix`.
    - `ticket`: the last resort. First see whether it is small enough to fix now after all. Otherwise look through the

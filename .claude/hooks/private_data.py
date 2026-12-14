@@ -5,14 +5,15 @@
   names go through tools/check_private.py. It is denied when a part of it comes from a variable, another command,
   standard input, an editor or a file that cannot be read.
 - `gh` commands that print a token, and calls of GitHub's API without `gh`, are denied.
-- `git` may not skip its hooks, which check each commit and each push.
+- `git` may not skip its hooks, which check each commit and each push, and may not set an alias that could.
 - No tool may name the directory of the maintainer's private list.
 
 Exit code 2 denies the call. A denial never repeats the command or what was found in it.
 
-This stops mistakes. It does not see what a script, an alias or another program sends or reads, a command or a path
-whose name is put together from pieces, a search through the whole home directory, or text sent with a tool other than
-the shell. Text written about these commands can be denied as well; use the file tools for it.
+This stops mistakes. It does not see a git alias that was there before, changed or deleted git hooks, what a script,
+an alias or another program sends or reads, a command or a path whose name is put together from pieces, a search
+through the whole home directory, or text sent with a tool other than the shell. Text written about these commands
+can be denied as well; use the file tools for it.
 """
 import json
 import re
@@ -84,8 +85,11 @@ def program(words):
 
 
 def git_problem(args):
-    """Switching the git hooks off."""
-    for word in args:
+    """Switching the git hooks off, also by a git alias or a file of settings, which can hold anything."""
+    for before, word in zip([""] + args, args):
+        sets = before in ("-c", "--config-env") or word.startswith("--config-env=") or "config" in args
+        if sets and re.match(r"(--config-env=)?(alias|include(if)?)\.", word, re.I):
+            return "git aliases and included settings can hide what a command does; write the command out"
         if word.startswith("--no-veri") or (not re.search(r"\s", word) and "hookspath" in word.lower()):
             return "the git hooks check every commit and push and are not switched off"
     if "commit" in args and any(re.match(r"-[aepqsvzio]*n", word) for word in args[args.index("commit"):]):
@@ -161,6 +165,8 @@ def gh_problem(args, text, alone, folder):
             return f"the files are larger than {SIZE_LIMIT // 1_000_000} MB together, too large to be checked here"
         for path in files:
             scan.content(path.name, path.read_bytes())
+    except TimeoutError:  # it is an OSError too, but not about a file
+        raise
     except OSError:
         return "a file that the command names cannot be read"
     if scan.problems:

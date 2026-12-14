@@ -26,6 +26,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       cost estimate from measured stages.
 - [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.
 - [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
+- [ ] The list of private values is empty, so names and streets are not checked:
+      `admin/requests/2026-12-14-private-list.md`.
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.

@@ -310,11 +310,15 @@ class PrivateTest(unittest.TestCase):
         for command in ("git commit --no-verify -m x", "git commit -nm x", "git commit -an -m x", "git push --no-verify",
                         "git commit --no-verif -m x", "git -c core.hooksPath=/dev/null commit -m x",
                         "git config core.hookspath x", "ls && git push --no-verify", "bash -c 'git push --no-verify'",
-                        "GIT_CONFIG_COUNT=1 git commit -m x"):
+                        "GIT_CONFIG_COUNT=1 git commit -m x", "git -c alias.x='push --no-verify' x", "git -c alias.x=push x",
+                        "git -c Alias.x='!sh' x", "git config alias.x 'push --no-verify'", "git config set alias.x y",
+                        "git config --global alias.x y", "git --config-env=alias.x=Y x", "git -c include.path=x y",
+                        "git config includeIf.onbranch:main.path x"):
             with self.subTest(denied=command):
                 self.assertEqual(self.data_hook(command), 2)
         for command in ("git commit -q -m 'no --no-verify here'", "git commit -m note", "git push -n origin main",
-                        "git log -n 5", "git commit -F good.md", "git commit --amend --no-edit"):
+                        "git log -n 5", "git commit -F good.md", "git commit --amend --no-edit", "git config user.name",
+                        "git add src/alias.py", "git commit -m 'deny alias.x in git'"):
             with self.subTest(allowed=command):
                 self.assertEqual(self.data_hook(command), 0)
 
@@ -374,6 +378,7 @@ class PrivateTest(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", code, str(DATA_HOOK)], capture_output=True, text=True, env=self.env,
                                 input=json.dumps(call), timeout=10)
         self.assertEqual(result.returncode, 2)
+        self.assertIn("TimeoutError", result.stderr, "the denial gives another reason")
 
     def test_the_time_limit_is_below_the_timeout_of_the_hook(self):
         hooks = json.loads((TOOLS.parent / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
