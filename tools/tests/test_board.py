@@ -49,6 +49,15 @@ class BoardTest(unittest.TestCase):
         self.assertIn(old, path.read_text())
         path.write_text(path.read_text().replace(old, new))
 
+    def record(self, key, name, result):
+        folder = self.root / "runs" / key
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(f"---\nticket: {key}\nresult: {result}\n---\n\n## Summary\n")
+
+    def reviewed(self, key):
+        self.record(key, "02-review.md", "merge")
+        self.record(key, "retro.md", "done")
+
     # new
 
     def test_new_takes_the_next_key_and_rank(self):
@@ -98,6 +107,7 @@ class BoardTest(unittest.TestCase):
         self.new("Second", "--blocked-by", "AP-1")
         self.refused("blocked by AP-1", "move", "AP-2", "todo")
         self.edit("backlog/001-AP-1.md", "- [ ]", "- [x]")
+        self.reviewed("AP-1")
         self.ok("move", "AP-1", "done")
         self.ok("move", "AP-2", "todo")
 
@@ -115,6 +125,18 @@ class BoardTest(unittest.TestCase):
         self.new(body=BODY.replace("- [ ] it stops", "- [x] it stops\n- [ ] it stays stopped"))
         self.refused("it stays stopped", "move", "AP-1", "done")
         self.edit("backlog/001-AP-1.md", "- [ ]", "- [x]")
+        self.reviewed("AP-1")
+        self.ok("move", "AP-1", "done")
+
+    def test_move_to_done_refuses_without_a_passed_review_and_a_retro(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.refused("review", "move", "AP-1", "done")
+        self.record("AP-1", "02-review.md", "merge")
+        self.refused("retro", "move", "AP-1", "done")
+        self.record("AP-1", "retro.md", "done")
+        self.record("AP-1", "10-review.md", "change")
+        self.refused("10-review.md", "move", "AP-1", "done")
+        self.record("AP-1", "11-review.md", "merge")
         self.ok("move", "AP-1", "done")
 
     def test_move_refuses_an_unknown_ticket(self):

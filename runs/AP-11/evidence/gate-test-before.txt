@@ -1,0 +1,17 @@
+........F........
+======================================================================
+FAIL: test_move_to_done_refuses_without_a_passed_review_and_a_retro (test_board.BoardTest.test_move_to_done_refuses_without_a_passed_review_and_a_retro)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 133, in test_move_to_done_refuses_without_a_passed_review_and_a_retro
+    self.refused("review", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+----------------------------------------------------------------------
+Ran 17 tests in 4.028s
+
+FAILED (failures=1)

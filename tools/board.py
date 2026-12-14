@@ -142,6 +142,19 @@ class Board:
                 blockers.append(ref)
         return blockers
 
+    def check_records(self, key):
+        """A ticket closes only after its latest review said merge and its retro is written."""
+        folder = self.root / "runs" / key
+        reviews = sorted(folder.glob("[0-9][0-9]-review.md"))
+        if not reviews:
+            raise Refused(f"{key} has no review record (runs/{key}/NN-review.md)")
+        verdict = Document(reviews[-1]).get("result")
+        if verdict != "merge":
+            raise Refused(f"{key}: the verdict in {reviews[-1].name} is {verdict or 'empty'}, not merge")
+        retro = folder / "retro.md"
+        if not retro.is_file() or Document(retro).get("result") != "done":
+            raise Refused(f"{key} has no finished retro (runs/{key}/retro.md with result: done)")
+
     def new(self, title, kind, priority, epic, ui, source, blocked_by, body):
         if not title.strip() or "\n" in title:
             raise Refused("the title must be one non-empty line")
@@ -176,6 +189,7 @@ class Board:
             unticked = [text for done, text in items if not done]
             if unticked or not items:
                 raise Refused(f"{key} has open Definition-of-Done items: {'; '.join(unticked) or 'none written'}")
+            self.check_records(key)
         ticket.set("status", column)
         ticket.set("updated", datetime.date.today().isoformat())
         target = self.dir / column / f"{self.next_rank(column):03d}-{key}.md"
