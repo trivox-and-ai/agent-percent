@@ -3,4 +3,6 @@
 What is deterministic is a script here, and the agent sees a one-line result (`docs/token-budget.md`, rule 1).
 Each tool has `--help` and a `--self-test`.
 
-Planned: `board.py` (AP-2), `runlog.py` (AP-3).
+- `board.py`: create, move, rank, validate and export tickets. Commands: `board/README.md`.
+
+Tests are in `tests/`. Planned: `runlog.py` (AP-3).

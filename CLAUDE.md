@@ -18,8 +18,8 @@ It is the maintainer's portfolio project. Success is measured by three things, i
 conflict: it is **spectacular** (a stranger keeps watching), it is **visible** (every decision, ticket and
 deploy can be inspected from the website), and it is **autonomous** (the workflow runs without a person).
 
-**Stage (2026-12-14): scaffold.** Nothing is built. There is no build system, no tests, no CI and no server
-yet; the stack is undecided and is chosen through tickets and ADRs, not here. `STATUS.md` is the single source
+**Stage (2026-12-14): scaffold.** Only the board tool and its CI check exist. There is no build system and no
+server yet; the stack is undecided and is chosen through tickets and ADRs, not here. `STATUS.md` is the single source
 of truth for phase, decisions and open items.
 
 **One public repository holds everything** (ADR-001): agents, rules, skills, services, the board and the
@@ -65,7 +65,7 @@ agent-percent/
 │   ├── token-budget.md  model per stage, budgets, the rules for spending
 │   ├── adr/             architecture decision records, one numbering
 │   └── templates/       ticket, run record, ADR, human-action request
-├── .github/workflows/   CI/CD (empty until there is something to check)
+├── .github/workflows/   CI/CD: board tool tests and board validation
 └── credentials/         gitignored, mode 700; agents are denied reading it
 ```
 

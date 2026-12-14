@@ -1,0 +1,178 @@
+"""Tests of tools/board.py. Each one runs the real command against a throwaway board."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL = Path(__file__).resolve().parent.parent / "board.py"
+BODY = "## Problem\n\nIt hurts.\n\n## Definition of Done\n\n- [ ] it stops\n\n## Related\n\n## Comments\n"
+
+
+class BoardTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for name in ("backlog", "todo", "in-progress", "in-review", "done", "epics"):
+            (self.root / "board" / name).mkdir(parents=True)
+        (self.root / "admin" / "requests").mkdir(parents=True)
+        (self.root / "board" / "README.md").write_text("**Next free key: AP-1.**\n")
+        (self.root / "board" / "epics" / "01-x.md").write_text(
+            "---\nkey: EPIC-01\ntitle: X\ntype: Epic\nstatus: active\n---\n\nAbout X.\n")
+
+    def run_tool(self, *args, body=None):
+        return subprocess.run([sys.executable, str(TOOL), "--root", str(self.root), *args],
+                              input=body, capture_output=True, text=True)
+
+    def ok(self, *args, body=None):
+        result = self.run_tool(*args, body=body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def refused(self, reason, *args, body=None):
+        before = self.files()
+        result = self.run_tool(*args, body=body)
+        self.assertEqual(result.returncode, 1, "the command was not refused")
+        self.assertIn(reason, result.stderr)
+        self.assertEqual(self.files(), before, "a refused command changed the board")
+
+    def files(self):
+        return {str(p.relative_to(self.root)): p.read_text() for p in self.root.rglob("*.md")}
+
+    def new(self, title="A ticket", *extra, body=BODY):
+        return self.ok("new", "--title", title, "--type", "Task", "--source", "maintainer", *extra, body=body)
+
+    def edit(self, name, old, new):
+        path = self.root / "board" / name
+        self.assertIn(old, path.read_text())
+        path.write_text(path.read_text().replace(old, new))
+
+    # new
+
+    def test_new_takes_the_next_key_and_rank(self):
+        self.new("First")
+        self.new("Second", "--epic", "EPIC-01")
+        self.assertIn("key: AP-2\ntitle: Second\n", self.files()["board/backlog/002-AP-2.md"])
+        self.assertIn("AP-3.", self.files()["board/README.md"])
+        self.ok("validate")
+
+    def test_new_skips_a_key_in_use_when_the_counter_is_behind(self):
+        self.new()
+        self.edit("README.md", "AP-2", "AP-1")
+        self.new()
+        self.assertIn("board/backlog/002-AP-2.md", self.files())
+
+    def test_new_refuses_without_a_definition_of_done(self):
+        args = ("new", "--title", "T", "--type", "Task", "--source", "maintainer")
+        for body in ("## Problem\n\nIt hurts.\n",
+                     "## Definition of Done\n\nIt works.\n",
+                     "## Definition of Done\n\n- [ ] (checkable items, one claim each)\n",
+                     "## Problem\n\n- [ ] an item in the wrong section\n\n## Definition of Done\n"):
+            with self.subTest(body=body):
+                self.refused("Definition of Done", *args, body=body)
+
+    def test_new_refuses_an_unknown_epic_and_a_broken_title(self):
+        args = ("new", "--type", "Task", "--source", "maintainer")
+        self.refused("no such epic", *args, "--title", "T", "--epic", "EPIC-99", body=BODY)
+        self.refused("title", *args, "--title", "T\nstatus: done", body=BODY)
+
+    def test_a_title_with_a_colon_survives(self):
+        self.new('Tool: "quoted" # 1')
+        self.ok("validate")
+        self.ok("export", "--out", str(self.root / "b.json"))
+        self.assertEqual(json.loads((self.root / "b.json").read_text())["tickets"][0]["title"],
+                         'Tool: "quoted" # 1')
+
+    # move
+
+    def test_move_changes_the_folder_and_the_status(self):
+        self.new()
+        self.ok("move", "AP-1", "todo")
+        self.assertNotIn("board/backlog/001-AP-1.md", self.files())
+        self.assertIn("status: todo\n", self.files()["board/todo/001-AP-1.md"])
+
+    def test_move_refuses_while_a_blocking_ticket_is_open(self):
+        self.new()
+        self.new("Second", "--blocked-by", "AP-1")
+        self.refused("blocked by AP-1", "move", "AP-2", "todo")
+        self.edit("backlog/001-AP-1.md", "- [ ]", "- [x]")
+        self.ok("move", "AP-1", "done")
+        self.ok("move", "AP-2", "todo")
+
+    def test_move_refuses_while_a_request_is_open_or_unknown(self):
+        request = self.root / "admin" / "requests" / "2026-01-01-server.md"
+        request.write_text("---\ntitle: A server\nstatus: open          # open | answered\n---\n")
+        self.new("T", "--blocked-by", "request/2026-01-01-server.md")
+        self.refused("blocked by request/", "move", "AP-1", "todo")
+        request.write_text("---\ntitle: A server\nstatus: answered\n---\n")
+        self.ok("move", "AP-1", "todo")
+        self.new("U", "--blocked-by", "request/missing.md")
+        self.refused("blocked by request/missing.md", "move", "AP-2", "todo")
+
+    def test_move_to_done_refuses_an_unticked_item(self):
+        self.new(body=BODY.replace("- [ ] it stops", "- [x] it stops\n- [ ] it stays stopped"))
+        self.refused("it stays stopped", "move", "AP-1", "done")
+        self.edit("backlog/001-AP-1.md", "- [ ]", "- [x]")
+        self.ok("move", "AP-1", "done")
+
+    def test_move_refuses_an_unknown_ticket(self):
+        self.refused("no such ticket", "move", "AP-9", "todo")
+
+    # rank
+
+    def test_rank_reorders_the_column(self):
+        for title in "abc":
+            self.new(title)
+        self.ok("rank", "AP-3", "1")
+        names = sorted(name for name in self.files() if "backlog" in name)
+        self.assertEqual([name[-11:-3] for name in names], ["001-AP-3", "002-AP-1", "003-AP-2"])
+        self.refused("positions 1 to 3", "rank", "AP-3", "4")
+
+    # validate and export
+
+    def test_validate_reports_every_column_and_status_mismatch(self):
+        self.new()
+        self.new()
+        self.edit("backlog/001-AP-1.md", "status: backlog", "status: todo")
+        self.edit("backlog/002-AP-2.md", "status: backlog", "status: done")
+        self.refused("001-AP-1.md: status is todo", "validate")
+        self.refused("002-AP-2.md: status is done", "validate")
+
+    def test_validate_reports_other_damage(self):
+        for old, new, reason in (("key: AP-1", "key: AP-7", "key is AP-7"),
+                                 ("- [ ] it stops", "it stops", "no checkable"),
+                                 ("title: A ticket", "title: A: ticket", "double quotes"),
+                                 ("priority: P3", "priority: P9", "priority is P9"),
+                                 ("---\nkey", "key", "no frontmatter")):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.new()
+                self.edit("backlog/001-AP-1.md", old, new)
+                self.refused(reason, "validate")
+
+    def test_validate_reports_a_duplicate_key(self):
+        self.new()
+        text = self.files()["board/backlog/001-AP-1.md"]
+        (self.root / "board/todo/001-AP-1.md").write_text(text.replace("status: backlog", "status: todo"))
+        self.refused("same key as", "validate")
+
+    def test_export_holds_what_the_website_needs(self):
+        self.new("Shown", "--epic", "EPIC-01")
+        self.ok("export")
+        data = json.loads((self.root / "dist/board.json").read_text())
+        ticket = data["tickets"][0]
+        self.assertEqual((ticket["key"], ticket["status"], ticket["rank"]), ("AP-1", "backlog", 1))
+        self.assertEqual(ticket["problem"], "It hurts.")
+        self.assertEqual(ticket["definition_of_done"], [{"done": False, "text": "it stops"}])
+        self.assertEqual(data["epics"][0]["description"], "About X.")
+
+    def test_export_refuses_an_invalid_board(self):
+        self.new()
+        self.edit("backlog/001-AP-1.md", "priority: P3", "priority: P9")
+        self.refused("not valid", "export")
+
+
+if __name__ == "__main__":
+    unittest.main()

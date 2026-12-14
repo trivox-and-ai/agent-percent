@@ -24,5 +24,17 @@ role. The board is rendered read-only on the website, so write for a stranger.
 
 ## Commands
 
-None yet. `tools/board.py` (AP-2) will provide `new`, `move`, `validate`, `rank` and `export`; until then
-tickets are created and moved by hand, and the key counter above is bumped by hand.
+`tools/board.py` does all bookkeeping; tickets are not created, moved or renumbered by hand.
+
+| Command | Does | Refuses |
+|---|---|---|
+| `new --title T --type Task --source maintainer < body.md` | writes a ticket at the end of `backlog/` with the next free key | a body without a checkable Definition of Done, an unknown epic |
+| `move AP-n <column>` | moves the file and sets `status:` | an open `blocked_by`; `done` with an unticked item |
+| `rank AP-n <position>` | sets the position in the column and renumbers it | a position outside the column |
+| `validate` | lists every inconsistency; CI runs it | |
+| `export` | writes `dist/board.json` for the website | an invalid board |
+
+`blocked_by:` holds ticket keys or `request/<file>`, separated by commas. A ticket blocks until it is in
+`done/`, a request until its status is `answered` or `done`; a declined request keeps blocking until the
+ticket is changed. A title with a colon followed by a space is written in double quotes. The export holds raw
+ticket text, so whatever renders it must escape it.

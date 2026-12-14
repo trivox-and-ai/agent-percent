@@ -7,8 +7,8 @@ last_updated: 2026-12-14
 
 # Status
 
-**Phase: scaffold.** The repository layout, the always-on rules and the seed backlog exist. No skill, agent,
-guard, tool or service is written. No server is rented. The repository is public on GitHub.
+**Phase: scaffold.** The repository layout, the always-on rules and the seed backlog exist. The board tool
+is written (AP-2). No skill, agent, guard or service is written. No server is rented. The repository is public on GitHub.
 
 **Next:** build the smallest workflow that can run itself (epic 01), in this order: AP-2, AP-3, AP-6, AP-10, AP-9,
 AP-8, AP-7. Then one supervised run of a small real ticket, then the foreman starts on AP-1.
@@ -26,10 +26,9 @@ Newest first. A decision is superseded by a new entry that links the old one.
   limit reaches 80%, and resumes after that window resets (AP-9). Decided by the maintainer.
 - **2026-12-14 — Order of the bootstrap.** The foreman (AP-8), the usage pause (AP-9) and how agents run (AP-10,
   split from AP-4) are tickets of their own; the admin dialogue (AP-7) moves up to P1, ahead of AP-1.
-- **2026-12-14 — PROPOSED, not in force: bootstrap exception.** AP-2, AP-3 and AP-6 to AP-10 are built in the
-  maintainer's session without the full stage path, because that path does not exist yet. It would end with the
-  first supervised run. It loosens a gate, so it needs the maintainer's explicit confirmation.
-
+- **2026-12-14 — Bootstrap exception, approved by the maintainer.** AP-2, AP-3 and AP-6 to AP-10 are built in the
+  maintainer's session without the full stage path, because that path does not exist yet. It ends with the first
+  supervised run. Each ticket still gets a branch, tests and a pull request that the maintainer approves.
 - **2026-12-14 — Name: Agent%** (directory and repository `agent-percent`, ticket prefix `AP`). Chosen by the
   maintainer over Splitwright, Open Kitchen and Ghostline. Domain and trademark availability not checked.
 - **2026-12-14 — One public repository for everything** (ADR-001): agents, rules, services, board and kitchen.
@@ -43,10 +42,9 @@ Newest first. A decision is superseded by a new entry that links the old one.
 - [ ] Which game and category first (AP-1). Blocks the runner, the overlay and the videos.
 - [ ] Stack and hosting of the three servers (AP-4).
 - [x] Create the public GitHub repository and push.
-- [ ] Confirm or reject the bootstrap exception (decision log, 2026-12-14).
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
-- [ ] First CI check, and then branch protection on `main`: needs something to check (AP-2).
+- [ ] Branch protection on `main`, once the first CI check (AP-2) is merged.
 - [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.
 - [ ] LinkedIn URL for `README.md` and the website.
 - [ ] Check the name: domain, handle on the streaming and video platforms, trademark.
