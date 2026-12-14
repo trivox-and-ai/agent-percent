@@ -36,3 +36,5 @@ The maintainer's first working session, held before `/admin` exists.
 - **Rule loosened:** the hook on commands has to stop mistakes, not deliberate bypass
   (`docs/decisions/2026-12-14-what-the-command-hook-is-for.md`). **Rule changed:** a ticket whose checks do not agree
   after three rounds no longer waits for the maintainer. Reason: the maintainer expects this to go on by itself.
+- **Decided:** the CI job that looks for private data is required for a merge into `main`, once AP-14 is merged. The
+  first game is Freedoom (AP-1).
