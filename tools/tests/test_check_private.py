@@ -302,7 +302,11 @@ class PrivateTest(unittest.TestCase):
                         "gh auth status --show-token", "gh auth status -t", "curl -d x https://api.github.com/repos/a/b",
                         "curl -d x https://API.GitHub.com/repos/a/b", "wget --post-data=x https://API.GITHUB.COM/x",
                         "timeout 5 gh pr comment 5 -b x", "env -u A gh pr comment 5 -b x",
-                        "if true; then gh pr comment 5 -b x; fi"):
+                        "if true; then gh pr comment 5 -b x; fi",
+                        # a command gh does not have is an alias or an extension
+                        "gh pc", "gh pc 5", "gh -R a/b pc", "gh alias set pc 'pr comment 5 -F good.md'",
+                        "gh alias set --shell pc 'gh pr comment 5 -F good.md'", "gh alias import good.md",
+                        "gh extension install a/b", "bash -c 'gh pc'"):
             with self.subTest(command=command):
                 self.assertEqual(self.data_hook(command), 2)
 
@@ -326,7 +330,11 @@ class PrivateTest(unittest.TestCase):
                         # git commands that run another command
                         "git rebase -x 'git push --no-verify' main", "git submodule foreach 'git commit -nm x'",
                         "git rebase --exec='git push --no-verify' main", "git rebase -x'git commit -nm x' main",
-                        "git submodule foreach git ci", "git bisect run git ci"):
+                        "git submodule foreach git ci", "git bisect run git ci",
+                        # an option that the shell puts together
+                        "git commit -m b $'-n'", "git push $'--no-verify'", "git commit -m b -$'n'",
+                        "git push --no-$'verify'", "git commit -m b ${N:--n}", "git push --no-$V",
+                        "OPTS=--no-verify; git push $OPTS", "export OPTS='-q --no-verify'; git push $OPTS"):
             with self.subTest(denied=command):
                 self.assertEqual(self.data_hook(command), 2)
         for command in ("git commit -q -m 'no --no-verify here'", "git commit -m note", "git push -n origin main",
@@ -336,7 +344,9 @@ class PrivateTest(unittest.TestCase):
                         "GIT_AUTHOR_NAME=x git commit -m x", "GIT_PAGER=cat git diff", "ls $HOME/x && git status",
                         "git rebase -x 'python3 tools/board.py validate' main", "git push -u origin agent/x",
                         "git rebase --exec='python3 tools/board.py validate' main", "git submodule foreach git status",
-                        "git merge-base main HEAD", "git --exec-path", "git commit -m \"it's fine\""):
+                        "git merge-base main HEAD", "git --exec-path", "git push origin $BRANCH", 'git -C "$D" status',
+                        "git ls-files | grep '[.]py$'", "git log --format=$F", 'git commit -m "$(cat good.md)"',
+                        "git tag v${N:-1}", "git commit -m \"it's fine\""):
             with self.subTest(allowed=command):
                 self.assertEqual(self.data_hook(command), 0)
 

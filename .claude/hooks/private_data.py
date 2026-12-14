@@ -4,6 +4,7 @@
 - A `gh` command that is not known only to read must be alone and written out in full. Its text and every file it
   names go through tools/check_private.py. It is denied when a part of it comes from a variable, another command,
   standard input, an editor or a file that cannot be read.
+- A `gh` command that is not in READS or SENDS is denied, so an alias or an extension is of no use.
 - `gh` commands that print a token, and calls of GitHub's API without `gh`, are denied.
 - `git` may not skip its hooks, which check each commit and each push. Only the commands in GIT_COMMANDS pass, so an
   alias is of no use wherever it was set, and no command may name a variable that gives git other settings.
@@ -11,7 +12,11 @@
 
 Exit code 2 denies the call. A denial never repeats the command or what was found in it.
 
-This stops mistakes. It does not see changed or deleted git hooks, a clone that has none, what a script, a shell
+Its job is to stop mistakes: a command that an agent could write in normal work. A command that makes sense only as a
+way around this hook is outside its job, because a shell text can always be written in one more way. What stops that
+is an agent without the access (AP-4, AP-8); see docs/decisions/2026-12-14-what-the-command-hook-is-for.md.
+
+It also does not see changed or deleted git hooks, a clone that has none, what a script, a shell
 alias or another program sends or reads, a command, a variable or a path whose name is put together from pieces, a
 search through the whole home directory, or text sent with a tool other than the shell. Text written about these commands
 can be denied as well; use the file tools for it.
@@ -38,6 +43,7 @@ READS = {
     "variable": {"list", "get"}, "auth": {"status"}, "search": None, "status": None, "browse": None, "help": None,
     "version": None, "--version": None,
 }
+SENDS = {"api", "org", "project", "discussion"}  # and those in READS, when they do more than read
 # Words that run the command that follows them.
 PREFIXES = {"env", "sudo", "command", "exec", "nohup", "time", "timeout", "xargs", "nice", "find", "watch", "then", "do",
             "else", "if", "elif", "while", "until", "!", "{", "builtin", "noglob", "stdbuf", "setsid"}
@@ -56,6 +62,8 @@ GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
                           "--attr-source"}
 # Variables that make git use other settings, other hooks or other programs.
 GIT_SETTINGS = re.compile(r"GIT_(CONFIG|DIR|COMMON_DIR|EXEC_PATH|TEMPLATE_DIR)|(?<![\w$])HOME\+?=")
+# An option that the shell puts together: $'-n', --no-$X, ${X:--n}.
+BUILT_OPTION = re.compile(r"\$-|-[\w-]*\$[\w{]|\$\{\w+:?[-+=]-")
 ASSIGNMENT = re.compile(r"\w+\+?=")
 FILE_OPTIONS = {"--body-file", "--notes-file", "--input", "--template"}
 BODY = {"-b", "--body", "-F", "--body-file", "-f", "--fill", "--fill-first", "--fill-verbose"}
@@ -115,6 +123,8 @@ def git_problem(args):
     command = git_command(args)
     if command is not None and command not in GIT_COMMANDS:
         return "this is not a git command that the hook knows (GIT_COMMANDS); a git alias is not used"
+    if any(BUILT_OPTION.match(word) for word in args):
+        return "write the options of git out, without $"
     if any(word.startswith("--exec-path=") for word in args):
         return "git uses its own programs"
     if command in GIT_RUNS_OTHERS and "git" in args:
@@ -132,14 +142,20 @@ def git_problem(args):
     return None
 
 
-def reads_only(args):
-    """True when a `gh` command is known to send no text."""
+def gh_words(args):
+    """The arguments of `gh` that are not options."""
     words, rest = [], iter(args)
     for word in rest:
         if word in ("-R", "--repo", "--hostname"):
             next(rest, None)
         elif not word.startswith("-") or word == "--version":
             words.append(word)
+    return words
+
+
+def reads_only(args):
+    """True when a `gh` command is known to send no text."""
+    words = gh_words(args)
     if not words or (args[-1] in ("--help", "-h") and len(args) <= 3):
         return True
     if words[0] == "api":
@@ -175,6 +191,8 @@ def files_named(args, folder):
 def gh_problem(args, text, alone, folder):
     if args[:2] == ["auth", "token"] or ("auth" in args and any(re.match(r"-\w*t|--show-t", word) for word in args)):
         return "this would print a token"
+    if any(word not in READS and word not in SENDS for word in gh_words(args)[:1]):
+        return "this is not a gh command that the hook knows (READS, SENDS); aliases and extensions are not used"
     if reads_only(args):
         return None
     if not alone or expands(text):
@@ -220,6 +238,8 @@ def command_problem(text, folder, outermost=True):
         return None
     for words in found:
         name, args = program(words)
+        if any(ASSIGNMENT.match(word) and re.search(r"=(.*\s)?--no-veri", word, re.S) for word in words):
+            return "the git hooks check every commit and push and are not switched off"
         shell = any(word.rsplit("/", 1)[-1] in SHELLS for word in words) or (
             name == "git" and git_command(args) in GIT_RUNS_OTHERS)
         for word in words:

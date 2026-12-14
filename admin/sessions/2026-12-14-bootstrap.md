@@ -33,3 +33,6 @@ The maintainer's first working session, held before `/admin` exists.
 - **Asked:** why the checks of AP-14 failed round after round, and what to fix in general. Answer: each fix closed the
   case that was found, not its kind. **Rule added:** fix the kind of fault; a guard lists what is allowed (`finish` skill,
   `tester` agent). One more round after the third was approved.
+- **Rule loosened:** the hook on commands has to stop mistakes, not deliberate bypass
+  (`docs/decisions/2026-12-14-what-the-command-hook-is-for.md`). **Rule changed:** a ticket whose checks do not agree
+  after three rounds no longer waits for the maintainer. Reason: the maintainer expects this to go on by itself.

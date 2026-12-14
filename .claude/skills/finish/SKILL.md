@@ -35,7 +35,10 @@ get a commit of their own.
    - `block`, `change` or `fail`: fix the kind of fault, not only the case they found. Say in the build record what kind it
      is, why it was possible and which other members of it you tried. Commit, and repeat this step with **new** agents.
      A second failure of the same kind means the design is wrong: change the design, do not add another case.
-     After the third round without agreement, stop and bring the ticket to the maintainer.
+     After the third round without agreement do not ask and do not go on as before: say in the build record what all
+     failures have in common, then change the design, or move what cannot be met here into the ticket it belongs to.
+     After the sixth, write a request in `admin/requests/`, block the ticket on it and take the next one. Loosening a
+     check is never the way out without the maintainer.
    - `park`: stop and bring the ticket to the maintainer.
 
    Tick the Definition-of-Done items that both records show as proven, and no others.
