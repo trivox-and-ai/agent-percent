@@ -24,16 +24,17 @@ is counted with one of the engines that play it.
 | [SuperTux](https://github.com/SuperTux/supertux) | 184,410 installs, 3.2k stars | mostly CC-BY-SA; art not listed file by file | input recording is documented, not found in the present source | 24 to 50 s for a level, 12 min in full | very good |
 | [Freedoom](https://github.com/freedoom/freedoom) | 84,780 installs in two parts, 1.4k stars | BSD-3-Clause, two colour tables GPL | yes, proven below | 8 to 55 s for a level, 33 min for an episode | good, fast, failure is plain |
 | [Dungeon Crawl Stone Soup](https://github.com/crawl/crawl) | 57,515 installs, 3.1k stars | CC0 tiles, older ones unclear | yes, has its own script language | 17 min and more | slow, turn by turn |
-| [Neverball](https://github.com/Neverball/neverball) | 459 stars | not stated | not checked | 3 min and more | good |
+| [Neverball](https://github.com/Neverball/neverball) | 459 stars | GPL-2 or later, [with listed exceptions](https://github.com/Neverball/neverball/blob/master/LICENSE.md) | not checked | 3 min and more | good |
 
 - SuperTuxKart and SuperTux are more popular, but CC-BY-SA asks for every author's name and may bind the video itself
   to the same licence. That is the kind of obligation to avoid.
 - Dungeon Crawl's leaderboards forbid scripts and automatic play, and it is slow to watch.
-- Neverball is out: a licence that stays unclear rules a candidate out.
+- Neverball is by far the least popular, and whether a script can play it was not checked.
 
 ## Decision
 
-**Freedoom: Phase 1**, played by the engine **dsda-doom**. Approved by the maintainer on 2026-12-14. It is the most
+**Freedoom: Phase 1**, played by the engine **dsda-doom**. Approved by the maintainer on 2026-12-14
+([session](../../admin/sessions/2026-12-14-bootstrap.md)). It is the most
 popular candidate that asks for nothing but a notice.
 
 **Category:** one level, **E1M2, as fast as possible on the lowest difficulty** ("Please Don't Kill Me", skill 1). Any
