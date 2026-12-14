@@ -1,0 +1,24 @@
+before
+   WRONG 0 git rebase --exec='git push --no-verify' main
+   WRONG 0 git rebase -x'git commit -nm x' main
+   WRONG 0 git submodule foreach git ci
+   WRONG 0 git bisect run git ci
+   ok    2 git submodule foreach --recursive 'git ci'
+   ok    2 git submodule foreach git push --no-verify
+   ok    0 git rebase --exec='python3 tools/board.py validate' main
+   ok    0 git submodule foreach git status
+   ok    0 git bisect run python3 x.py
+   ok    0 git rebase main
+   ok    0 git submodule update --init
+after
+   ok    2 git rebase --exec='git push --no-verify' main
+   ok    2 git rebase -x'git commit -nm x' main
+   ok    2 git submodule foreach git ci
+   ok    2 git bisect run git ci
+   ok    2 git submodule foreach --recursive 'git ci'
+   ok    2 git submodule foreach git push --no-verify
+   ok    0 git rebase --exec='python3 tools/board.py validate' main
+   ok    0 git submodule foreach git status
+   ok    0 git bisect run python3 x.py
+   ok    0 git rebase main
+   ok    0 git submodule update --init

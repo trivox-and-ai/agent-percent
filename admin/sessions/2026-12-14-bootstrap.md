@@ -30,3 +30,6 @@ The maintainer's first working session, held before `/admin` exists.
 - **Accepted:** the test levels and time limits of AP-12.
 - **Asked of the maintainer, open:** `admin/requests/2026-12-14-foreman-github-login.md`.
 - **Answered:** `admin/requests/2026-12-14-unattended-use-terms.md`.
+- **Asked:** why the checks of AP-14 failed round after round, and what to fix in general. Answer: each fix closed the
+  case that was found, not its kind. **Rule added:** fix the kind of fault; a guard lists what is allowed (`finish` skill,
+  `tester` agent). One more round after the third was approved.

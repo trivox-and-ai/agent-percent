@@ -5,14 +5,15 @@
   names go through tools/check_private.py. It is denied when a part of it comes from a variable, another command,
   standard input, an editor or a file that cannot be read.
 - `gh` commands that print a token, and calls of GitHub's API without `gh`, are denied.
-- `git` may not skip its hooks, which check each commit and each push, and may not set an alias that could.
+- `git` may not skip its hooks, which check each commit and each push. Only the commands in GIT_COMMANDS pass, so an
+  alias is of no use wherever it was set, and no command may name a variable that gives git other settings.
 - No tool may name the directory of the maintainer's private list.
 
 Exit code 2 denies the call. A denial never repeats the command or what was found in it.
 
-This stops mistakes. It does not see a git alias that was there before, changed or deleted git hooks, what a script,
-an alias or another program sends or reads, a command or a path whose name is put together from pieces, a search
-through the whole home directory, or text sent with a tool other than the shell. Text written about these commands
+This stops mistakes. It does not see changed or deleted git hooks, a clone that has none, what a script, a shell
+alias or another program sends or reads, a command, a variable or a path whose name is put together from pieces, a
+search through the whole home directory, or text sent with a tool other than the shell. Text written about these commands
 can be denied as well; use the file tools for it.
 """
 import json
@@ -41,6 +42,20 @@ READS = {
 PREFIXES = {"env", "sudo", "command", "exec", "nohup", "time", "timeout", "xargs", "nice", "find", "watch", "then", "do",
             "else", "if", "elif", "while", "until", "!", "{", "builtin", "noglob", "stdbuf", "setsid"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "ssh", "su"} | PREFIXES
+# Git commands that pass. One that is missing here is denied: add it when it neither sends anything nor skips the hooks.
+GIT_COMMANDS = set("""
+    add am apply archive bisect blame branch cat-file check-attr check-ignore check-ref-format checkout cherry
+    cherry-pick clean clone commit commit-tree config count-objects describe diff diff-files diff-index diff-tree fetch
+    for-each-ref format-patch fsck gc grep hash-object help init log ls-files ls-remote ls-tree maintenance merge
+    merge-base merge-file merge-tree mv name-rev notes prune pull push range-diff read-tree rebase reflog remote repack
+    reset restore rev-list rev-parse revert rm shortlog show show-branch show-ref sparse-checkout stash status
+    stripspace submodule switch symbolic-ref tag update-index update-ref var verify-commit verify-pack verify-tag
+    version worktree write-tree""".split())
+GIT_RUNS_OTHERS = {"rebase", "bisect", "submodule"}  # these take a command to run as an argument
+GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
+                          "--attr-source"}
+# Variables that make git use other settings, other hooks or other programs.
+GIT_SETTINGS = re.compile(r"GIT_(CONFIG|DIR|COMMON_DIR|EXEC_PATH|TEMPLATE_DIR)|(?<![\w$])HOME\+?=")
 ASSIGNMENT = re.compile(r"\w+\+?=")
 FILE_OPTIONS = {"--body-file", "--notes-file", "--input", "--template"}
 BODY = {"-b", "--body", "-F", "--body-file", "-f", "--fill", "--fill-first", "--fill-verbose"}
@@ -84,8 +99,28 @@ def program(words):
     return words[position].rsplit("/", 1)[-1], words[position + 1:]
 
 
+def git_command(args):
+    """The git command among the arguments of `git`, past the options before it."""
+    rest = iter(args)
+    for word in rest:
+        if word in GIT_OPTIONS_WITH_VALUE:
+            next(rest, None)
+        elif not word.startswith("-"):
+            return word
+    return None
+
+
 def git_problem(args):
-    """Switching the git hooks off, also by a git alias or a file of settings, which can hold anything."""
+    """A git command that is not known, or that switches the git hooks off."""
+    command = git_command(args)
+    if command is not None and command not in GIT_COMMANDS:
+        return "this is not a git command that the hook knows (GIT_COMMANDS); a git alias is not used"
+    if any(word.startswith("--exec-path=") for word in args):
+        return "git uses its own programs"
+    if command in GIT_RUNS_OTHERS and "git" in args:
+        problem = git_problem(args[args.index("git") + 1:])
+        if problem:
+            return problem
     for before, word in zip([""] + args, args):
         sets = before in ("-c", "--config-env") or word.startswith("--config-env=") or "config" in args
         if sets and re.match(r"(--config-env=)?(alias|include(if)?)\.", word, re.I):
@@ -185,12 +220,13 @@ def command_problem(text, folder, outermost=True):
         return None
     for words in found:
         name, args = program(words)
-        shell = any(word.rsplit("/", 1)[-1] in SHELLS for word in words)
+        shell = any(word.rsplit("/", 1)[-1] in SHELLS for word in words) or (
+            name == "git" and git_command(args) in GIT_RUNS_OTHERS)
         for word in words:
             # A quoted argument can hold a command: bash -c '...', "$(...)".
             if word != text and (re.search(r"\$\(|`", word) or (shell and re.search(r"\s", word))):
                 inside = re.search(r"\$\((.*)\)|`(.*)`", word, re.S)
-                inner = word if shell else inside and (inside[1] or inside[2])
+                inner = re.sub(r"^(--exec=|-x)", "", word) if shell else inside and (inside[1] or inside[2])
                 problem = command_problem(inner, folder, False) if inner else None
                 if problem and name != "gh":
                     return problem
@@ -199,8 +235,6 @@ def command_problem(text, folder, outermost=True):
             problem = gh_problem(args, text, outermost and len(found) == 1 and words[0] == "gh", folder)
         elif name == "git":
             problem = git_problem(args)
-            if any(re.match(r"GIT_CONFIG", word) for word in words[:len(words) - len(args)]):
-                problem = "the git hooks check every commit and push and are not switched off"
         elif name in ("curl", "wget", "http", "https", "xh") and re.search(
                 r"(api|uploads)\.github\.com", " ".join(args), re.I):
             problem = "GitHub's API is used with gh, so that what is sent can be checked"
@@ -220,6 +254,8 @@ def problem_of(call):
         named = [re.sub(r"[\"'\\]", "", given["command"])]
     if any(PRIVATE_LIST.search(str(text)) for text in named if text):
         return "the private list is the maintainer's alone"
+    if tool == "Bash" and GIT_SETTINGS.search(named[0]):
+        return "no command names a variable that gives git other settings (GIT_CONFIG, GIT_DIR, HOME and the like)"
     if tool == "Bash":
         return command_problem(given["command"], Path(call.get("cwd") or "."))
     return None

@@ -313,12 +313,30 @@ class PrivateTest(unittest.TestCase):
                         "GIT_CONFIG_COUNT=1 git commit -m x", "git -c alias.x='push --no-verify' x", "git -c alias.x=push x",
                         "git -c Alias.x='!sh' x", "git config alias.x 'push --no-verify'", "git config set alias.x y",
                         "git config --global alias.x y", "git --config-env=alias.x=Y x", "git -c include.path=x y",
-                        "git config includeIf.onbranch:main.path x"):
+                        "git config includeIf.onbranch:main.path x",
+                        # every way to hand git other settings, in this command or for a later one
+                        "export GIT_CONFIG_COUNT=1", "GIT_CONFIG_COUNT=1; git commit -m x", "declare -x GIT_CONFIG_COUNT=1",
+                        "export GIT_CONFIG_PARAMETERS=x", "read GIT_CONFIG_COUNT < x", "export GIT_CONFIG'_COUNT'=1",
+                        "env GIT_CONFIG_GLOBAL=x git commit -m x", "export GIT_DIR=x", "GIT_EXEC_PATH=x git push",
+                        "HOME=x git commit -m x", "export HOME=x; git push", "git --exec-path=x push",
+                        # a command git does not have is an alias, wherever it was set
+                        "git ci -m x", "git -C x ci", "git -c a.b=c ci", "git --git-dir x ci", "git $X", "env git ci",
+                        # commands that send without the hook for a push
+                        "git send-pack origin main", "git http-push x", "git send-email x",
+                        # git commands that run another command
+                        "git rebase -x 'git push --no-verify' main", "git submodule foreach 'git commit -nm x'",
+                        "git rebase --exec='git push --no-verify' main", "git rebase -x'git commit -nm x' main",
+                        "git submodule foreach git ci", "git bisect run git ci"):
             with self.subTest(denied=command):
                 self.assertEqual(self.data_hook(command), 2)
         for command in ("git commit -q -m 'no --no-verify here'", "git commit -m note", "git push -n origin main",
                         "git log -n 5", "git commit -F good.md", "git commit --amend --no-edit", "git config user.name",
-                        "git add src/alias.py", "git commit -m 'deny alias.x in git'"):
+                        "git add src/alias.py", "git commit -m 'deny alias.x in git'",
+                        "git", "git --version", "git -C x status", "git -c user.name=x --no-pager log", "git --git-dir=x log",
+                        "GIT_AUTHOR_NAME=x git commit -m x", "GIT_PAGER=cat git diff", "ls $HOME/x && git status",
+                        "git rebase -x 'python3 tools/board.py validate' main", "git push -u origin agent/x",
+                        "git rebase --exec='python3 tools/board.py validate' main", "git submodule foreach git status",
+                        "git merge-base main HEAD", "git --exec-path", "git commit -m \"it's fine\""):
             with self.subTest(allowed=command):
                 self.assertEqual(self.data_hook(command), 0)
 

@@ -7,6 +7,8 @@ description: Finish a built ticket - compliance, review and test by three separa
 
 Before the build there is a plan, `runs/<KEY>/NN-plan.md`, and the `compliance` agent has cleared it in
 `NN-compliance-plan.md`, in a clone of its own as in step 2. The board tool does not start a ticket without that.
+The plan of a guard or gate says what it must stop, what it does not stop and what covers that instead. It allows what
+is known to be good and denies the rest; a list of what is bad is never complete and needs a reason.
 
 Runs after the build of `<KEY>` is committed on its branch with a build record. The session that built the ticket
 runs these steps but never writes a verdict, a test result, a compliance result or the retro itself.
@@ -30,7 +32,9 @@ get a commit of their own.
    whatever the agent reported.
 
    They agree when compliance says `clear`, the review `merge` and the test `pass`. Otherwise:
-   - `block`, `change` or `fail`: fix what they found, add a build record, commit, and repeat this step with **new** agents.
+   - `block`, `change` or `fail`: fix the kind of fault, not only the case they found. Say in the build record what kind it
+     is, why it was possible and which other members of it you tried. Commit, and repeat this step with **new** agents.
+     A second failure of the same kind means the design is wrong: change the design, do not add another case.
      After the third round without agreement, stop and bring the ticket to the maintainer.
    - `park`: stop and bring the ticket to the maintainer.
 
