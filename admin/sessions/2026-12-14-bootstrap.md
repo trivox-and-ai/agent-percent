@@ -42,3 +42,5 @@ The maintainer's first working session, held before `/admin` exists.
   themselves, this session is the admin dialogue.
 - **Corrected:** the product is the platform that streams how speedruns are searched for and invented, not the runs. AP-18
   ignored that and is rewritten (`docs/decisions/2026-12-14-the-show-is-the-search.md`).
+- **Direction given:** the way the development agent searched for a route through E1M2 is what the stream should show. It
+  is written down as the model for the operational agent: `runs/AP-18/reference-episode.md`.
