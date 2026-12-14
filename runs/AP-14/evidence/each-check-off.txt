@@ -1,0 +1,12 @@
+off: nothing (control): OK
+off: email address: 6 tests fail: test_a_personal_author_committer_or_message_is_refused, test_a_value_that_a_later_commit_removes_is_still_found, test_each_kind_is_found_in_a_file_and_never_printed, test_names_pictures_links_and_other_encodings, test_text_for_github_is_checked, test_the_git_hooks_check_files_messages_and_names
+off: credential: 2 tests fail: test_each_kind_is_found_in_a_file_and_never_printed, test_text_for_github_is_checked
+off: home directory path: 3 tests fail: test_each_kind_is_found_in_a_file_and_never_printed, test_names_pictures_links_and_other_encodings, test_text_for_github_is_checked
+off: IP address: 2 tests fail: test_each_kind_is_found_in_a_file_and_never_printed, test_text_for_github_is_checked
+off: phone number: 2 tests fail: test_each_kind_is_found_in_a_file_and_never_printed, test_text_for_github_is_checked
+off: private list: 6 tests fail: test_a_private_name_of_an_author_is_found, test_a_renamed_file_is_checked_by_its_new_name, test_each_kind_is_found_in_a_file_and_never_printed, test_names_pictures_links_and_other_encodings, test_text_for_github_is_checked, test_the_git_hooks_check_files_messages_and_names
+off: address of author and committer: 2 tests fail: test_a_personal_author_committer_or_message_is_refused, test_the_hooks_stop_a_commit_and_a_push
+off: text for GitHub: 1 tests fail: test_text_for_github_is_checked
+off: text that cannot be checked: 1 tests fail: test_text_for_github_that_cannot_be_checked_is_denied
+off: switching the git hooks off: 1 tests fail: test_the_git_hooks_cannot_be_skipped
+off: reading the private list: 1 tests fail: test_the_private_list_cannot_be_read

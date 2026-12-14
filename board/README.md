@@ -6,7 +6,7 @@ the key and never changes. The column a file sits in and its `status:` field alw
 
 | Column | Means |
 |---|---|
-| `backlog/` | proposed; not yet through product review and the safety check |
+| `backlog/` | proposed; not yet through product review |
 | `todo/` | accepted and safe; architecture, design and test intent happen here |
 | `in-progress/` | plan and build |
 | `in-review/` | review, test, deploy |
@@ -20,7 +20,7 @@ to reproduce, expected and actual. Epic: a container.
 **Rules.** No ticket without a checkable Definition of Done. Comments are append-only, dated and signed with a
 role. The board is rendered read-only on the website, so write for a stranger.
 
-**Next free key: AP-18.**
+**Next free key: AP-21.**
 
 ## Commands
 

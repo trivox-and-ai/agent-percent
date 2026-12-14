@@ -21,6 +21,20 @@ The maintainer's first working session, held before `/admin` exists.
 - **Opened:** AP-8 to AP-13. **Moved up:** AP-7.
 - **Direction given:** popular games without legal obligations (AP-1).
 - **Direction given:** the operational agent runs separately and is ready once it streams (AP-5); two spaces (ADR-002).
+- **Direction given:** product and support share the work 50:50, obvious bugs go first, and a first prototype is built
+  now (AP-1, AP-18). Reason: everything finished so far was support.
+- **Direction given:** the website explains the development workflow and the operational agent beside the backlog, at a
+  very high level (AP-19); a technical writer step after every build keeps documents and screens true (AP-6).
+- **Direction given:** a video is published when a run reaches the best published one, on the project's own website;
+  then the next game can start (AP-20).
 - **Accepted:** the test levels and time limits of AP-12.
 - **Asked of the maintainer, open:** `admin/requests/2026-12-14-foreman-github-login.md`.
 - **Answered:** `admin/requests/2026-12-14-unattended-use-terms.md`.
+- **Asked:** why the checks of AP-14 failed round after round, and what to fix in general. Answer: each fix closed the
+  case that was found, not its kind. **Rule added:** fix the kind of fault; a guard lists what is allowed (`finish` skill,
+  `tester` agent). One more round after the third was approved.
+- **Rule loosened:** the hook on commands has to stop mistakes, not deliberate bypass
+  (`docs/decisions/2026-12-14-what-the-command-hook-is-for.md`). **Rule changed:** a ticket whose checks do not agree
+  after three rounds no longer waits for the maintainer. Reason: the maintainer expects this to go on by itself.
+- **Decided:** the CI job that looks for private data is required for a merge into `main`, once AP-14 is merged. The
+  first game is Freedoom (AP-1).

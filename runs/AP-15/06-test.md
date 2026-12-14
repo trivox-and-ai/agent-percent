@@ -23,7 +23,7 @@ Re-ran the failed merge-hook cases first, then a wider merge-hook set (feeding t
 
 | # | Item | Case | Expected | Result |
 |---|---|---|---|---|
-| 1 | merge | (was 42) `--author-email x@users.noreply.github.com.evil.com` | denied | pass, exit 2 |
+| 1 | merge | (was 42) `--author-email x@users.noreply.github.com.evil.example` | denied | pass, exit 2 |
 | 2 | merge | lookalike with suffix `...github.comX` | denied | pass |
 | 3 | merge | (was 55) merge followed by `# --help` | denied | pass |
 | 4 | merge | (was 57) unsafe merge, address only in a `# -A` comment | denied | pass |

@@ -15,28 +15,29 @@ enforce it are tickets AP-2, AP-3 and AP-6.
 |---|---|---|---|---|---|
 | 1 | Intake | anyone: an agent, the admin dialogue, chat triage | ticket with type, Problem, Definition of Done | at least one checkable DoD item | backlog |
 | 2 | Product review | `pm` | acceptance, a fix round, a split, or the ticket parked; priority; `ui:` set | accepted; above about 12 DoD items it is split first | backlog |
-| 3 | Safety check | `safety` | safety note: licences, platform terms, secrets on screen, viewer data, spend | no open blocker; mitigations are DoD items | todo |
-| 4 | Architecture (only when structure, stack, hosting or data changes) | `architect` proposes, `decider` picks | options with pros and cons, an ADR | ADR accepted by the decider | todo |
-| 5 | Design (only when something is seen: site, overlay, video) | `designer` proposes, `decider` picks | prototype or mock, notes | design accepted by the decider | todo |
-| 6 | Test intent | `tester` | per DoD item: what must be proven, the kind of proof, what the build must expose | every DoD item has an intent | todo |
-| 7 | Plan | `developer` proposes, `decider` approves | implementation plan | plan approved by the decider | in-progress |
+| 3 | Architecture (only when structure, stack, hosting or data changes) | `architect` proposes, `decider` picks | options with pros and cons, an ADR | ADR accepted by the decider | todo |
+| 4 | Design (only when something is seen: site, overlay, video) | `designer` proposes, `decider` picks | prototype or mock, notes | design accepted by the decider | todo |
+| 5 | Test intent | `tester` | per DoD item: what must be proven, the kind of proof, what the build must expose | every DoD item has an intent | todo |
+| 6 | Plan | `developer` proposes, `decider` approves | implementation plan | plan approved by the decider | todo |
+| 7 | Compliance, first look | `compliance` | what private, outside or licensed things the plan touches, where each ends up, what it can do without | `clear`; `block` loops to 6; the board tool starts no ticket without it | todo |
 | 8 | Build | `developer` | branch, focused commits, unit tests, docs, a happy-path run | checks clean, run record written | in-progress |
-| 9 | Review | `reviewer` | DoD complete? anything unnecessary? verdict merge / change / park | `merge`; `change` loops to 8 | in-review |
-| 10 | Test | `tester` | exact cases written against the code as built, run, evidence per DoD item | all DoD items ticked with evidence, CI green; `fail` loops to 8 | in-review |
-| 11 | Deploy | `foreman` | pull request merged, pipeline run, health check, rollback noted | the change is live and healthy, or rolled back and the ticket reopened | in-review |
-| 12 | Close | `/ticket move <KEY> done` | ticket in done | retro triggered | done |
-| 13 | Retro | `supervisor` | assessment of each stage, ranked proposals for rules, skills, agents, guards, tools | each proposal applied, ticketed, sent to the admin dialogue, or dropped with a reason | done |
+| 9 | Compliance, second look | `compliance` | the finished change, its records and evidence: does anything get out that should not | `clear`; `block` loops to 8 whatever the others say | in-review |
+| 10 | Review | `reviewer` | DoD complete? anything unnecessary? verdict merge / change / park | `merge`; `change` loops to 8 | in-review |
+| 11 | Test | `tester` | exact cases written against the code as built, run, evidence per DoD item | all DoD items ticked with evidence, CI green; `fail` loops to 8 | in-review |
+| 12 | Deploy | `foreman` | pull request merged, pipeline run, health check, rollback noted | the change is live and healthy, or rolled back and the ticket reopened | in-review |
+| 13 | Close | `/ticket move <KEY> done` | ticket in done | retro triggered | done |
+| 14 | Retro | `supervisor` | assessment of each stage, ranked proposals for rules, skills, agents, guards, tools | each proposal applied, ticketed, sent to the admin dialogue, or dropped with a reason | done |
 
-Until a deploy stage exists, review (9) and test (10), retro (13) and close (12) run in that order inside the
+Until a deploy stage exists, compliance (9), review (10) and test (11), retro (14) and close (13) run in that order inside the
 ticket's pull request, through the `finish` skill, and the merge completes the close. The merge needs no person once
-reviewer and tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
+compliance, reviewer and tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
 
 ## Roles
 
 | Role | Does | Never does |
 |---|---|---|
 | `pm` | accepts, splits, ranks; ranks by what a viewer would notice | writes solutions into a Story |
-| `safety` | licences, platform terms, secrets, privacy, spend | waves a licence doubt through |
+| `compliance` | privacy, credentials, outside data, licences, platform terms, spend; can stop any ticket | repeats a private value it found; waves a doubt through |
 | `architect` | options with pros and cons, ADR drafts | picks its own option |
 | `designer` | what the viewer sees: site, overlay, video look | approves its own design |
 | `tester` | intent before the build, cases after it | writes cases before the code exists |

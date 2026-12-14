@@ -1,0 +1,95 @@
+..................F..FFFFFFFFF.......
+======================================================================
+FAIL: test_the_data_hook_denies_when_it_takes_too_long (test_check_private.PrivateTest.test_the_data_hook_denies_when_it_takes_too_long)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 381, in test_the_data_hook_denies_when_it_takes_too_long
+    self.assertIn("TimeoutError", result.stderr, "the denial gives another reason")
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'TimeoutError' not found in 'Denied: a file that the command names cannot be read. To write about such commands in a file, use the file tools.\n' : the denial gives another reason
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied="git -c alias.x='push --no-verify' x")
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied='git -c alias.x=push x')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied="git -c Alias.x='!sh' x")
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied="git config alias.x 'push --no-verify'")
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied='git config set alias.x y')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied='git config --global alias.x y')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied='git --config-env=alias.x=Y x')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied='git -c include.path=x y')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_git_hooks_cannot_be_skipped (test_check_private.PrivateTest.test_the_git_hooks_cannot_be_skipped) (denied='git config includeIf.onbranch:main.path x')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_private.py", line 318, in test_the_git_hooks_cannot_be_skipped
+    self.assertEqual(self.data_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+----------------------------------------------------------------------
+Ran 29 tests in 24.716s
+
+FAILED (failures=10)

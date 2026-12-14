@@ -8,7 +8,9 @@
       "Bash(git log:*)"
     ],
     "deny": [
-      "Read(./credentials/**)"
+      "Read(./credentials/**)",
+      "Read(~/.config/agent-percent-private/**)",
+      "Edit(~/.config/agent-percent-private/**)"
     ]
   },
   "hooks": {
@@ -29,6 +31,16 @@
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/merge_email.py\"; [ ! -f \"$f\" ] || python3 \"$f\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 60,
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/private_data.py\"; [ ! -f \"$f\" ] || python3 \"$f\""
           }
         ]
       }

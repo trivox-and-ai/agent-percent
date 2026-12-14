@@ -80,11 +80,17 @@ def unsafe(text):
     return False
 
 
-try:
-    denied = unsafe(json.load(sys.stdin).get("tool_input", {}).get("command", ""))
-except Exception:  # any exit code other than 2 would let the call through
-    denied = True
-if denied:
-    print("Denied: a merge needs --author-email with the no-reply address from `git config user.email`, written out. "
-          "Use `gh pr merge`, not `gh api`. To write about merges in a file, use the file tools.", file=sys.stderr)
-    sys.exit(2)
+def main():
+    try:
+        denied = unsafe(json.load(sys.stdin).get("tool_input", {}).get("command", ""))
+    except Exception:  # any exit code other than 2 would let the call through
+        denied = True
+    if denied:
+        print("Denied: a merge needs --author-email with the no-reply address from `git config user.email`, written "
+              "out. Use `gh pr merge`, not `gh api`. To write about merges in a file, use the file tools.",
+              file=sys.stderr)
+    return 2 if denied else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

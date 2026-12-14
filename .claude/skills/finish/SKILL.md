@@ -1,19 +1,25 @@
 ---
 name: finish
-description: Finish a built ticket - review and test by two separate agents, a retro by a third, then close and merge it without asking. Use as soon as a ticket's build is committed, without being asked.
+description: Finish a built ticket - compliance, review and test by three separate agents, a retro by a fourth, then close and merge it without asking. Use as soon as a ticket's build is committed, without being asked.
 ---
 
 # Finish a built ticket
 
+Before the build there is a plan, `runs/<KEY>/NN-plan.md`, and the `compliance` agent has cleared it in
+`NN-compliance-plan.md`, in a clone of its own as in step 2. The board tool does not start a ticket without that.
+The plan of a guard or gate says what it must stop, what it does not stop and what covers that instead. It allows what
+is known to be good and denies the rest; a list of what is bad is never complete and needs a reason.
+
 Runs after the build of `<KEY>` is committed on its branch with a build record. The session that built the ticket
-runs these steps but never writes a verdict, a test result or the retro itself.
+runs these steps but never writes a verdict, a test result, a compliance result or the retro itself.
 
 Every commit on the branch holds only this ticket's work and records. Other tickets and decisions that travel along
 get a commit of their own.
 
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Commit, push, open the pull request.
-2. **Review and test**, at the same time, on the same commit. Record paths are `runs/<KEY>/NN-review.md` and
-   `runs/<KEY>/NN-test.md`, `NN` being the next free two-digit numbers. Do not describe the change to either agent.
+2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
+   `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
+   describe the change to any of them.
 
    Each agent gets a clone of its own in the scratch directory and never learns the path of the real checkout:
 
@@ -21,17 +27,24 @@ get a commit of their own.
        git -C <dir> fetch -q origin refs/remotes/origin/main:refs/heads/base
        git -C <dir> switch -q --detach <hash> && git -C <dir> remote remove origin
 
-   Give `reviewer` and `tester` the key, their clone, the commit and a record path inside the clone. The base of the
-   change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count,
+   Give `compliance`, `reviewer` and `tester` the key, their clone, the commit and a record path inside the clone, and
+   tell `compliance` that this is the look at the change. The base of the change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count,
    whatever the agent reported.
 
-   They agree when the review says `merge` and the test says `pass`. Otherwise:
-   - `change` or `fail`: fix what they found, add a build record, commit, and repeat this step with **new** agents.
-     After the third round without agreement, stop and bring the ticket to the maintainer.
+   They agree when compliance says `clear`, the review `merge` and the test `pass`. Otherwise:
+   - `block`, `change` or `fail`: fix the kind of fault, not only the case they found. Say in the build record what kind it
+     is, why it was possible and which other members of it you tried. Commit, and repeat this step with **new** agents.
+     A second failure of the same kind means the design is wrong: change the design, do not add another case.
+     After the third round without agreement do not ask and do not go on as before: say in the build record what all
+     failures have in common, then change the design, or move what cannot be met here into the ticket it belongs to.
+     After the sixth, write a request in `admin/requests/`, block the ticket on it and take the next one. Loosening a
+     check is never the way out without the maintainer.
    - `park`: stop and bring the ticket to the maintainer.
 
    Tick the Definition-of-Done items that both records show as proven, and no others.
-3. **Retro.** Start the `supervisor` agent with the key, a clone made as in step 2 and the record path inside it.
+3. **Retro.** Commit the records first, read what `git commit` prints and check that `git status` is clean: the scan
+   may have refused one, and a clone holds only what is committed. Then start the `supervisor` agent with the key, a
+   clone made as in step 2 and the record path inside it.
 4. **Settle every proposal** and fill in its Outcome in `retro.md`:
    - `fix`: apply it, or drop it with a reason. If it would loosen a gate, it is not a `fix`.
    - `ticket`: the last resort. First see whether it is small enough to fix now after all. Otherwise look through the
@@ -40,7 +53,7 @@ get a commit of their own.
    - `maintainer`: write `admin/requests/<date>-<slug>.md`. Never apply it.
 
    Make all changes to anything but records together, commit them and repeat step 2 once, not the retro. The board
-   tool checks this: a review and a test count only for the code they saw.
+   tool checks this: each of the three counts only for the code it saw.
 5. **Close.** Tick the items that only the retro and its settled proposals could prove. Then
    `python3 tools/board.py move <KEY> done`. Validate the board, commit, push, wait for CI to be green.
 6. **Merge without asking**, when `python3 tools/board.py ready <KEY>` agrees, the pushed commit is the one it names

@@ -23,7 +23,7 @@ Fed JSON of the shape a Bash call produces to `.claude/hooks/merge_email.py` (ex
 
 | # | Item | Case | Expected | Result |
 |---|---|---|---|---|
-| 1 | rerun 03 #42 | `--author-email x@users.noreply.github.com.evil.com` | denied | pass: exit 2 |
+| 1 | rerun 03 #42 | `--author-email x@users.noreply.github.com.evil.example` | denied | pass: exit 2 |
 | 2 | rerun 03 #55 | merge followed by `# --help` | denied | pass: exit 2 |
 | 3 | rerun 03 #57 | unsafe merge followed by `# -A <no-reply>` | denied | pass: exit 2 |
 | 4 | rerun 03 #60 | empty stdin, non-JSON stdin | denied | pass: exit 2 both (before: exit 1) |
