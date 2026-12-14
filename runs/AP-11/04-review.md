@@ -12,7 +12,7 @@ ended: 2026-12-14
 
 ## Summary
 
-Reviewed commit 302969c (branch agent/AP-11-review-and-retro), second review, after the build in `03-build.md`.
+Reviewed commit 4bff189 (branch agent/AP-11-review-and-retro), second review, after the build in `03-build.md`.
 The new retro-outcome check works and every item that can be proven now is. Two items remain unticked on purpose
 and are the session's to tick after this verdict. No blocking finding.
 
