@@ -161,6 +161,14 @@ class Board:
         names = {name for name in (tracked.stdout + new.stdout).split("\0") if name}
         return sorted(name for name in names if not RECORDS.fullmatch(name))
 
+    def promised(self, key, commit):
+        """The texts of the Definition-of-Done items as they were at a commit; ticks do not matter."""
+        names = self.git("ls-tree", "-r", "--name-only", commit, "--", "board").stdout.splitlines()
+        found = [name for name in names if name.endswith(f"-{key}.md")]
+        if len(found) != 1:
+            return None
+        return [text for _, text in dod_items(self.git("show", f"{commit}:{found[0]}").stdout)]
+
     def ready(self, key):
         """The last check before a merge: closed, committed, and nothing changed since it was checked."""
         if self.find(key).column != "done":
@@ -184,6 +192,8 @@ class Board:
             changed = self.changed_since(latest.get("commit"), records[-1].name)
             if changed:
                 raise Refused(f"{key}: {', '.join(changed)} changed after {records[-1].name}")
+            if self.promised(key, latest.get("commit")) != [text for _, text in dod_items(self.find(key).body)]:
+                raise Refused(f"{key}: the Definition of Done changed after {records[-1].name}")
         retro = folder / "retro.md"
         if not retro.is_file() or Document(retro).get("result") != "done":
             raise Refused(f"{key} has no finished retro (runs/{key}/retro.md with result: done)")

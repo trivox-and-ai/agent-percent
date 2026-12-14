@@ -11,8 +11,8 @@ last_updated: 2026-12-14
 (AP-2) and the review, test and retro agents (AP-11, AP-13) are written. No service is written and no server is rented. The
 repository is public on GitHub.
 
-**Next:** build the smallest workflow that can run itself (epic 01), in this order: AP-3, AP-6, AP-10, AP-9,
-AP-8, AP-7. Then one supervised run of a small real ticket, then the foreman starts on AP-1.
+**Next:** build the smallest workflow that can run itself. The order is the rank of the tickets in `board/backlog/`. Then
+one supervised run of a small real ticket, and the foreman takes over.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
 

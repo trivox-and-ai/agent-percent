@@ -184,6 +184,22 @@ class BoardTest(unittest.TestCase):
                 (self.root / "STATUS.md").write_text("a record may change")
                 self.ok("move", "AP-1", "done")
 
+    def test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check(self):
+        two = BODY.replace("- [ ] it stops", "- [ ] it stops\n- [ ] it stays stopped")
+        for old, new in (("- [x] it stays stopped\n", ""), ("it stays stopped", "it slows down"),
+                         ("- [x] it stops\n", "- [x] it stops\n- [x] and more\n")):
+            with self.subTest(new=new):
+                self.setUp()
+                self.new(body=two)
+                self.reviewed("AP-1")
+                path = self.root / "board/backlog/001-AP-1.md"
+                path.write_text(path.read_text().replace("- [ ]", "- [x]"))
+                ticked = path.read_text()
+                self.edit("backlog/001-AP-1.md", old, new)
+                self.refused("Definition of Done changed after", "move", "AP-1", "done")
+                path.write_text(ticked)
+                self.ok("move", "AP-1", "done")
+
     def test_only_documents_and_evidence_count_as_records(self):
         self.new(body=BODY.replace("- [ ]", "- [x]"))
         self.reviewed("AP-1")

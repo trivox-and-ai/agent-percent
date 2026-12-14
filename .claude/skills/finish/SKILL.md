@@ -19,21 +19,25 @@ runs these steps but never writes a verdict, a test result or the retro itself.
        git -C <dir> switch -q --detach <hash> && git -C <dir> remote remove origin
 
    Give `reviewer` and `tester` the key, their clone, the commit and a record path inside the clone. The base of the
-   change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count, whatever the agent reported.
+   change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count,
+   whatever the agent reported.
 
    They agree when the review says `merge` and the test says `pass`. Otherwise:
    - `change` or `fail`: fix what they found, add a build record, commit, and repeat this step with **new** agents.
+     A fix commit holds only the fix and the records of this ticket.
      After the third round without agreement, stop and bring the ticket to the maintainer.
    - `park`: stop and bring the ticket to the maintainer.
 
    Tick the Definition-of-Done items that both records show as proven, and no others.
-3. **Retro.** Start the `supervisor` agent with only the key.
+3. **Retro.** Start the `supervisor` agent with the key, a clone made as in step 2 and the record path inside it.
 4. **Settle every proposal** and fill in its Outcome in `retro.md`:
    - `fix`: apply it, or drop it with a reason. If it would loosen a gate, it is not a `fix`.
-   - `ticket`: create it with `tools/board.py new`.
+   - `ticket`: the last resort. First see whether it is small enough to fix now after all. Otherwise look through the
+     open tickets and add it to the Definition of Done of one that is really about the same thing. Only when there is
+     none, create one with `tools/board.py new`.
    - `maintainer`: write `admin/requests/<date>-<slug>.md`. Never apply it.
 
-   If anything but records changed since step 2, commit it and repeat step 2, not the retro. The board tool checks
+   Make all changes to anything but records together, commit them and repeat step 2 once, not the retro. The board tool checks
    this: a review and a test count only for the code they saw.
 5. **Close.** Tick the items that only the retro and its settled proposals could prove. Then
    `python3 tools/board.py move <KEY> done`. Validate the board, commit, push, wait for CI to be green.

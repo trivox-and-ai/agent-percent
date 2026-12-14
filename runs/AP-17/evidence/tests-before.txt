@@ -1,0 +1,197 @@
+F.FFFF.F.E.FFFFFFFFFFFF
+======================================================================
+ERROR: test_the_hook_is_installed_for_every_tool_with_enough_time (test_usage_guard.UsageGuardTest.test_the_hook_is_installed_for_every_tool_with_enough_time)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 138, in test_the_hook_is_installed_for_every_tool_with_enough_time
+    entry = next(item for item in hooks if "usage_guard.py" in item["hooks"][0]["command"])
+StopIteration
+
+======================================================================
+FAIL: test_a_clock_set_back_does_not_keep_an_old_answer (test_usage_guard.UsageGuardTest.test_a_clock_set_back_does_not_keep_an_old_answer)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 78, in test_a_clock_set_back_does_not_keep_an_old_answer
+    self.assertEqual(self.run_hook().returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_a_missing_command_stops_work (test_usage_guard.UsageGuardTest.test_a_missing_command_stops_work)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 100, in test_a_missing_command_stops_work
+    self.assertEqual(self.run_hook(PATH=str(self.folder)).returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_at_the_limit_either_window_stops_work (test_usage_guard.UsageGuardTest.test_at_the_limit_either_window_stops_work) (window='5-hour', used=0.8)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 64, in test_at_the_limit_either_window_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_at_the_limit_either_window_stops_work (test_usage_guard.UsageGuardTest.test_at_the_limit_either_window_stops_work) (window='weekly', used=0.1)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 64, in test_at_the_limit_either_window_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_at_the_limit_either_window_stops_work (test_usage_guard.UsageGuardTest.test_at_the_limit_either_window_stops_work) (window='5-hour', used=1.02)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 64, in test_at_the_limit_either_window_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_over_the_limit_nothing_is_asked_until_the_reset (test_usage_guard.UsageGuardTest.test_over_the_limit_nothing_is_asked_until_the_reset)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 83, in test_over_the_limit_nothing_is_asked_until_the_reset
+    self.assertEqual((self.run_hook().returncode, self.calls()), (2, 0))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (0, 0) != (2, 0)
+
+First differing element 0:
+0
+2
+
+- (0, 0)
+?  ^
+
++ (2, 0)
+?  ^
+
+
+======================================================================
+FAIL: test_the_threshold_can_only_be_lowered (test_usage_guard.UsageGuardTest.test_the_threshold_can_only_be_lowered)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 112, in test_the_threshold_can_only_be_lowered
+    self.assertEqual(self.run_hook(AGENT_PERCENT_USAGE_LIMIT="40").returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='not json')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='{"type":"result"}')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='{broken')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='{"type": "rate_limit_event", "rate_limit_info": {"unifiedWin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='{"type": "rate_limit_event", "rate_limit_info": {"unifiedWin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='{"type": "rate_limit_event", "rate_limit_info": {"unifiedWin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='{"type": "rate_limit_event", "rate_limit_info": {"unifiedWin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='{"type": "rate_limit_event", "rate_limit_info": {"unifiedWin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_unreadable_usage_stops_work (test_usage_guard.UsageGuardTest.test_unreadable_usage_stops_work) (answer='{"type": "rate_limit_event", "rate_limit_info": {"unifiedWin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 95, in test_unreadable_usage_stops_work
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_usage_is_asked_again_only_after_five_minutes (test_usage_guard.UsageGuardTest.test_usage_is_asked_again_only_after_five_minutes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 73, in test_usage_is_asked_again_only_after_five_minutes
+    self.assertEqual((self.run_hook().returncode, self.calls()), (2, 1))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (0, 1) != (2, 1)
+
+First differing element 0:
+0
+2
+
+- (0, 1)
+?  ^
+
++ (2, 1)
+?  ^
+
+
+----------------------------------------------------------------------
+Ran 12 tests in 1.353s
+
+FAILED (failures=18, errors=1)
