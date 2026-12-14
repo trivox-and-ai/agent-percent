@@ -15,4 +15,5 @@ and can stop either. Security best practices are written down and the whole syst
 each release.
 
 This adds a third condition to [merging without asking](2026-12-14-merge-without-asking.md): reviewer, tester and
-compliance all agree. It is built in AP-14, ahead of every other open ticket.
+compliance all agree. It is built in AP-15
+(email addresses), AP-14 (agent and scan) and AP-16 (audit), ahead of the other open tickets.
