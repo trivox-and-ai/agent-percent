@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Create, move, rank, validate and export the tickets in board/.
+
+One ticket is one file, board/<column>/NNN-AP-n.md. Standard library only. Every command prints one line on
+success; a refusal prints the reason on stderr, changes nothing and exits with 1.
+"""
+import argparse
+import datetime
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+COLUMNS = ["backlog", "todo", "in-progress", "in-review", "done"]
+TYPES = ["Story", "Task", "Bug"]
+PRIORITIES = ["P1", "P2", "P3", "P4"]
+FIELDS = ["key", "title", "type", "status", "priority", "epic", "ui", "estimate", "blocked_by", "source",
+          "created", "updated"]
+FILE_NAME = re.compile(r"(\d{3})-(AP-\d+)\.md")
+COUNTER = re.compile(r"(\*\*Next free key: AP-)(\d+)(\.\*\*)")
+DOD_ITEM = re.compile(r"^\s*- \[([ xX])\]\s+(\S.*)$", re.M)
+
+
+class Refused(Exception):
+    """The command must not run; the message says why."""
+
+
+def parse_value(name, raw):
+    raw = raw.strip()
+    if raw.startswith('"'):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise Refused(f"{name}: broken quoting: {raw}") from None
+    # Tickets copied from the template may carry trailing comments; a title may legitimately contain '#'.
+    return raw if name == "title" else re.sub(r"(^|\s+)#.*$", "", raw)
+
+
+def needs_quotes(value):
+    """True when plain YAML would misread the value, which breaks how GitHub renders the ticket."""
+    return bool(re.search(r":(\s|$)|\s#", value) or re.match(r"[\s\"'\[\]{}>|*&!%#`@,?-]", value))
+
+
+def format_value(value):
+    return json.dumps(value, ensure_ascii=False) if needs_quotes(value) else value
+
+
+class Document:
+    """A markdown file with flat `name: value` frontmatter."""
+
+    def __init__(self, path):
+        self.path = path
+        text = path.read_text(encoding="utf-8")
+        match = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S)
+        if not match:
+            raise Refused(f"{path.name}: no frontmatter")
+        self.lines = match[1].split("\n")
+        self.body = match[2]
+        self.raw = {}
+        for line in self.lines:
+            name, colon, value = line.partition(":")
+            if not colon:
+                raise Refused(f"{path.name}: not a `name: value` line: {line}")
+            self.raw[name.strip()] = value.strip()
+        self.fields = {name: parse_value(name, value) for name, value in self.raw.items()}
+
+    def get(self, name):
+        return self.fields.get(name, "")
+
+    def set(self, name, value):
+        self.fields[name] = value
+        self.lines = [f"{name}: {format_value(value)}" if line.partition(":")[0].strip() == name else line
+                      for line in self.lines]
+
+    def text(self):
+        return "---\n" + "\n".join(self.lines) + "\n---\n" + self.body
+
+
+class Ticket(Document):
+    def __init__(self, path):
+        super().__init__(path)
+        match = FILE_NAME.fullmatch(path.name)
+        if not match:
+            raise Refused(f"{path.name}: the file name is not NNN-AP-n.md")
+        self.rank, self.file_key = int(match[1]), match[2]
+        self.column = path.parent.name
+
+
+def sections(body):
+    """Map each `## Heading` to its text."""
+    parts = re.split(r"^## +(.+?)\s*$", body, flags=re.M)
+    return {parts[i]: parts[i + 1].strip() for i in range(1, len(parts), 2)}
+
+
+def dod_items(body):
+    """[(ticked, text)] from the Definition of Done; the template's bracketed placeholder is not an item."""
+    found = DOD_ITEM.findall(sections(body).get("Definition of Done", ""))
+    return [(mark != " ", text.strip()) for mark, text in found if not re.fullmatch(r"\(.*\)", text.strip())]
+
+
+class Board:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.dir = self.root / "board"
+
+    def paths(self, column):
+        return sorted((self.dir / column).glob("*.md"))
+
+    def tickets(self, column=None):
+        return [Ticket(path) for name in ([column] if column else COLUMNS) for path in self.paths(name)]
+
+    def epics(self):
+        return [Document(path) for path in sorted((self.dir / "epics").glob("*.md"))]
+
+    def find(self, key):
+        found = [ticket for ticket in self.tickets() if ticket.file_key == key]
+        if len(found) != 1:
+            raise Refused(f"{key}: {'no such ticket' if not found else 'more than one file has this key'}")
+        return found[0]
+
+    def next_rank(self, column):
+        return max((ticket.rank for ticket in self.tickets(column)), default=0) + 1
+
+    def counter(self):
+        match = COUNTER.search((self.dir / "README.md").read_text(encoding="utf-8"))
+        if not match:
+            raise Refused("board/README.md: the line with the next free key is missing")
+        return int(match[2])
+
+    def open_blockers(self, ticket):
+        """Every reference in blocked_by that still blocks. An unknown reference blocks too."""
+        blockers = []
+        for ref in filter(None, (part.strip() for part in ticket.get("blocked_by").split(","))):
+            if ref.startswith("request/"):
+                name = ref.removeprefix("request/").removesuffix(".md")
+                path = self.root / "admin" / "requests" / f"{name}.md"
+                known = re.fullmatch(r"[\w-]+", name) and path.is_file()
+                if not known or Document(path).get("status") not in ("answered", "done"):
+                    blockers.append(ref)
+            elif not any(other.file_key == ref for other in self.tickets("done")):
+                blockers.append(ref)
+        return blockers
+
+    def new(self, title, kind, priority, epic, ui, source, blocked_by, body):
+        if not title.strip() or "\n" in title:
+            raise Refused("the title must be one non-empty line")
+        if not dod_items(body):
+            raise Refused("the body needs a `## Definition of Done` with at least one `- [ ] item`")
+        for name, value in (("epic", epic), ("source", source), ("blocked_by", blocked_by)):
+            if "\n" in value or needs_quotes(value):
+                raise Refused(f"{name}: not a plain value: {value!r}")
+        if epic and epic not in [item.get("key") for item in self.epics()]:
+            raise Refused(f"no such epic: {epic}")
+        number = max([self.counter()] + [int(ticket.file_key[3:]) + 1 for ticket in self.tickets()])
+        key, today = f"AP-{number}", datetime.date.today().isoformat()
+        values = dict(key=key, title=title.strip(), type=kind, status="backlog", priority=priority, epic=epic,
+                      ui=ui, estimate="", blocked_by=blocked_by, source=source, created=today, updated=today)
+        head = "\n".join(f"{name}: {format_value(values[name])}".rstrip() for name in FIELDS)
+        path = self.dir / "backlog" / f"{self.next_rank('backlog'):03d}-{key}.md"
+        path.write_text(f"---\n{head}\n---\n\n{body.strip()}\n", encoding="utf-8")
+        readme = self.dir / "README.md"
+        readme.write_text(COUNTER.sub(rf"\g<1>{number + 1}\g<3>", readme.read_text(encoding="utf-8")),
+                          encoding="utf-8")
+        return f"{key} created: {path.relative_to(self.root)}"
+
+    def move(self, key, column):
+        ticket = self.find(key)
+        if ticket.column == column:
+            raise Refused(f"{key} is already in {column}")
+        blockers = self.open_blockers(ticket)
+        if blockers:
+            raise Refused(f"{key} is blocked by {', '.join(blockers)}")
+        if column == "done":
+            items = dod_items(ticket.body)
+            unticked = [text for done, text in items if not done]
+            if unticked or not items:
+                raise Refused(f"{key} has open Definition-of-Done items: {'; '.join(unticked) or 'none written'}")
+        ticket.set("status", column)
+        ticket.set("updated", datetime.date.today().isoformat())
+        target = self.dir / column / f"{self.next_rank(column):03d}-{key}.md"
+        target.write_text(ticket.text(), encoding="utf-8")
+        ticket.path.unlink()
+        return f"{key} moved: {ticket.column} -> {column}"
+
+    def rank(self, key, position):
+        """Put the ticket at a position (1 is first) and renumber its column without gaps."""
+        ticket = self.find(key)
+        order = [other for other in self.tickets(ticket.column) if other.file_key != key]
+        if not 1 <= position <= len(order) + 1:
+            raise Refused(f"{ticket.column} has positions 1 to {len(order) + 1}")
+        order.insert(position - 1, ticket)
+        # File names carry the key, so a new name can never overwrite another ticket.
+        for number, other in enumerate(order, 1):
+            other.path.rename(other.path.with_name(f"{number:03d}-{other.file_key}.md"))
+        return f"{key} is number {position} in {ticket.column}"
+
+    def problems(self):
+        found, tickets = [], []
+        for column in COLUMNS:
+            for path in self.paths(column):
+                try:
+                    tickets.append(Ticket(path))
+                except Refused as error:
+                    found.append(f"{column}/{error}")
+        epics = [item.get("key") for item in self.epics()]
+        keys, ranks = {}, {}
+        for ticket in tickets:
+            where = f"{ticket.column}/{ticket.path.name}"
+            say = lambda text, where=where: found.append(f"{where}: {text}")
+            if ticket.get("key") != ticket.file_key:
+                say(f"key is {ticket.get('key') or 'empty'}")
+            for name in FIELDS:
+                if name not in ticket.fields:
+                    say(f"field {name} is missing")
+            if ticket.get("status") != ticket.column:
+                say(f"status is {ticket.get('status') or 'empty'}")
+            for name, allowed in (("type", TYPES), ("priority", PRIORITIES), ("ui", ["yes", "no"])):
+                if ticket.get(name) not in allowed:
+                    say(f"{name} is {ticket.get(name) or 'empty'}, not one of {', '.join(allowed)}")
+            title = ticket.raw.get("title", "")
+            if not title or (not title.startswith('"') and needs_quotes(title)):
+                say("the title is empty or needs double quotes")
+            if ticket.get("epic") and ticket.get("epic") not in epics:
+                say(f"no such epic: {ticket.get('epic')}")
+            if not dod_items(ticket.body):
+                say("no checkable Definition of Done")
+            if ticket.column == "done" and not all(done for done, _ in dod_items(ticket.body)):
+                say("done with an unticked Definition-of-Done item")
+            for seen, value, label in ((keys, ticket.file_key, "key"),
+                                       (ranks, (ticket.column, ticket.rank), "rank")):
+                if value in seen:
+                    say(f"same {label} as {seen[value]}")
+                seen[value] = where
+        highest = max((int(ticket.file_key[3:]) for ticket in tickets), default=0)
+        if self.counter() <= highest:
+            found.append(f"README.md: the next free key must be above AP-{highest}")
+        return found
+
+    def export(self, out):
+        problems = self.problems()
+        if problems:
+            raise Refused(f"the board is not valid ({len(problems)} problems); run validate")
+        tickets = []
+        for ticket in self.tickets():
+            parts = sections(ticket.body)
+            items = [{"done": done, "text": text} for done, text in dod_items(ticket.body)]
+            tickets.append({**{name: ticket.get(name) for name in FIELDS}, "rank": ticket.rank,
+                            "definition_of_done": items, "problem": parts.get("Problem", ""),
+                            "related": parts.get("Related", ""), "comments": parts.get("Comments", "")})
+        epics = [{**epic.fields, "description": epic.body.strip()} for epic in self.epics()]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        data = {"columns": COLUMNS, "epics": epics, "tickets": tickets}
+        out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return f"exported {len(tickets)} tickets and {len(epics)} epics to {out}"
+
+
+def main(argv=None):
+    home = Path(__file__).resolve().parent
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, default=home.parent, help="repository root (default: this one)")
+    parser.add_argument("--self-test", action="store_true", help="run the tests of this tool")
+    commands = parser.add_subparsers(dest="command")
+    new = commands.add_parser("new", help="create a ticket in backlog; the body is read from stdin or --body-file")
+    new.add_argument("--title", required=True)
+    new.add_argument("--type", required=True, choices=TYPES)
+    new.add_argument("--priority", default="P3", choices=PRIORITIES)
+    new.add_argument("--epic", default="")
+    new.add_argument("--ui", default="no", choices=["yes", "no"])
+    new.add_argument("--source", required=True, help="maintainer, agent:<role>, retro:<KEY> or chat")
+    new.add_argument("--blocked-by", default="", help="ticket keys or request/<file>, separated by commas")
+    new.add_argument("--body-file", type=Path)
+    move = commands.add_parser("move", help="move a ticket to the end of a column")
+    move.add_argument("key")
+    move.add_argument("column", choices=COLUMNS)
+    rank = commands.add_parser("rank", help="set the position of a ticket in its column; 1 is first")
+    rank.add_argument("key")
+    rank.add_argument("position", type=int)
+    commands.add_parser("validate", help="report every inconsistency on the board")
+    export = commands.add_parser("export", help="write the board as one JSON file")
+    export.add_argument("--out", type=Path, help="default: dist/board.json")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return subprocess.call([sys.executable, "-m", "unittest", "discover", "-s", str(home / "tests"),
+                                "-p", "test_board.py"])
+    board = Board(args.root)
+    try:
+        if args.command == "new":
+            body = args.body_file.read_text(encoding="utf-8") if args.body_file else sys.stdin.read()
+            print(board.new(args.title, args.type, args.priority, args.epic, args.ui, args.source,
+                            args.blocked_by, body))
+        elif args.command == "move":
+            print(board.move(args.key, args.column))
+        elif args.command == "rank":
+            print(board.rank(args.key, args.position))
+        elif args.command == "validate":
+            problems = board.problems()
+            if problems:
+                print("\n".join(problems), file=sys.stderr)
+                return 1
+            print(f"board is valid: {len(board.tickets())} tickets")
+        elif args.command == "export":
+            print(board.export(args.out or args.root / "dist" / "board.json"))
+        else:
+            parser.error("a command is needed")
+    except (Refused, OSError) as error:
+        print(f"refused: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

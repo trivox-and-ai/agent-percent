@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  board:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Board tool tests
+        run: python3 tools/board.py --self-test
+      - name: The board is valid
+        run: python3 tools/board.py validate
+      - name: The board can be exported
+        run: python3 tools/board.py export

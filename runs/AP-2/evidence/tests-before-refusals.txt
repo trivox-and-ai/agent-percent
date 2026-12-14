@@ -1,0 +1,101 @@
+.....FFF.FFFF....F.
+======================================================================
+FAIL: test_move_refuses_while_a_blocking_ticket_is_open (test_board.BoardTest.test_move_refuses_while_a_blocking_ticket_is_open)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 99, in test_move_refuses_while_a_blocking_ticket_is_open
+    self.refused("blocked by AP-1", "move", "AP-2", "todo")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_refuses_while_a_request_is_open_or_unknown (test_board.BoardTest.test_move_refuses_while_a_request_is_open_or_unknown)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 108, in test_move_refuses_while_a_request_is_open_or_unknown
+    self.refused("blocked by request/", "move", "AP-1", "todo")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_to_done_refuses_an_unticked_item (test_board.BoardTest.test_move_to_done_refuses_an_unticked_item)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 116, in test_move_to_done_refuses_an_unticked_item
+    self.refused("it stays stopped", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_new_refuses_without_a_definition_of_done (test_board.BoardTest.test_new_refuses_without_a_definition_of_done) (body='## Problem\n\nIt hurts.\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 74, in test_new_refuses_without_a_definition_of_done
+    self.refused("Definition of Done", *args, body=body)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_new_refuses_without_a_definition_of_done (test_board.BoardTest.test_new_refuses_without_a_definition_of_done) (body='## Definition of Done\n\nIt works.\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 74, in test_new_refuses_without_a_definition_of_done
+    self.refused("Definition of Done", *args, body=body)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_new_refuses_without_a_definition_of_done (test_board.BoardTest.test_new_refuses_without_a_definition_of_done) (body='## Definition of Done\n\n- [ ] (checkable items, one claim each)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 74, in test_new_refuses_without_a_definition_of_done
+    self.refused("Definition of Done", *args, body=body)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_new_refuses_without_a_definition_of_done (test_board.BoardTest.test_new_refuses_without_a_definition_of_done) (body='## Problem\n\n- [ ] an item in the wrong section\n\n## Definition of Done\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 74, in test_new_refuses_without_a_definition_of_done
+    self.refused("Definition of Done", *args, body=body)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_validate_reports_every_column_and_status_mismatch (test_board.BoardTest.test_validate_reports_every_column_and_status_mismatch)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 140, in test_validate_reports_every_column_and_status_mismatch
+    self.refused("001-AP-1.md: status is todo", "validate")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+----------------------------------------------------------------------
+Ran 16 tests in 3.312s
+
+FAILED (failures=8)
