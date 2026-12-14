@@ -46,3 +46,5 @@ The maintainer's first working session, held before `/admin` exists.
   is written down as the model for the operational agent: `runs/AP-18/reference-episode.md`.
 - **Rule added:** feedback never stops the work; a `pm` agent reranks, comments, rewrites or cancels tickets and picks the
   next one meanwhile (`RULES.md` §3, `.claude/agents/pm.md`). Reason: the session stopped after every correction.
+- **Direction given:** a frontend that runs locally, so that the maintainer can judge the show as a viewer. It is the screen
+  of AP-18.
