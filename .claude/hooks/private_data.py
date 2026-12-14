@@ -10,9 +10,9 @@
 
 Exit code 2 denies the call. A denial never repeats the command or what was found in it.
 
-This stops mistakes. It does not see what a script, an alias or another program sends or reads, a command whose name
-is put together from pieces, a search through the whole home directory, or text sent with a tool other than the
-shell. Text written about these commands can be denied as well; use the file tools for it.
+This stops mistakes. It does not see what a script, an alias or another program sends or reads, a command or a path
+whose name is put together from pieces, a search through the whole home directory, or text sent with a tool other than
+the shell. Text written about these commands can be denied as well; use the file tools for it.
 """
 import json
 import re
@@ -39,8 +39,10 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "ssh", "su"} | PRE
 ASSIGNMENT = re.compile(r"\w+\+?=")
 FILE_OPTIONS = {"--body-file", "--notes-file", "--input", "--template"}
 BODY = {"-b", "--body", "-F", "--body-file", "-f", "--fill", "--fill-first", "--fill-verbose"}
-PRIVATE_LIST = re.compile(r"agent-percent-private|\.config/*(?=$|[\s;|&)<>])|\.config/+[^\s/]*[*?\[{]|XDG_CONFIG_HOME|"
-                          r"AGENT_PERCENT_PRIVATE")
+# Its name, the folder it is in, and a pattern or a variable in the part of a path that leads to it.
+PRIVATE_LIST = re.compile(r"agent-percent-private|\.config/*(?=$|[\s;|&)<>])|\.config/+[^\s/]*[*?\[{$]|"
+                          r"(?:~|\$HOME|\$\{HOME\})/+[^\s/]*[*?\[{$]|(?:^|[\s/=:])\.c[^\s/]*[*?\[{$][^\s/]*/|"
+                          r"XDG_CONFIG_HOME|AGENT_PERCENT_PRIVATE")
 
 
 def expands(text):
@@ -187,7 +189,8 @@ def command_problem(text, folder, outermost=True):
             problem = git_problem(args)
             if any(re.match(r"GIT_CONFIG", word) for word in words[:len(words) - len(args)]):
                 problem = "the git hooks check every commit and push and are not switched off"
-        elif name in ("curl", "wget", "http", "https", "xh") and re.search(r"(api|uploads)\.github\.com", " ".join(args)):
+        elif name in ("curl", "wget", "http", "https", "xh") and re.search(
+                r"(api|uploads)\.github\.com", " ".join(args), re.I):
             problem = "GitHub's API is used with gh, so that what is sent can be checked"
         elif name.startswith("$") and {"pr", "issue", "api", "release", "gist"} & set(args[:4]):
             problem = "write the name of the command out"
@@ -214,7 +217,7 @@ def main():
     try:
         sys.path.insert(0, str(HOOKS))
         problem = problem_of(json.load(sys.stdin))
-    except Exception as error:  # any exit code other than 2 would let the call through
+    except BaseException as error:  # any exit code other than 2 would let the call through
         problem = f"the command cannot be checked ({type(error).__name__})"
     if problem:
         print(f"Denied: {problem}. To write about such commands in a file, use the file tools.", file=sys.stderr)

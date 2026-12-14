@@ -9,9 +9,10 @@ The private list is ~/.config/agent-percent-private/values.txt, outside every re
 and writes it. CI does not have it, so CI finds every kind but that one.
 
 What it does not find: a private fact that has no such form and is not on the list, text inside a picture, an archive
-or an encoding like base64, and anything in what a script sends by itself. The compliance agent looks for those.
+or an encoding like base64, a value that is split over two lines, and anything in what a script sends by itself. The compliance agent looks for those.
 """
 import argparse
+import bisect
 import ipaddress
 import os
 import pwd
@@ -40,6 +41,7 @@ HOME = re.compile(r"(?<![\w.])/(?:home|Users)/(?!(?:runner|user|someone)\b)[\w.-
                   r"(?<!\w)-(?:home|Users)-[^\W\d_]\w*-")
 IP4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
 IP6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){3,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 DOCUMENTATION = [ipaddress.ip_network(net) for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
                                                        "2001:db8::/32")]
 PHONE = re.compile(r"(?<![\w+/.=-])\+(?!(?:19|20)\d\d-\d\d-\d\d)\d(?:[ ().-]{0,2}\d){8,14}(?!\w)")
@@ -111,7 +113,7 @@ class Scan:
 
     def found(self, text, binary=False):
         """(line, kind) of everything private in a text."""
-        text = unicodedata.normalize("NFC", text)
+        text = unicodedata.normalize("NFC", INVISIBLE.sub("", text))
         spots = [(match, "an email address") for match in ADDRESS.finditer(text)
                  if not NO_REPLY.fullmatch(match[0]) and not HARMLESS.fullmatch(match[0])]
         spots += [(match, "a credential") for pattern in CREDENTIALS for match in pattern.finditer(text)]
@@ -121,7 +123,8 @@ class Scan:
             spots += [(match, "an IP address") for pattern in (IP4, IP6) for match in pattern.finditer(text)
                       if unsafe_ip(match[0])]
             spots += [(match, "a phone number") for match in PHONE.finditer(text)]
-        return sorted({(text.count("\n", 0, match.start()) + 1, kind) for match, kind in spots})
+        breaks = [match.start() for match in re.finditer("\n", text)]
+        return sorted({(bisect.bisect_left(breaks, match.start()) + 1, kind) for match, kind in spots})
 
     def text(self, place, text):
         self.problems += [f"{place}, line {line}: {kind}" for line, kind in self.found(text)]
@@ -137,7 +140,8 @@ class Scan:
         if data.startswith((b"\xff\xfe", b"\xfe\xff")):
             self.text(place, data.decode("utf-16", errors="replace"))
         elif b"\0" in data:  # a picture or the like: only the readable pieces, such as its author and its place
-            pieces = "\n".join(piece.decode("ascii") for piece in re.findall(rb"[\x20-\x7e]{8,}", data))
+            pieces = "\n".join(piece.decode("ascii") for form in (data, data.replace(b"\0", b""))  # the second: UTF-16
+                               for piece in re.findall(rb"[\x20-\x7e]{8,}", form))
             kinds = {kind for _, kind in self.found(pieces, binary=True)}
             self.problems += [f"{place}: {kind}" for kind in sorted(kinds)]
         else:

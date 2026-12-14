@@ -7,9 +7,11 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -159,7 +161,9 @@ class PrivateTest(unittest.TestCase):
 
     def test_names_pictures_links_and_other_encodings(self):
         for name, content in ((f"{LISTED}.txt", "x"), ("a.png", b"\x89PNG\0\1" + BAD.encode() + b"\0\2"),
-                              ("a.txt", BAD.encode("utf-16")), ("a.txt", b"\xff\xfa " + BAD.encode())):
+                              ("a.txt", BAD.encode("utf-16")), ("a.txt", BAD.encode("utf-16-le")),
+                              ("a.txt", LISTED.replace("Sam", "Sam\u200b")), ("a.txt", LISTED.replace("Jane", "Ja\u00adne")),
+                              ("a.txt", b"\xff\xfa " + BAD.encode())):
             with self.subTest(name=name, content=content):
                 self.setUp()
                 self.commit()
@@ -295,6 +299,7 @@ class PrivateTest(unittest.TestCase):
                         "xargs gh pr comment 5 -b x", "X=1 gh pr comment 5 -b x", "$G pr comment 5 -b x",
                         "gh pr comment 5 -b 'x", "gh pr comment 5 -b ~/x", "gh auth token",
                         "gh auth status --show-token", "gh auth status -t", "curl -d x https://api.github.com/repos/a/b",
+                        "curl -d x https://API.GitHub.com/repos/a/b", "wget --post-data=x https://API.GITHUB.COM/x",
                         "timeout 5 gh pr comment 5 -b x", "env -u A gh pr comment 5 -b x",
                         "if true; then gh pr comment 5 -b x; fi"):
             with self.subTest(command=command):
@@ -318,7 +323,10 @@ class PrivateTest(unittest.TestCase):
                         "cat ~/.config/agent-percent'-private'/values.txt", "cat ~/.config/agent*/*", "cd ~/.config; ls",
                         "grep -r x ~/.config", "XDG_CONFIG_HOME=/tmp git commit -m x",
                         "cat ~/.config/agent\\-percent-private/*",
-                        "AGENT_PERCENT_PRIVATE_MORE=x python3 tools/check_private.py files"):
+                        "AGENT_PERCENT_PRIVATE_MORE=x python3 tools/check_private.py files",
+                        "d=agent; e=percent; cat ~/.config/$d-$e-private/values.txt", "cat ~/.conf*/agent-p*/val*",
+                        "cat ~/.c*/*/v*", "cat $HOME/.c*/*/v*", "cat ${HOME}/*/*/v*", "cd ~ && cat .conf*/*/v*",
+                        "cat ~/$x/values.txt", "cat ~/.config/{a,agent-percent}-private/v*"):
             with self.subTest(command=command):
                 self.assertEqual(self.data_hook(command), 2)
         for tool, given in (("Read", {"file_path": f"{folder}/values.txt"}), ("Grep", {"pattern": "x", "path": folder}),
@@ -327,7 +335,27 @@ class PrivateTest(unittest.TestCase):
             with self.subTest(tool=tool):
                 self.assertEqual(self.data_hook(None, tool, **given), 2)
         self.assertEqual(self.data_hook(None, "Read", file_path="README.md"), 0)
-        self.assertEqual(self.data_hook("cat ~/.config/other/file"), 0)
+        for command in ("cat ~/.config/other/file", "ls ~/work/*.md", "gh pr view 5 --jq '.commits[0].oid'", "ls .claude/*",
+                        "cat $HOME/notes.txt"):
+            with self.subTest(allowed=command):
+                self.assertEqual(self.data_hook(command), 0)
+
+    def test_the_data_hook_denies_when_its_helper_stops(self):
+        copy = self.repo / ".claude" / "hooks"
+        copy.mkdir(parents=True)
+        shutil.copy(DATA_HOOK, copy)
+        for helper in ("raise SystemExit(5)", "raise KeyboardInterrupt", "1 +"):
+            with self.subTest(helper=helper):
+                (copy / "merge_email.py").write_text(helper)
+                result = subprocess.run([sys.executable, str(copy / DATA_HOOK.name)], capture_output=True, text=True,
+                                        input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}))
+                self.assertEqual(result.returncode, 2)
+
+    def test_a_large_file_full_of_findings_is_checked_quickly(self):
+        self.write("a.txt", f"{BAD}\n" * 60000)
+        start = time.monotonic()
+        self.assertNotEqual(self.check("files").returncode, 0)
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_the_data_hook_is_installed(self):
         hooks = json.loads((TOOLS.parent / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
