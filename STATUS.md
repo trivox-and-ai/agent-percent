@@ -11,8 +11,9 @@ last_updated: 2026-12-14
 (AP-2) and the review, test and retro agents (AP-11, AP-13) are written. No service is written and no server is rented. The
 repository is public on GitHub.
 
-**Next:** build the smallest workflow that can run itself. The order is the rank of the tickets in `board/backlog/`. Then
-one supervised run of a small real ticket, and the foreman takes over.
+**Next:** a first working prototype: choose the game (AP-1), then a script that speedruns it on a screen that can be
+watched (AP-18). After that product and support take turns, and an obvious bug goes before both. The order is the rank
+of the tickets in `board/backlog/`.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
 
