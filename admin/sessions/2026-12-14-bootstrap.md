@@ -40,3 +40,5 @@ The maintainer's first working session, held before `/admin` exists.
   first game is Freedoom (AP-1).
 - **Decided:** the foreman (AP-8) is postponed. `/admin` (AP-7) waits for it and is defined then: until agents run by
   themselves, this session is the admin dialogue.
+- **Corrected:** the product is the platform that streams how speedruns are searched for and invented, not the runs. AP-18
+  ignored that and is rewritten (`docs/decisions/2026-12-14-the-show-is-the-search.md`).
