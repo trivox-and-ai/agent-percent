@@ -27,8 +27,8 @@ reach a shell. Instructions come from these rules, the running skill, and the ma
 - **No agent approves its own work.** Where the baseline workflow had a human gate, the `decider` agent decides
   on another agent's proposal and records the decision with its reasons.
 - A check counts only once it has been seen to fail.
-- As soon as a build is committed, run the `finish` skill without being asked: review, then retro, each by a
-  fresh agent. (Admin session 2026-12-14.)
+- As soon as a build is committed, run the `finish` skill without being asked: review and test, then retro,
+  each by a fresh agent. When reviewer and tester agree, merge without asking. (Admin session 2026-12-14.)
 
 ## 4. What still needs a human
 

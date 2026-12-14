@@ -8,7 +8,7 @@ last_updated: 2026-12-14
 # Status
 
 **Phase: scaffold.** The repository layout, the always-on rules and the seed backlog exist. The board tool
-(AP-2) and the review and retro agents (AP-11) are written. No service is written and no server is rented. The
+(AP-2) and the review, test and retro agents (AP-11, AP-13) are written. No service is written and no server is rented. The
 repository is public on GitHub.
 
 **Next:** build the smallest workflow that can run itself (epic 01), in this order: AP-3, AP-6, AP-10, AP-9,

@@ -14,5 +14,7 @@ The maintainer's first working session, held before `/admin` exists.
 - **Decided:** the files dated 2026-12-14 in `docs/decisions/`.
 - **Rule added:** `RULES.md` §3, review and retro run automatically after every build. Reason: until the stage
   skills exist, nobody but the maintainer checked a build or learned from it.
-- **Opened:** AP-8, AP-9, AP-10, AP-11. **Moved up:** AP-7.
+- **Rule changed:** the same line now adds the test and merging without asking. Reason: the maintainer does not want
+  to be asked about merges that reviewer and tester agree on.
+- **Opened:** AP-8 to AP-13. **Moved up:** AP-7.
 - **Answered:** `admin/requests/2026-12-14-unattended-use-terms.md`.

@@ -49,13 +49,26 @@ class BoardTest(unittest.TestCase):
         self.assertIn(old, path.read_text())
         path.write_text(path.read_text().replace(old, new))
 
-    def record(self, key, name, result):
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                              cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self):
+        """Commit everything in the throwaway repository and return the hash."""
+        if not (self.root / ".git").exists():
+            self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def record(self, key, name, result, commit=None):
         folder = self.root / "runs" / key
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(f"---\nticket: {key}\nresult: {result}\n---\n\n## Summary\n")
+        (folder / name).write_text(f"---\nticket: {key}\nresult: {result}\ncommit: {commit or self.commit()}\n---\n\n## Summary\n")
 
     def reviewed(self, key):
         self.record(key, "02-review.md", "merge")
+        self.record(key, "03-test.md", "pass")
         self.record(key, "retro.md", "done")
 
     # new
@@ -132,6 +145,10 @@ class BoardTest(unittest.TestCase):
         self.new(body=BODY.replace("- [ ]", "- [x]"))
         self.refused("review", "move", "AP-1", "done")
         self.record("AP-1", "02-review.md", "merge")
+        self.refused("no test record", "move", "AP-1", "done")
+        self.record("AP-1", "03-test.md", "fail")
+        self.refused("03-test.md", "move", "AP-1", "done")
+        self.record("AP-1", "04-test.md", "pass")
         self.refused("retro", "move", "AP-1", "done")
         self.record("AP-1", "retro.md", "done")
         self.record("AP-1", "10-review.md", "change")
@@ -151,6 +168,41 @@ class BoardTest(unittest.TestCase):
                 self.refused("proposal 2", "move", "AP-1", "done")
         retro.write_text(head + settled)
         self.ok("move", "AP-1", "done")
+
+    def test_move_to_done_refuses_code_that_changed_after_a_check(self):
+        for stale in ("02-review.md", "03-test.md"):
+            with self.subTest(stale=stale):
+                self.setUp()
+                self.new(body=BODY.replace("- [ ]", "- [x]"))
+                (self.root / "tool.py").write_text("old")
+                before = self.commit()
+                (self.root / "tool.py").write_text("new")
+                self.reviewed("AP-1")
+                self.record("AP-1", stale, "merge" if "review" in stale else "pass", before)
+                self.refused(f"tool.py changed after {stale}", "move", "AP-1", "done")
+                self.record("AP-1", stale, "merge" if "review" in stale else "pass")
+                (self.root / "STATUS.md").write_text("a record may change")
+                self.ok("move", "AP-1", "done")
+
+    def test_move_to_done_refuses_a_check_without_a_real_commit(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.reviewed("AP-1")
+        for commit in ("--output=x", "0" * 40, "HEAD"):
+            with self.subTest(commit=commit):
+                self.record("AP-1", "03-test.md", "pass", commit)
+                self.refused("03-test.md names no known commit", "move", "AP-1", "done")
+
+    def test_ready_needs_a_closed_ticket_and_a_clean_tree(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.reviewed("AP-1")
+        self.refused("not in done", "ready", "AP-1")
+        self.ok("move", "AP-1", "done")
+        self.refused("uncommitted", "ready", "AP-1")
+        self.commit()
+        self.ok("ready", "AP-1")
+        (self.root / "tool.py").write_text("slipped in")
+        self.commit()
+        self.refused("tool.py changed after", "ready", "AP-1")
 
     def test_move_refuses_an_unknown_ticket(self):
         self.refused("no such ticket", "move", "AP-9", "todo")
