@@ -6,7 +6,7 @@ result: fail
 commit: b79d9e92760ae7349445800ac2be351b67b81753
 model:
 tokens_in:
-tokens_out:
+tokens_out: total 33618
 started: 2026-12-14
 ended: 2026-12-14
 ---
