@@ -1,0 +1,32 @@
+# Secrets: never under version control, never on the stream desktop
+credentials/
+.env
+*.env
+*.pem
+*.key
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/plans/
+.claude/worktrees/
+
+# Build and runtime output
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+
+# Media is large and reproducible: recordings, renders and game files stay out of git
+recordings/
+renders/
+*.mp4
+*.mkv
+*.flv
+roms/
+
+# Editor and OS noise
+*.swp
+*~
+.DS_Store

@@ -1,0 +1,10 @@
+---
+key: EPIC-06
+title: Operations and cost
+type: Epic
+status: active
+created: 2026-12-14
+updated: 2026-12-14
+---
+
+Servers, deployment, monitoring, spend ceilings and the token budget.

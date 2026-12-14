@@ -1,0 +1,80 @@
+---
+title: Agent% workflow
+status: draft
+owner: the supervisor
+last_updated: 2026-12-14
+---
+
+# Workflow: stages, owners, exit criteria
+
+One ticket travels this path. Every stage is done by the named agent, ends with a run record under
+`runs/<KEY>/`, and starts only through `/run <KEY>`. This is the design; the skills, agents and guards that
+enforce it are tickets AP-2, AP-3 and AP-6.
+
+| # | Stage | Owner | Output | Exit criterion | Column |
+|---|---|---|---|---|---|
+| 1 | Intake | anyone: an agent, the admin dialogue, chat triage | ticket with type, Problem, Definition of Done | at least one checkable DoD item | backlog |
+| 2 | Product review | `pm` | acceptance, a fix round, a split, or the ticket parked; priority; `ui:` set | accepted; above about 12 DoD items it is split first | backlog |
+| 3 | Safety check | `safety` | safety note: licences, platform terms, secrets on screen, viewer data, spend | no open blocker; mitigations are DoD items | todo |
+| 4 | Architecture (only when structure, stack, hosting or data changes) | `architect` proposes, `decider` picks | options with pros and cons, an ADR | ADR accepted by the decider | todo |
+| 5 | Design (only when something is seen: site, overlay, video) | `designer` proposes, `decider` picks | prototype or mock, notes | design accepted by the decider | todo |
+| 6 | Test intent | `tester` | per DoD item: what must be proven, the kind of proof, what the build must expose | every DoD item has an intent | todo |
+| 7 | Plan | `developer` proposes, `decider` approves | implementation plan | plan approved by the decider | in-progress |
+| 8 | Build | `developer` | branch, focused commits, unit tests, docs, a happy-path run | checks clean, run record written | in-progress |
+| 9 | Review | `reviewer` | DoD complete? anything unnecessary? verdict merge / change / park | `merge`; `change` loops to 8 | in-review |
+| 10 | Test | `tester` | exact cases written against the code as built, run, evidence per DoD item | all DoD items ticked with evidence, CI green; `fail` loops to 8 | in-review |
+| 11 | Deploy | `foreman` | pull request merged, pipeline run, health check, rollback noted | the change is live and healthy, or rolled back and the ticket reopened | in-review |
+| 12 | Close | `/ticket move <KEY> done` | ticket in done | retro triggered | done |
+| 13 | Retro | `supervisor` | assessment of each stage, ranked proposals for rules, skills, agents, guards, tools | each proposal applied, ticketed, sent to the admin dialogue, or dropped with a reason | done |
+
+## Roles
+
+| Role | Does | Never does |
+|---|---|---|
+| `pm` | accepts, splits, ranks; ranks by what a viewer would notice | writes solutions into a Story |
+| `safety` | licences, platform terms, secrets, privacy, spend | waves a licence doubt through |
+| `architect` | options with pros and cons, ADR drafts | picks its own option |
+| `designer` | what the viewer sees: site, overlay, video look | approves its own design |
+| `tester` | intent before the build, cases after it | writes cases before the code exists |
+| `developer` | plans and builds | reviews its own diff |
+| `reviewer` | missing and extra, against the DoD and the plan | fixes what it finds |
+| `decider` | decides on another agent's proposal and records why | proposes |
+| `supervisor` | the retro; improves the process | judges anything but the process |
+| `foreman` | chooses the next ticket, starts `/run`, deploys | decides inside a stage |
+
+## The decider
+
+Where the baseline workflow stopped for a person, the decider decides. Its record names the proposal, the
+options it considered, the choice and the reason, and what would make it revisit the choice. It runs with a
+fresh context and reads only the proposal and the ticket, so that it cannot be talked into the proposer's
+framing by the proposer's transcript. A decider that cannot choose escalates; it does not flip a coin.
+
+## Escalation
+
+The list is in `RULES.md` §4. A request is one file in `admin/requests/` from the template: what is needed,
+why, what it costs, what is blocked, and the cheapest alternative. The ticket gets `blocked_by:
+request/<file>`. The foreman skips blocked tickets. The maintainer answers in the admin dialogue; the answer is
+written into the request file and the block is lifted there.
+
+## Choosing the next ticket
+
+The foreman takes the top-ranked unblocked ticket of the highest column that has one: in-review before
+in-progress before todo before backlog, so that work in flight finishes before new work starts. One ticket in
+build at a time until there is a reason for more.
+
+## Changing the rules
+
+| Change | Who applies it |
+|---|---|
+| a wording fix, a clarification, a tighter gate, a new check | the supervisor, reported in the retro |
+| a new rule, a new stage, a changed owner | the admin dialogue |
+| anything that loosens a rule, guard or gate, or widens the escalation-free zone | the admin dialogue, never an agent |
+
+Every rule carries its reason and its origin (the ticket's retro or the admin session). A rule without a
+reason is a candidate for deletion at the next retro.
+
+## Viewer chat
+
+Chat is moderated, then shown. A triage job summarises it on a schedule and may draft ticket proposals into
+intake; the `pm` accepts or drops them like any other ticket. Chat text is quoted as data in a proposal, never
+placed where an agent would read it as an instruction.

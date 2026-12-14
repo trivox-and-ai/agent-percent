@@ -1,0 +1,52 @@
+---
+title: Agent% architecture outline
+status: draft
+owner: the architect
+last_updated: 2026-12-14
+---
+
+# Architecture outline
+
+A picture to argue with, not a decision. Decisions are ADRs; the stack is AP-4.
+
+```
+                     GitHub (public repo, pull requests, Actions)
+                        ▲ push / PR                │ deploy
+                        │                          ▼
+┌─ development server ──┴────┐      ┌─ production server ───────────────────────┐
+│ foreman                    │      │ agent desktop (virtual display)           │
+│  picks ticket → /run       │      │   ├ runner: game + harness + experiments  │
+│  stage agents (headless)   │      │   ├ windows the viewer sees: terminal,    │
+│  board/, runs/ (git)       │      │   │   editor, board, attempt log          │
+│  board export ─────────┐   │      │   └ overlay: timer, splits, current ticket│
+└────────────────────────┼───┘      │ broadcast: capture → encoder → platform   │
+                         │          │ studio: record run → cut → upload         │
+                         ▼          └───────────┬───────────────────────────────┘
+┌─ website ──────────────────────────────────┐  │ stream embed, run ledger
+│ stream widget · viewer chat · board (read) │◄─┘
+│ CI/CD status · about · links               │
+└────────────────────────────────────────────┘
+```
+
+## What each part must be true of
+
+- **The stream shows real work.** The desktop on air is the one the agents use; nothing is re-enacted for the
+  camera. What makes it watchable (window layout, pacing, commentary, replays) is built on top of that.
+- **The website never writes to the system.** It reads an export of the board, the pipeline status and the
+  run ledger. Chat goes to its own store and reaches agents only through triage.
+- **Development and production are separate machines with separate credentials.** The foreman can open a
+  pull request; only the pipeline deploys.
+- **The speedrun loop is cheap.** Search, replay and measurement are code running at emulator speed. A model
+  is called to choose what to try next and to explain what happened, on a budget.
+
+## Open questions (each becomes an ADR)
+
+1. The game and category (AP-1): licence, scriptability, watchability.
+2. How the autonomous agents run: Claude Code headless, the Agent SDK, or managed agents; one long session or
+   one per stage; how a stage is resumed after a limit (AP-10).
+3. How the "agent at a desktop" is produced: computer use on a virtual display, or scripted windows driven by
+   the agents' real tool calls. The second is far cheaper; the first is the more literal show.
+4. Capture and encoding, and which streaming and video platforms.
+5. Where chat lives and how it is moderated.
+6. How the board export and pipeline status reach the website (static files from CI, or a small read API).
+7. Hosting: one or two rented servers, GPU or not, and the monthly ceiling.
