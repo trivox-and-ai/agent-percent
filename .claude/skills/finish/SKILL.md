@@ -38,8 +38,9 @@ runs these steps but never writes a verdict, a test result or the retro itself.
 5. **Close.** Tick the items that only the retro and its settled proposals could prove. Then
    `python3 tools/board.py move <KEY> done`. Validate the board, commit, push, wait for CI to be green.
 6. **Merge without asking**, when `python3 tools/board.py ready <KEY>` agrees, the pushed commit is the one it names
-   and CI is green on it: `gh pr merge <number> --merge --delete-branch --match-head-commit <hash>`. Never
-   use `--admin`. A change that needs the maintainer (`RULES.md` §4) is brought to them instead.
+   and CI is green on it: `gh pr merge <number> --merge --delete-branch --match-head-commit <hash>
+   --author-email <the address from git config user.email>`; without the address GitHub publishes the account's own.
+   Never use `--admin`. A change that needs the maintainer (`RULES.md` §4) is brought to them instead.
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
 
 When an agent returns, put the token count its task reports into `tokens_out` of its record as

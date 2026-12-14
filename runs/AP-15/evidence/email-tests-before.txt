@@ -1,0 +1,128 @@
+FFFF...FFFFFFFF
+======================================================================
+FAIL: test_a_personal_author_committer_or_message_is_refused (test_check_emails.EmailTest.test_a_personal_author_committer_or_message_is_refused) (message='x', more=['GIT_AUTHOR_EMAIL'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 62, in test_a_personal_author_committer_or_message_is_refused
+    self.assert_refused(self.check("commits", "HEAD~1..HEAD"))
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_check_emails.py", line 45, in assert_refused
+    self.assertNotEqual(result.returncode, 0, "not refused")
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : not refused
+
+======================================================================
+FAIL: test_a_personal_author_committer_or_message_is_refused (test_check_emails.EmailTest.test_a_personal_author_committer_or_message_is_refused) (message='x', more=['GIT_COMMITTER_EMAIL'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 62, in test_a_personal_author_committer_or_message_is_refused
+    self.assert_refused(self.check("commits", "HEAD~1..HEAD"))
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_check_emails.py", line 45, in assert_refused
+    self.assertNotEqual(result.returncode, 0, "not refused")
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : not refused
+
+======================================================================
+FAIL: test_a_personal_author_committer_or_message_is_refused (test_check_emails.EmailTest.test_a_personal_author_committer_or_message_is_refused) (message='x\n\nCo-Authored-By: P <real.person@example.com>', more=[])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 62, in test_a_personal_author_committer_or_message_is_refused
+    self.assert_refused(self.check("commits", "HEAD~1..HEAD"))
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_check_emails.py", line 45, in assert_refused
+    self.assertNotEqual(result.returncode, 0, "not refused")
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : not refused
+
+======================================================================
+FAIL: test_a_personal_author_committer_or_message_is_refused (test_check_emails.EmailTest.test_a_personal_author_committer_or_message_is_refused) (message='x', more=['GIT_AUTHOR_EMAIL'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 62, in test_a_personal_author_committer_or_message_is_refused
+    self.assert_refused(self.check("commits", "HEAD~1..HEAD"))
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_check_emails.py", line 45, in assert_refused
+    self.assertNotEqual(result.returncode, 0, "not refused")
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : not refused
+
+======================================================================
+FAIL: test_the_hooks_stop_a_commit_and_a_push (test_check_emails.EmailTest.test_the_hooks_stop_a_commit_and_a_push)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 72, in test_the_hooks_stop_a_commit_and_a_push
+    self.assert_refused(self.git("commit", "--allow-empty", "-m", "x", GIT_AUTHOR_EMAIL=BAD))
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_check_emails.py", line 45, in assert_refused
+    self.assertNotEqual(result.returncode, 0, "not refused")
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : not refused
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 --merge')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 100, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 --author-email real.person@example.com')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 100, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 --merge --author-email 1+someone@users.noreply.github.com; gh pr merge 6')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 100, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh -R a/b pr merge 5')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 100, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='cd x && gh pr merge 5')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 100, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 \\\n --merge')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 100, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh api -X PUT repos/a/b/pulls/5/merge')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 100, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.038s
+
+FAILED (failures=12)
