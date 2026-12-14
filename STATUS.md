@@ -19,12 +19,15 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 ## Open items
 
 - [ ] Which game and category first (AP-1). Blocks the runner, the overlay and the videos.
-- [ ] Stack and hosting of the two spaces, development and operations (AP-4, ADR-002).
+- [ ] Stack and hosting of the two spaces, development and operations (AP-4, ADR-002). The maintainer will
+      provide a small rented server; its size is not known yet.
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
 - [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.
 - [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
-- [ ] Check the name: domain, handle on the streaming and video platforms, trademark.
+- [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
+      .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
+      trademark registers are not searched yet.
 - [ ] Technical design of the two run modes, and the ceilings in `docs/token-budget.md`: AP-10.
 
 ## Key facts
