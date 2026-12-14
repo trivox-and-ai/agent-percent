@@ -2,7 +2,10 @@
 """PreToolUse hook: GitHub writes the merge commit with the account's own address unless told otherwise.
 
 Denies a merge command that does not name a no-reply author address. Exit code 2 denies the call. The command is
-split the way a shell splits it, so that a comment or the next command cannot vouch for a merge.
+split the way a shell splits it, so that a comment or the next command cannot vouch for a merge, and a merge passes
+only when every option in it is known here.
+
+This stops mistakes. It cannot see a merge inside a script, an alias or a file that the command names.
 """
 import json
 import re
@@ -11,6 +14,11 @@ import sys
 
 NO_REPLY = re.compile(r"[\w+-]+@users\.noreply\.github\.com")
 OPERATORS = "();<>|&`\n"
+PR_COMMANDS = {"checkout", "checks", "close", "comment", "create", "diff", "edit", "list", "lock", "merge", "ready",
+               "reopen", "review", "revert", "status", "unlock", "update-branch", "view"}
+ADDRESS = {"-A", "--author-email"}
+WITH_VALUE = ADDRESS | {"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "--match-head-commit"}
+ALONE = {"-m", "--merge", "-s", "--squash", "-r", "--rebase", "-d", "--delete-branch", "--auto"}
 
 
 def commands(text):
@@ -30,6 +38,20 @@ def commands(text):
     yield words
 
 
+def names_no_reply(words):
+    """True when all options of a merge are known and its author address is a no-reply address."""
+    addresses, words = [], iter(words)
+    for word in words:
+        name, equals, value = word.partition("=")
+        if name in WITH_VALUE:
+            value = value if equals else next(words, "")
+            if name in ADDRESS:
+                addresses.append(value)
+        elif word.startswith("-") and word not in ALONE:
+            return False
+    return bool(addresses) and all(NO_REPLY.fullmatch(address) for address in addresses)
+
+
 def unsafe(text):
     """True when the text holds a merge that does not name a no-reply address."""
     try:
@@ -40,16 +62,20 @@ def unsafe(text):
         # A quoted argument can be a command itself: bash -c '...', "$(...)".
         if any(re.search(r"\s", word) and word != text and unsafe(word) for word in words):
             return True
-        names = [word.rsplit("/", 1)[-1] for word in words]
-        if "gh" not in names:
+        # A variable in place of the command word may be gh.
+        start = next((i for i, word in enumerate(words) if word.rsplit("/", 1)[-1] == "gh" or word[:1] == "$"), None)
+        if start is None:
             continue
-        rest = words[names.index("gh") + 1:]
+        rest = words[start + 1:]
         if "api" in rest and any(re.search(r"/merges?$|mergePullRequest", word) for word in rest):
             return True
-        if ("pr", "merge") in zip(rest, rest[1:]) and not {"--help", "--disable-auto"} & set(rest):
-            addresses = [after for word, after in zip(rest, rest[1:] + [""]) if word in ("-A", "--author-email")]
-            addresses += [word.split("=", 1)[1] for word in rest if word.startswith("--author-email=")]
-            if not addresses or not all(NO_REPLY.fullmatch(address) for address in addresses):
+        if "pr" not in rest:
+            continue
+        options = rest[:rest.index("pr")] + rest[rest.index("pr") + 1:]
+        command = next((word for word in options if word in PR_COMMANDS), None)
+        if command == "merge" and options != ["merge", "--help"]:
+            options.remove("merge")
+            if not names_no_reply(options):
                 return True
     return False
 

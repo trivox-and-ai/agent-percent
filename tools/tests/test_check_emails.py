@@ -91,7 +91,9 @@ class EmailTest(unittest.TestCase):
         safe = f"gh pr merge 5 --merge --author-email {GOOD}"
         for command in (safe, f"gh pr merge 5 -A '{GOOD}'", "gh pr merge --help", "gh pr view 5", "git merge main",
                         "ls", f"gh pr merge 5 --author-email={GOOD}", f"bash -c 'gh pr merge 5 -A {GOOD}'",
-                        "gh pr view 5 # then gh pr merge 5", "echo 'it is"):
+                        "gh pr view 5 # then gh pr merge 5", "echo 'it is",
+                        f"gh pr -R a/b merge 5 --merge -d --match-head-commit 1a2b -A {GOOD} --subject 'a b'",
+                        "gh pr list --search merge", "gh pr create --title merge"):
             with self.subTest(allowed=command):
                 self.assertEqual(self.merge_hook(command), 0)
         for command in ("gh pr merge 5 --merge", f"gh pr merge 5 --author-email {BAD}", f"{safe}; gh pr merge 6",
@@ -100,7 +102,10 @@ class EmailTest(unittest.TestCase):
                         "gh pr merge 5 # --help", f"gh pr merge 5 # -A {GOOD}", f"gh pr merge 5 # x\n-A {GOOD}",
                         f"gh pr merge 5 -A {GOOD} -A {BAD}", "bash -c 'gh pr merge 5'", "echo $(gh pr merge 5)",
                         'echo "$(gh pr merge 5)"', "/usr/bin/gh pr merge 5", "gh pr merge 5 'unbalanced",
-                        f"gh pr merge 5 & echo -A {GOOD}", f"gh api repos/a/b/merges -f x='-A {GOOD}'"):
+                        f"gh pr merge 5 & echo -A {GOOD}", f"gh api repos/a/b/merges -f x='-A {GOOD}'",
+                        "gh pr -R a/b merge 5", "gh pr --repo a/b merge 5", "gh pr merge 5 --body --help",
+                        f"gh pr merge 5 --body -A {GOOD}", f"gh pr merge 5 --body=x -t -A {GOOD}",
+                        f"gh pr merge 5 -A {GOOD} --admin", f"gh pr merge 5 -A {GOOD} --unknown", "$X pr merge 5"):
             with self.subTest(denied=command):
                 self.assertEqual(self.merge_hook(command), 2)
 

@@ -1,0 +1,77 @@
+.....FFFFFFFF.
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr -R a/b merge 5')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 110, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr --repo a/b merge 5')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 110, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 --body --help')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 110, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 --body -A 1+someone@users.noreply.github.com')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 110, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 --body=x -t -A 1+someone@users.noreply.github.com')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 110, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 -A 1+someone@users.noreply.github.com --admin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 110, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 -A 1+someone@users.noreply.github.com --unknown')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 110, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='$X pr merge 5')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 110, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+----------------------------------------------------------------------
+Ran 7 tests in 2.095s
+
+FAILED (failures=8)
