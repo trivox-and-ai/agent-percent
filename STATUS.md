@@ -22,7 +22,6 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] Stack and hosting of the three servers (AP-4).
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
-- [ ] Branch protection on `main`: the CI check exists; needs the maintainer's yes.
 - [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.
 - [ ] LinkedIn URL for `README.md` and the website.
 - [ ] Check the name: domain, handle on the streaming and video platforms, trademark.
