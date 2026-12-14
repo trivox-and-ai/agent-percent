@@ -11,8 +11,15 @@ runs these steps but never writes a verdict, a test result or the retro itself.
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Commit, push, open the pull request.
 2. **Review and test**, at the same time, on the same commit. Record paths are `runs/<KEY>/NN-review.md` and
    `runs/<KEY>/NN-test.md`, `NN` being the next free two-digit numbers. Do not describe the change to either agent.
-   - `reviewer`: give it the key, the branch, the commit and the record path.
-   - `tester`: give it the key, the checkout, the commit and the record path.
+
+   Each agent gets a clone of its own in the scratch directory and never learns the path of the real checkout:
+
+       git fetch -q origin && git clone -q --no-hardlinks . <dir>
+       git -C <dir> fetch -q origin refs/remotes/origin/main:refs/heads/base
+       git -C <dir> switch -q --detach <hash> && git -C <dir> remote remove origin
+
+   Give `reviewer` and `tester` the key, their clone, the commit and a record path inside the clone. The base of the
+   change is the branch `base`. Afterwards copy only the record back.
 
    They agree when the review says `merge` and the test says `pass`. Otherwise:
    - `change` or `fail`: fix what they found, add a build record, commit, and repeat this step with **new** agents.

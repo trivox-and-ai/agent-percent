@@ -17,4 +17,7 @@ The maintainer's first working session, held before `/admin` exists.
 - **Rule changed:** the same line now adds the test and merging without asking. Reason: the maintainer does not want
   to be asked about merges that reviewer and tester agree on.
 - **Opened:** AP-8 to AP-13. **Moved up:** AP-7.
+- **Direction given:** popular games without legal obligations (AP-1).
+- **Accepted:** the test levels and time limits of AP-12.
+- **Asked of the maintainer, open:** `admin/requests/2026-12-14-foreman-github-login.md`.
 - **Answered:** `admin/requests/2026-12-14-unattended-use-terms.md`.

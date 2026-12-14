@@ -23,7 +23,7 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
 - [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.
-- [ ] LinkedIn URL for `README.md` and the website.
+- [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
 - [ ] Check the name: domain, handle on the streaming and video platforms, trademark.
 - [ ] Technical design of the two run modes, and the ceilings in `docs/token-budget.md`: AP-10.
 

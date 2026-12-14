@@ -19,7 +19,7 @@ FIELDS = ["key", "title", "type", "status", "priority", "epic", "ui", "estimate"
           "created", "updated"]
 FILE_NAME = re.compile(r"(\d{3})-(AP-\d+)\.md")
 # Files that may change after a review and a test: they record the work, they are not the work.
-RECORDS = ("board/", "runs/", "admin/", "docs/decisions/", "STATUS.md", "CHANGELOG.md")
+RECORDS = re.compile(r"STATUS\.md|CHANGELOG\.md|(board|runs|admin|docs/decisions)/.+\.(md|txt|log|png|jpg)")
 COUNTER = re.compile(r"(\*\*Next free key: AP-)(\d+)(\.\*\*)")
 DOD_ITEM = re.compile(r"^\s*- \[([ xX])\]\s+(\S.*)$", re.M)
 
@@ -159,7 +159,7 @@ class Board:
         if tracked.returncode or new.returncode:
             raise Refused(f"{record} names no known commit: {commit}")
         names = {name for name in (tracked.stdout + new.stdout).split("\0") if name}
-        return sorted(name for name in names if not name.startswith(RECORDS))
+        return sorted(name for name in names if not RECORDS.fullmatch(name))
 
     def ready(self, key):
         """The last check before a merge: closed, committed, and nothing changed since it was checked."""

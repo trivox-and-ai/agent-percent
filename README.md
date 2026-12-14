@@ -35,4 +35,4 @@ the agents' working records (`runs/`), the rules they follow (`.claude/rules/`) 
 
 ## Author
 
-Built by [trivox-and-ai](https://github.com/trivox-and-ai). LinkedIn: to be added.
+Built by [trivox-and-ai](https://github.com/trivox-and-ai). [LinkedIn](https://www.linkedin.com/in/alex-tikh/).

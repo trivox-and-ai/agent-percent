@@ -39,7 +39,7 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(self.files(), before, "a refused command changed the board")
 
     def files(self):
-        return {str(p.relative_to(self.root)): p.read_text() for p in self.root.rglob("*.md")}
+        return {str(p.relative_to(self.root)): p.read_text() for p in self.root.rglob("*.md") if p.is_file()}
 
     def new(self, title="A ticket", *extra, body=BODY):
         return self.ok("new", "--title", title, "--type", "Task", "--source", "maintainer", *extra, body=body)
@@ -183,6 +183,22 @@ class BoardTest(unittest.TestCase):
                 self.record("AP-1", stale, "merge" if "review" in stale else "pass")
                 (self.root / "STATUS.md").write_text("a record may change")
                 self.ok("move", "AP-1", "done")
+
+    def test_only_documents_and_evidence_count_as_records(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.reviewed("AP-1")
+        for name in ("STATUS.md.py", "CHANGELOG.md/x.md", "runs/AP-1/run.py", "board/hook.sh", "tools/board.py",
+                     "docs/workflow.md", ".claude/rules/RULES.md", "runs.md"):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x")
+                self.refused(f"{name} changed after", "move", "AP-1", "done")
+                path.unlink()
+        for name in ("STATUS.md", "docs/decisions/a.md", "runs/AP-1/evidence/log.txt", "admin/requests/a.md"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text("---\nstatus: open\n---\n")
+        self.ok("move", "AP-1", "done")
 
     def test_move_to_done_refuses_a_check_without_a_real_commit(self):
         self.new(body=BODY.replace("- [ ]", "- [x]"))
