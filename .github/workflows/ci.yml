@@ -20,3 +20,20 @@ jobs:
         run: python3 tools/board.py validate
       - name: The board can be exported
         run: python3 tools/board.py export
+
+  emails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Email check tests
+        run: python3 tools/check_emails.py --self-test
+      - name: No personal address in the new commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then range="$BASE..HEAD"; else range="HEAD"; fi
+          python3 tools/check_emails.py commits "$range"

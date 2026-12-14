@@ -34,10 +34,11 @@ is specific to the layout and the conventions.
 | Runner | production server | the speedrun lab: game harness, route experiments, attempts, the record ledger | `services/runner/` |
 | Broadcast | production server | the live stream: the agent desktop, overlay, output to the streaming platform | `services/broadcast/` |
 | Studio | production server | cuts videos of record runs and uploads them | `services/studio/` |
-| Web | website | stream widget, viewer chat, read-only board, CI/CD status, project description | `services/web/` |
+| Web | production server | stream widget, viewer chat, read-only board, CI/CD status, project description | `services/web/` |
 | Admin dialogue | the maintainer's session | free-text inspection of the workflow, rule tuning, human-action requests, new tickets | `admin/`, `/admin` |
 
-`docs/architecture.md` has the picture and the open questions.
+The development server and the production server (the operational space: stream and website) share one computer for
+now, isolated from each other (ADR-002). `docs/architecture.md` has the picture and the open questions.
 
 ## Repository structure
 

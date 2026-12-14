@@ -4,5 +4,7 @@ What is deterministic is a script here, and the agent sees a one-line result (`d
 Each tool has `--help` and a `--self-test`.
 
 - `board.py`: create, move, rank, validate and export tickets. Commands: `board/README.md`.
+- `check_emails.py`: refuses commits that would publish a personal address. Run `python3 tools/check_emails.py install`
+  once in every clone that commits; CI checks every pull request.
 
 Tests are in `tests/`. Planned: `runlog.py` (AP-3).

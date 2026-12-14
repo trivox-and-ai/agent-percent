@@ -19,7 +19,7 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 ## Open items
 
 - [ ] Which game and category first (AP-1). Blocks the runner, the overlay and the videos.
-- [ ] Stack and hosting of the three servers (AP-4).
+- [ ] Stack and hosting of the two spaces, development and operations (AP-4, ADR-002).
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
 - [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.

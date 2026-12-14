@@ -13,19 +13,19 @@ A picture to argue with, not a decision. Decisions are ADRs; the stack is AP-4.
                      GitHub (public repo, pull requests, Actions)
                         ▲ push / PR                │ deploy
                         │                          ▼
-┌─ development server ──┴────┐      ┌─ production server ───────────────────────┐
+┌─ development space ───┴────┐      ┌─ operational space (production) ──────────┐
+│ never public               │      │ public later                              │
 │ foreman                    │      │ agent desktop (virtual display)           │
 │  picks ticket → /run       │      │   ├ runner: game + harness + experiments  │
 │  stage agents (headless)   │      │   ├ windows the viewer sees: terminal,    │
 │  board/, runs/ (git)       │      │   │   editor, board, attempt log          │
-│  board export ─────────┐   │      │   └ overlay: timer, splits, current ticket│
-└────────────────────────┼───┘      │ broadcast: capture → encoder → platform   │
-                         │          │ studio: record run → cut → upload         │
-                         ▼          └───────────┬───────────────────────────────┘
-┌─ website ──────────────────────────────────┐  │ stream embed, run ledger
-│ stream widget · viewer chat · board (read) │◄─┘
-│ CI/CD status · about · links               │
-└────────────────────────────────────────────┘
+│  board export ─────────────┼─────►│   └ overlay: timer, splits, current ticket│
+│                            │      │ broadcast: capture → encoder → platform   │
+│                            │      │ studio: record run → cut → upload         │
+│                            │      │ web: stream widget · viewer chat ·        │
+│                            │      │   board (read) · CI/CD status · about     │
+└────────────────────────────┘      └───────────────────────────────────────────┘
+      one computer now, isolated from each other; two computers later (ADR-002)
 ```
 
 ## What each part must be true of
@@ -34,8 +34,8 @@ A picture to argue with, not a decision. Decisions are ADRs; the stack is AP-4.
   camera. What makes it watchable (window layout, pacing, commentary, replays) is built on top of that.
 - **The website never writes to the system.** It reads an export of the board, the pipeline status and the
   run ledger. Chat goes to its own store and reaches agents only through triage.
-- **Development and production are separate machines with separate credentials.** The foreman can open a
-  pull request; only the pipeline deploys.
+- **Development and operations are separate spaces with separate credentials** (ADR-002), even while they share a
+  computer. The foreman can open a pull request; only the pipeline deploys.
 - **The speedrun loop is cheap.** Search, replay and measurement are code running at emulator speed. A model
   is called to choose what to try next and to explain what happened, on a budget.
 
@@ -49,4 +49,5 @@ A picture to argue with, not a decision. Decisions are ADRs; the stack is AP-4.
 4. Capture and encoding, and which streaming and video platforms.
 5. Where chat lives and how it is moderated.
 6. How the board export and pipeline status reach the website (static files from CI, or a small read API).
-7. Hosting: one or two rented servers, GPU or not, and the monthly ceiling.
+7. Hosting: how the operational space is isolated on the shared computer, how the website is reached without exposing
+   a home address, when a second computer is worth it, GPU or not, and the monthly ceiling.

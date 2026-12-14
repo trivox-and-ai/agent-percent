@@ -1,0 +1,77 @@
+.....FFFFFFFF
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (allowed='gh pr view 5 # then gh pr merge 5')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 96, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 0)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2 != 0
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 -A 1+someone@users.noreply.github.com.example.com')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 105, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 # --help')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 105, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 # -A 1+someone@users.noreply.github.com')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 105, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 -A 1+someone@users.noreply.github.com -A real.person@example.com')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 105, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied='gh pr merge 5 & echo -A 1+someone@users.noreply.github.com')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 105, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook (test_check_emails.EmailTest.test_the_merge_hook) (denied="gh api repos/a/b/merges -f x='-A 1+someone@users.noreply.github.com'")
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 105, in test_the_merge_hook
+    self.assertEqual(self.merge_hook(command), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_the_merge_hook_denies_input_it_cannot_read (test_check_emails.EmailTest.test_the_merge_hook_denies_input_it_cannot_read)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_check_emails.py", line 109, in test_the_merge_hook_denies_input_it_cannot_read
+    self.assertEqual(result.returncode, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 2
+
+----------------------------------------------------------------------
+Ran 7 tests in 1.723s
+
+FAILED (failures=8)

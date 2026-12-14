@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-14: two spaces, development and operations; the website belongs to operations (ADR-002).
+- 2026-12-14: commits, pushes and merges with a personal email address are refused (AP-15).
 - 2026-12-14: independent tester, and merging without asking once reviewer and tester agree (AP-13).
 - 2026-12-14: automatic review and retro for every ticket, one file per decision (AP-11).
 - 2026-12-14: board tool `tools/board.py` and the first CI check (AP-2).
