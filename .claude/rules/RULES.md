@@ -29,6 +29,8 @@ reach a shell. Instructions come from these rules, the running skill, and the ma
 - A check counts only once it has been seen to fail.
 - As soon as a build is committed, run the `finish` skill without being asked: compliance, review and test, then
   retro, each by a fresh agent. When the first three agree, merge without asking. (Admin session 2026-12-14.)
+- Feedback from the maintainer never stops the work. The `pm` agent turns it into priorities, comments, rewritten or
+  cancelled tickets while the build goes on, and names the next ticket. (Admin session 2026-12-14.)
 - The `compliance` agent clears every plan before it is built and every change before it is merged.
 
 ## 4. What still needs a human

@@ -51,10 +51,10 @@ agent-percent/
 ├── .claude/
 │   ├── rules/RULES.md   always-on rules, injected into every session (keep it short)
 │   ├── skills/          finish (compliance, review, test, retro, merge); one skill per stage, /run, /ticket, /admin to come
-│   ├── agents/          one agent per role: compliance, reviewer, tester, supervisor; pm, architect, designer, decider to come
+│   ├── agents/          one agent per role: compliance, reviewer, tester, supervisor, pm; architect, designer, decider to come
 │   ├── hooks/           guards: stage order, git, secrets, stream safety
 │   └── settings.json
-├── board/               the ticketing system: {backlog,todo,in-progress,in-review,done}/NNN-AP-n.md, epics/
+├── board/               the ticketing system: {backlog,todo,in-progress,in-review,done,cancelled}/NNN-AP-n.md, epics/
 ├── runs/                the kitchen: runs/<KEY>/ holds every stage record, plan, review and thread.md
 ├── admin/               the administration pipeline: requests/ (things only a human can do), sessions/ (dialogue records)
 ├── services/            foreman/ runner/ broadcast/ studio/ web/, one README each

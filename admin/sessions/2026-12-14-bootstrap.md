@@ -44,3 +44,5 @@ The maintainer's first working session, held before `/admin` exists.
   ignored that and is rewritten (`docs/decisions/2026-12-14-the-show-is-the-search.md`).
 - **Direction given:** the way the development agent searched for a route through E1M2 is what the stream should show. It
   is written down as the model for the operational agent: `runs/AP-18/reference-episode.md`.
+- **Rule added:** feedback never stops the work; a `pm` agent reranks, comments, rewrites or cancels tickets and picks the
+  next one meanwhile (`RULES.md` §3, `.claude/agents/pm.md`). Reason: the session stopped after every correction.

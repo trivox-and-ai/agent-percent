@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-COLUMNS = ["backlog", "todo", "in-progress", "in-review", "done"]
+COLUMNS = ["backlog", "todo", "in-progress", "in-review", "done", "cancelled"]
 TYPES = ["Story", "Task", "Bug"]
 PRIORITIES = ["P1", "P2", "P3", "P4"]
 FIELDS = ["key", "title", "type", "status", "priority", "epic", "ui", "estimate", "blocked_by", "source",
@@ -20,6 +20,7 @@ FIELDS = ["key", "title", "type", "status", "priority", "epic", "ui", "estimate"
 FILE_NAME = re.compile(r"(\d{3})-(AP-\d+)\.md")
 # Files that may change after a review and a test: they record the work, they are not the work.
 RECORDS = re.compile(r"STATUS\.md|CHANGELOG\.md|(board|runs|admin|docs/decisions)/.+\.(md|txt|log|png|jpg)")
+CANCELLED = re.compile(r"^.*\bCancelled: *\S", re.M)
 COUNTER = re.compile(r"(\*\*Next free key: AP-)(\d+)(\.\*\*)")
 DOD_ITEM = re.compile(r"^\s*- \[([ xX])\]\s+(\S.*)$", re.M)
 
@@ -242,7 +243,14 @@ class Board:
         ticket = self.find(key)
         if ticket.column == column:
             raise Refused(f"{key} is already in {column}")
-        blockers = self.open_blockers(ticket)
+        if column == "cancelled":
+            if not CANCELLED.search(sections(ticket.body).get("Comments", "")):
+                raise Refused(f"{key} needs a comment that starts with 'Cancelled:' and gives the reason")
+            waiting = [other.file_key for other in self.tickets() if other.column not in ("done", "cancelled")
+                       and key in re.split(r"[,\s]+", other.get("blocked_by"))]
+            if waiting:
+                raise Refused(f"{', '.join(waiting)} waits for {key}; change its blocked_by first")
+        blockers = [] if column == "cancelled" else self.open_blockers(ticket)
         if blockers:
             raise Refused(f"{key} is blocked by {', '.join(blockers)}")
         if column in ("in-progress", "in-review"):
@@ -255,6 +263,7 @@ class Board:
             self.check_records(key)
         ticket.set("status", column)
         ticket.set("updated", datetime.date.today().isoformat())
+        (self.dir / column).mkdir(exist_ok=True)
         target = self.dir / column / f"{self.next_rank(column):03d}-{key}.md"
         target.write_text(ticket.text(), encoding="utf-8")
         ticket.path.unlink()

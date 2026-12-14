@@ -36,7 +36,7 @@ compliance, reviewer and tester agree on the same code; `tools/board.py` refuses
 
 | Role | Does | Never does |
 |---|---|---|
-| `pm` | accepts, splits, ranks; ranks by what a viewer would notice | writes solutions into a Story |
+| `pm` | accepts, splits, ranks, rewrites and cancels; turns the maintainer's feedback into the board; ranks by what a viewer would notice | writes solutions into a Story |
 | `compliance` | privacy, credentials, outside data, licences, platform terms, spend; can stop any ticket | repeats a private value it found; waves a doubt through |
 | `architect` | options with pros and cons, ADR drafts | picks its own option |
 | `designer` | what the viewer sees: site, overlay, video look | approves its own design |
@@ -70,6 +70,13 @@ build at a time until there is a reason for more.
 Two rules go before the rank (`docs/decisions/2026-12-14-half-product-half-support.md`). An obvious bug, where the actual
 behaviour differs from the expected one, is taken first. Otherwise product and support share the finished tickets 50:50:
 the side with fewer of them behind it goes next. Until the first prototype (AP-18) works, product goes first.
+
+### When the maintainer gives feedback
+
+The work does not stop. The `pm` agent gets the maintainer's words and a clone, changes the board, and says whether the
+ticket in progress continues as it is, continues with a new text, or is dropped for another. The session that builds
+answers the maintainer in a few lines and goes on building; it takes over the new text when the `pm` is done. A
+rewritten Definition of Done needs a new plan and a new look of `compliance`, as any plan does.
 
 ## Changing the rules
 
