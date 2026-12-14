@@ -18,6 +18,8 @@ PRIORITIES = ["P1", "P2", "P3", "P4"]
 FIELDS = ["key", "title", "type", "status", "priority", "epic", "ui", "estimate", "blocked_by", "source",
           "created", "updated"]
 FILE_NAME = re.compile(r"(\d{3})-(AP-\d+)\.md")
+# Files that may change after a review and a test: they record the work, they are not the work.
+RECORDS = re.compile(r"STATUS\.md|CHANGELOG\.md|(board|runs|admin|docs/decisions)/.+\.(md|txt|log|png|jpg)")
 COUNTER = re.compile(r"(\*\*Next free key: AP-)(\d+)(\.\*\*)")
 DOD_ITEM = re.compile(r"^\s*- \[([ xX])\]\s+(\S.*)$", re.M)
 
@@ -51,7 +53,10 @@ class Document:
 
     def __init__(self, path):
         self.path = path
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise Refused(f"{path.name}: not UTF-8 text") from None
         match = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S)
         if not match:
             raise Refused(f"{path.name}: no frontmatter")
@@ -142,15 +147,43 @@ class Board:
                 blockers.append(ref)
         return blockers
 
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True)
+
+    def changed_since(self, commit, record):
+        """Files other than records that differ between the checked commit and the working tree."""
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise Refused(f"{record} names no known commit (commit: needs the full hash)")
+        tracked = self.git("diff", "--name-only", "--no-renames", "-z", commit, "--")
+        new = self.git("ls-files", "--others", "--exclude-standard", "--full-name", "-z")
+        if tracked.returncode or new.returncode:
+            raise Refused(f"{record} names no known commit: {commit}")
+        names = {name for name in (tracked.stdout + new.stdout).split("\0") if name}
+        return sorted(name for name in names if not RECORDS.fullmatch(name))
+
+    def ready(self, key):
+        """The last check before a merge: closed, committed, and nothing changed since it was checked."""
+        if self.find(key).column != "done":
+            raise Refused(f"{key} is not in done")
+        if self.git("status", "--porcelain").stdout.strip():
+            raise Refused("there are uncommitted changes")
+        self.check_records(key)
+        return f"{key} is ready to merge at {self.git('rev-parse', 'HEAD').stdout.strip()}"
+
     def check_records(self, key):
-        """A ticket closes only after its latest review said merge and its retro is settled."""
+        """A ticket closes only when its latest review and test agree on the present code and its retro is settled."""
         folder = self.root / "runs" / key
-        reviews = sorted(folder.glob("[0-9][0-9]-review.md"))
-        if not reviews:
-            raise Refused(f"{key} has no review record (runs/{key}/NN-review.md)")
-        verdict = Document(reviews[-1]).get("result")
-        if verdict != "merge":
-            raise Refused(f"{key}: the verdict in {reviews[-1].name} is {verdict or 'empty'}, not merge")
+        for stage, wanted in (("review", "merge"), ("test", "pass")):
+            records = sorted(folder.glob(f"[0-9][0-9]-{stage}.md"))
+            if not records:
+                raise Refused(f"{key} has no {stage} record (runs/{key}/NN-{stage}.md)")
+            latest = Document(records[-1])
+            if latest.get("result") != wanted:
+                raise Refused(f"{key}: the result in {records[-1].name} is {latest.get('result') or 'empty'}, "
+                              f"not {wanted}")
+            changed = self.changed_since(latest.get("commit"), records[-1].name)
+            if changed:
+                raise Refused(f"{key}: {', '.join(changed)} changed after {records[-1].name}")
         retro = folder / "retro.md"
         if not retro.is_file() or Document(retro).get("result") != "done":
             raise Refused(f"{key} has no finished retro (runs/{key}/retro.md with result: done)")
@@ -294,6 +327,8 @@ def main(argv=None):
     rank = commands.add_parser("rank", help="set the position of a ticket in its column; 1 is first")
     rank.add_argument("key")
     rank.add_argument("position", type=int)
+    ready = commands.add_parser("ready", help="check that a closed ticket's branch may be merged")
+    ready.add_argument("key")
     commands.add_parser("validate", help="report every inconsistency on the board")
     export = commands.add_parser("export", help="write the board as one JSON file")
     export.add_argument("--out", type=Path, help="default: dist/board.json")
@@ -312,6 +347,8 @@ def main(argv=None):
             print(board.move(args.key, args.column))
         elif args.command == "rank":
             print(board.rank(args.key, args.position))
+        elif args.command == "ready":
+            print(board.ready(args.key))
         elif args.command == "validate":
             problems = board.problems()
             if problems:

@@ -8,7 +8,7 @@ last_updated: 2026-12-14
 # Status
 
 **Phase: scaffold.** The repository layout, the always-on rules and the seed backlog exist. The board tool
-(AP-2) and the review and retro agents (AP-11) are written. No service is written and no server is rented. The
+(AP-2) and the review, test and retro agents (AP-11, AP-13) are written. No service is written and no server is rented. The
 repository is public on GitHub.
 
 **Next:** build the smallest workflow that can run itself (epic 01), in this order: AP-3, AP-6, AP-10, AP-9,
@@ -23,7 +23,7 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
 - [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.
-- [ ] LinkedIn URL for `README.md` and the website.
+- [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
 - [ ] Check the name: domain, handle on the streaming and video platforms, trademark.
 - [ ] Technical design of the two run modes, and the ceilings in `docs/token-budget.md`: AP-10.
 

@@ -18,9 +18,9 @@ It is the maintainer's portfolio project. Success is measured by three things, i
 conflict: it is **spectacular** (a stranger keeps watching), it is **visible** (every decision, ticket and
 deploy can be inspected from the website), and it is **autonomous** (the workflow runs without a person).
 
-**Stage (2026-12-14): scaffold.** Only the board tool, its CI check and the review and retro agents exist. There is no build system and no
-server yet; the stack is undecided and is chosen through tickets and ADRs, not here. `STATUS.md` is the single source
-of truth for phase, decisions and open items.
+**Stage (2026-12-14): scaffold.** Only the board tool, its CI check and the review, test and retro agents
+exist. There is no build system and no server yet; the stack is undecided and is chosen through tickets and ADRs, not
+here. `STATUS.md` is the single source of truth for phase and open items; decisions are in `docs/decisions/`.
 
 **One public repository holds everything** (ADR-001): agents, rules, skills, services, the board and the
 kitchen. The always-on rules are in `.claude/rules/RULES.md` and load with every session; this file keeps what
@@ -49,8 +49,8 @@ agent-percent/
 ├── CHANGELOG.md
 ├── .claude/
 │   ├── rules/RULES.md   always-on rules, injected into every session (keep it short)
-│   ├── skills/          finish (review, retro, close); one skill per stage, /run, /ticket, /admin to come
-│   ├── agents/          one agent per role: reviewer, supervisor; pm, safety, architect, designer, tester, decider to come
+│   ├── skills/          finish (review, test, retro, merge); one skill per stage, /run, /ticket, /admin to come
+│   ├── agents/          one agent per role: reviewer, tester, supervisor; pm, safety, architect, designer, decider to come
 │   ├── hooks/           guards: stage order, git, secrets, stream safety
 │   └── settings.json
 ├── board/               the ticketing system: {backlog,todo,in-progress,in-review,done}/NNN-AP-n.md, epics/

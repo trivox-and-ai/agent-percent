@@ -2,7 +2,8 @@
 ticket: AP-n
 stage:                # product-review | safety | architecture | design | test-intent | plan | build | review | test | deploy | retro
 role:
-result:               # review: merge | change | park; others: done | fail | blocked | skipped
+result:               # review: merge | change | park; test: pass | fail; others: done | fail | blocked | skipped
+commit:               # review and test only: the full hash that was checked
 model:
 tokens_in:
 tokens_out:

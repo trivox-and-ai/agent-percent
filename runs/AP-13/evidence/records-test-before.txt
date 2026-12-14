@@ -1,0 +1,114 @@
+.................FFFFFFFFF.....
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records) (name='STATUS.md.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 196, in test_only_documents_and_evidence_count_as_records
+    self.refused(f"{name} changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records) (name='CHANGELOG.md/x.md')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 196, in test_only_documents_and_evidence_count_as_records
+    self.refused(f"{name} changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'CHANGELOG.md/x.md changed after' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records) (name='runs/AP-1/run.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 196, in test_only_documents_and_evidence_count_as_records
+    self.refused(f"{name} changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'runs/AP-1/run.py changed after' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records) (name='board/hook.sh')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 196, in test_only_documents_and_evidence_count_as_records
+    self.refused(f"{name} changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'board/hook.sh changed after' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records) (name='tools/board.py')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 196, in test_only_documents_and_evidence_count_as_records
+    self.refused(f"{name} changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'tools/board.py changed after' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records) (name='docs/workflow.md')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 196, in test_only_documents_and_evidence_count_as_records
+    self.refused(f"{name} changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'docs/workflow.md changed after' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records) (name='.claude/rules/RULES.md')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 196, in test_only_documents_and_evidence_count_as_records
+    self.refused(f"{name} changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '.claude/rules/RULES.md changed after' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records) (name='runs.md')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 196, in test_only_documents_and_evidence_count_as_records
+    self.refused(f"{name} changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'runs.md changed after' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_only_documents_and_evidence_count_as_records (test_board.BoardTest.test_only_documents_and_evidence_count_as_records)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 201, in test_only_documents_and_evidence_count_as_records
+    self.ok("move", "AP-1", "done")
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 31, in ok
+    self.assertEqual(result.returncode, 0, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : refused: AP-1 is already in done
+
+
+----------------------------------------------------------------------
+Ran 23 tests in 9.203s
+
+FAILED (failures=9)

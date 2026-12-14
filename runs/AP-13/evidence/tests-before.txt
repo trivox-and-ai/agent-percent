@@ -1,0 +1,89 @@
+.......FFF..FFF.....F...
+======================================================================
+FAIL: test_move_to_done_refuses_a_check_without_a_real_commit (test_board.BoardTest.test_move_to_done_refuses_a_check_without_a_real_commit) (commit='--output=x')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 193, in test_move_to_done_refuses_a_check_without_a_real_commit
+    self.refused("03-test.md names no known commit", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_to_done_refuses_a_check_without_a_real_commit (test_board.BoardTest.test_move_to_done_refuses_a_check_without_a_real_commit) (commit='0000000000000000000000000000000000000000')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 193, in test_move_to_done_refuses_a_check_without_a_real_commit
+    self.refused("03-test.md names no known commit", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '03-test.md names no known commit' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_move_to_done_refuses_a_check_without_a_real_commit (test_board.BoardTest.test_move_to_done_refuses_a_check_without_a_real_commit) (commit='HEAD')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 193, in test_move_to_done_refuses_a_check_without_a_real_commit
+    self.refused("03-test.md names no known commit", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '03-test.md names no known commit' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_move_to_done_refuses_code_that_changed_after_a_check (test_board.BoardTest.test_move_to_done_refuses_code_that_changed_after_a_check) (stale='02-review.md')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 182, in test_move_to_done_refuses_code_that_changed_after_a_check
+    self.refused(f"tool.py changed after {stale}", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_to_done_refuses_code_that_changed_after_a_check (test_board.BoardTest.test_move_to_done_refuses_code_that_changed_after_a_check) (stale='03-test.md')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 182, in test_move_to_done_refuses_code_that_changed_after_a_check
+    self.refused(f"tool.py changed after {stale}", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_to_done_refuses_without_a_passed_review_and_a_retro (test_board.BoardTest.test_move_to_done_refuses_without_a_passed_review_and_a_retro)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 148, in test_move_to_done_refuses_without_a_passed_review_and_a_retro
+    self.refused("no test record", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'no test record' not found in 'refused: AP-1 has no finished retro (runs/AP-1/retro.md with result: done)\n'
+
+======================================================================
+FAIL: test_ready_needs_a_closed_ticket_and_a_clean_tree (test_board.BoardTest.test_ready_needs_a_closed_ticket_and_a_clean_tree)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 198, in test_ready_needs_a_closed_ticket_and_a_clean_tree
+    self.refused("not in done", "ready", "AP-1")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2 != 1 : the command was not refused
+
+----------------------------------------------------------------------
+Ran 21 tests in 6.722s
+
+FAILED (failures=7)
