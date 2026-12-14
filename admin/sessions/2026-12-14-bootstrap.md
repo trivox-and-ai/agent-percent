@@ -48,3 +48,5 @@ The maintainer's first working session, held before `/admin` exists.
   next one meanwhile (`RULES.md` §3, `.claude/agents/pm.md`). Reason: the session stopped after every correction.
 - **Direction given:** a frontend that runs locally, so that the maintainer can judge the show as a viewer. It is the screen
   of AP-18.
+- **Decided:** the operational agent keeps thinking through the command line tool on the maintainer's subscription, as built
+  in AP-18. It stops at the usage limit of AP-17.
