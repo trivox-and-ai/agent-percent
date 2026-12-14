@@ -23,6 +23,8 @@ The maintainer's first working session, held before `/admin` exists.
 - **Direction given:** the operational agent runs separately and is ready once it streams (AP-5); two spaces (ADR-002).
 - **Direction given:** product and support share the work 50:50, obvious bugs go first, and a first prototype is built
   now (AP-1, AP-18). Reason: everything finished so far was support.
+- **Direction given:** the website explains the development workflow and the operational agent beside the backlog, at a
+  very high level (AP-19); a technical writer step after every build keeps documents and screens true (AP-6).
 - **Accepted:** the test levels and time limits of AP-12.
 - **Asked of the maintainer, open:** `admin/requests/2026-12-14-foreman-github-login.md`.
 - **Answered:** `admin/requests/2026-12-14-unattended-use-terms.md`.
