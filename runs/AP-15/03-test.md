@@ -3,7 +3,7 @@ ticket: AP-15
 stage: test
 role: tester
 result: fail
-commit: 1bd4fa3f893fb1824e7d90a577b2a9fa7dc57518
+commit: b79d9e92760ae7349445800ac2be351b67b81753
 model:
 tokens_in:
 tokens_out:
