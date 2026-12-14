@@ -1,0 +1,54 @@
+.......FFFF..........
+======================================================================
+FAIL: test_move_to_done_refuses_an_unsettled_proposal (test_board.BoardTest.test_move_to_done_refuses_an_unsettled_proposal) (row='| 2 | a | b | fix | |\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 151, in test_move_to_done_refuses_an_unsettled_proposal
+    self.refused("proposal 2", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_to_done_refuses_an_unsettled_proposal (test_board.BoardTest.test_move_to_done_refuses_an_unsettled_proposal) (row='| 2 | a | b | fix |\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 151, in test_move_to_done_refuses_an_unsettled_proposal
+    self.refused("proposal 2", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'proposal 2' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_move_to_done_refuses_an_unsettled_proposal (test_board.BoardTest.test_move_to_done_refuses_an_unsettled_proposal) (row='| 2 | a | b | ticket |  \n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 151, in test_move_to_done_refuses_an_unsettled_proposal
+    self.refused("proposal 2", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 38, in refused
+    self.assertIn(reason, result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'proposal 2' not found in 'refused: AP-1 is already in done\n'
+
+======================================================================
+FAIL: test_move_to_done_refuses_an_unsettled_proposal (test_board.BoardTest.test_move_to_done_refuses_an_unsettled_proposal)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 153, in test_move_to_done_refuses_an_unsettled_proposal
+    self.ok("move", "AP-1", "done")
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 31, in ok
+    self.assertEqual(result.returncode, 0, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : refused: AP-1 is already in done
+
+
+----------------------------------------------------------------------
+Ran 18 tests in 8.983s
+
+FAILED (failures=4)

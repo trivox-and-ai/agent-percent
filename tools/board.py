@@ -143,7 +143,7 @@ class Board:
         return blockers
 
     def check_records(self, key):
-        """A ticket closes only after its latest review said merge and its retro is written."""
+        """A ticket closes only after its latest review said merge and its retro is settled."""
         folder = self.root / "runs" / key
         reviews = sorted(folder.glob("[0-9][0-9]-review.md"))
         if not reviews:
@@ -154,6 +154,10 @@ class Board:
         retro = folder / "retro.md"
         if not retro.is_file() or Document(retro).get("result") != "done":
             raise Refused(f"{key} has no finished retro (runs/{key}/retro.md with result: done)")
+        for number, rest in re.findall(r"^\|\s*(\d+)\s*\|(.*)$", Document(retro).body, re.M):
+            # Without an Outcome cell the last cell is the proposal's kind.
+            if rest.strip().removesuffix("|").split("|")[-1].strip() in ("", "fix", "ticket", "maintainer"):
+                raise Refused(f"{key}: proposal {number} in retro.md has no outcome")
 
     def new(self, title, kind, priority, epic, ui, source, blocked_by, body):
         if not title.strip() or "\n" in title:

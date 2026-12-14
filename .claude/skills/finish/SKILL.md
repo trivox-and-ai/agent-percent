@@ -20,9 +20,12 @@ runs these steps but never writes the verdict or the retro itself.
 3. **Retro.** Start the `supervisor` agent with only the key.
 4. **Settle every proposal** and fill in its Outcome in `retro.md`:
    - `fix`: apply it, or drop it with a reason. If it would loosen a gate, it is not a `fix`.
+     If a fix changes code (a tool, a test, a hook or CI), commit it and run a new review (step 2) before closing;
+     do not repeat the retro.
    - `ticket`: create it with `tools/board.py new`.
    - `maintainer`: write `admin/requests/<date>-<slug>.md`. Never apply it.
-5. **Close.** `python3 tools/board.py move <KEY> done`; it refuses while the review or the retro is missing.
+5. **Close.** Tick the items that only the retro and its settled proposals could prove. Then
+   `python3 tools/board.py move <KEY> done`; it refuses while a review, the retro or an Outcome is missing.
    Validate the board, commit, push and wait for CI to be green.
 6. **Hand over.** Ask the maintainer to merge. Report the verdict, the findings and what became of each proposal.
 

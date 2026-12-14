@@ -24,7 +24,7 @@ a note and does not hold the ticket. Do not invent findings to look thorough.
 
 Write one file, the record path you were given, in the form of `docs/templates/run-record.md`, with
 `stage: review`, `role: reviewer`, `result:` set to the verdict and the reviewed commit in the Summary. List each
-Definition-of-Done item with its proof, then the findings: blocking or note, file and line, what happens, how you
+Definition-of-Done item with its proof. Under Evidence, list what you tried in step 3 and what happened. Then the findings: blocking or note, file and line, what happens, how you
 saw it. Leave token fields empty.
 
 Never fix what you find, edit another file, commit, push or move the ticket.

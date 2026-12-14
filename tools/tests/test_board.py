@@ -139,6 +139,19 @@ class BoardTest(unittest.TestCase):
         self.record("AP-1", "11-review.md", "merge")
         self.ok("move", "AP-1", "done")
 
+    def test_move_to_done_refuses_an_unsettled_proposal(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.reviewed("AP-1")
+        retro = self.root / "runs" / "AP-1" / "retro.md"
+        head = retro.read_text() + "| # | Proposal | Evidence | Kind | Outcome |\n|---|---|---|---|---|\n"
+        settled = "| 1 | a | b | fix | applied |\n"
+        for row in ("| 2 | a | b | fix | |\n", "| 2 | a | b | fix |\n", "| 2 | a | b | ticket |  \n"):
+            with self.subTest(row=row):
+                retro.write_text(head + settled + row)
+                self.refused("proposal 2", "move", "AP-1", "done")
+        retro.write_text(head + settled)
+        self.ok("move", "AP-1", "done")
+
     def test_move_refuses_an_unknown_ticket(self):
         self.refused("no such ticket", "move", "AP-9", "todo")
 
