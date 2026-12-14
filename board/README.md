@@ -20,7 +20,7 @@ to reproduce, expected and actual. Epic: a container.
 **Rules.** No ticket without a checkable Definition of Done. Comments are append-only, dated and signed with a
 role. The board is rendered read-only on the website, so write for a stranger.
 
-**Next free key: AP-11.**
+**Next free key: AP-12.**
 
 ## Commands
 
@@ -29,7 +29,7 @@ role. The board is rendered read-only on the website, so write for a stranger.
 | Command | Does | Refuses |
 |---|---|---|
 | `new --title T --type Task --source maintainer < body.md` | writes a ticket at the end of `backlog/` with the next free key | a body without a checkable Definition of Done, an unknown epic |
-| `move AP-n <column>` | moves the file and sets `status:` | an open `blocked_by`; `done` with an unticked item |
+| `move AP-n <column>` | moves the file and sets `status:` | an open `blocked_by`; `done` with an unticked item, without a `merge` review, without a retro or with an unsettled proposal |
 | `rank AP-n <position>` | sets the position in the column and renumbers it | a position outside the column |
 | `validate` | lists every inconsistency; CI runs it | |
 | `export` | writes `dist/board.json` for the website | an invalid board |

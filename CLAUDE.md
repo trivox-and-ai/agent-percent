@@ -18,7 +18,7 @@ It is the maintainer's portfolio project. Success is measured by three things, i
 conflict: it is **spectacular** (a stranger keeps watching), it is **visible** (every decision, ticket and
 deploy can be inspected from the website), and it is **autonomous** (the workflow runs without a person).
 
-**Stage (2026-12-14): scaffold.** Only the board tool and its CI check exist. There is no build system and no
+**Stage (2026-12-14): scaffold.** Only the board tool, its CI check and the review and retro agents exist. There is no build system and no
 server yet; the stack is undecided and is chosen through tickets and ADRs, not here. `STATUS.md` is the single source
 of truth for phase, decisions and open items.
 
@@ -45,12 +45,12 @@ is specific to the layout and the conventions.
 agent-percent/
 ├── CLAUDE.md            this file
 ├── README.md            the public face: what it is, links, how to watch
-├── STATUS.md            ← single source of truth: phase, decision log, open items, key facts
+├── STATUS.md            ← single source of truth: phase, open items, key facts
 ├── CHANGELOG.md
 ├── .claude/
 │   ├── rules/RULES.md   always-on rules, injected into every session (keep it short)
-│   ├── skills/          one skill per stage plus /run, /ticket, /admin, /retro (not written yet)
-│   ├── agents/          one agent per role: pm, safety, architect, designer, tester, reviewer, decider, supervisor
+│   ├── skills/          finish (review, retro, close); one skill per stage, /run, /ticket, /admin to come
+│   ├── agents/          one agent per role: reviewer, supervisor; pm, safety, architect, designer, tester, decider to come
 │   ├── hooks/           guards: stage order, git, secrets, stream safety
 │   └── settings.json
 ├── board/               the ticketing system: {backlog,todo,in-progress,in-review,done}/NNN-AP-n.md, epics/
@@ -64,6 +64,7 @@ agent-percent/
 │   ├── architecture.md  the system picture and open questions
 │   ├── token-budget.md  model per stage, budgets, the rules for spending
 │   ├── adr/             architecture decision records, one numbering
+│   ├── decisions/       every other binding decision, one dated file each
 │   └── templates/       ticket, run record, ADR, human-action request
 ├── .github/workflows/   CI/CD: board tool tests and board validation
 └── credentials/         gitignored, mode 700; agents are denied reading it
@@ -85,7 +86,7 @@ anything from that hub into this public repository.
   and stops when it is recorded. The foreman calls the same entry point; there is no second path for
   automation.
 - **The decider.** An agent proposes, a different agent decides and writes down why. Decisions land in the
-  ticket's kitchen and, when they bind the project, in the `STATUS.md` decision log.
+  ticket's kitchen and, when they bind the project, in `docs/decisions/`.
 - **Escalation is narrow and never blocks the line:** money, accounts, legal doubt, deleting public content,
   loosening a guard. The agent files `admin/requests/<date>-<slug>.md`, sets `blocked_by`, and the foreman
   moves on to the next ticket.
@@ -98,7 +99,7 @@ anything from that hub into this public repository.
 
 ## Conventions
 
-- **`STATUS.md` is the tracker.** Phase, dated decision log, open items, key facts. Update it when anything
+- **`STATUS.md` is the tracker.** Phase, open items, key facts. Update it when anything
   moves and bump `last_updated`. No TODO lists elsewhere; link them from `STATUS.md`.
 - **Work items are tickets**, one file each: `board/<column>/NNN-AP-n.md`, where `NNN` is the rank in the
   column and `AP-n` the key, which never changes. Types: **Story** (the problem is clear, the solution is
@@ -110,7 +111,7 @@ anything from that hub into this public repository.
   run records as evidence, not as chat.
 - **Living documents carry frontmatter:** `title`, `status` (draft | active | decided | superseded |
   archived), `owner` (a role), `last_updated`. Bump `last_updated` on any content edit.
-- **Decision trail.** A decision gets a dated entry in the `STATUS.md` decision log; structural ones get an
+- **Decision trail.** A decision gets its own dated file in `docs/decisions/`; structural ones get an
   ADR. A decided position is superseded by a new entry that links the old one, never rewritten.
 - **Commit after each working session** with explicit paths; the history is the audit trail. Push and pull
   requests follow rule 5 of `RULES.md`.

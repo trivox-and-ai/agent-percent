@@ -27,6 +27,10 @@ enforce it are tickets AP-2, AP-3 and AP-6.
 | 12 | Close | `/ticket move <KEY> done` | ticket in done | retro triggered | done |
 | 13 | Retro | `supervisor` | assessment of each stage, ranked proposals for rules, skills, agents, guards, tools | each proposal applied, ticketed, sent to the admin dialogue, or dropped with a reason | done |
 
+Until a deploy stage exists, review (9), retro (13) and close (12) run in that order inside the ticket's pull
+request, through the `finish` skill, and the merge completes the close. `tools/board.py` refuses to close a ticket
+without a `merge` review and a retro.
+
 ## Roles
 
 | Role | Does | Never does |

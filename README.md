@@ -23,7 +23,7 @@ the agents' working records (`runs/`), the rules they follow (`.claude/rules/`) 
 | how the workflow is built | [`docs/workflow.md`](docs/workflow.md) |
 | how the system fits together | [`docs/architecture.md`](docs/architecture.md) |
 | how token cost is kept down | [`docs/token-budget.md`](docs/token-budget.md) |
-| why something was decided | [`docs/adr/`](docs/adr/README.md), the decision log in [STATUS.md](STATUS.md) |
+| why something was decided | [`docs/adr/`](docs/adr/README.md), [`docs/decisions/`](docs/decisions/README.md) |
 
 ## Parts
 

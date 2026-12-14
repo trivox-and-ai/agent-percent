@@ -2,7 +2,7 @@
 ticket: AP-n
 stage:                # product-review | safety | architecture | design | test-intent | plan | build | review | test | deploy | retro
 role:
-result:               # done | change | fail | blocked | skipped
+result:               # review: merge | change | park; others: done | fail | blocked | skipped
 model:
 tokens_in:
 tokens_out:
