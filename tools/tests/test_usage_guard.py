@@ -127,6 +127,28 @@ class UsageGuardTest(unittest.TestCase):
         self.assertEqual(self.run_hook(AGENT_PERCENT_PROBE="1").returncode, 0)
         self.assertEqual(self.run_hook(AGENT_PERCENT_USAGE_OVERRIDE="1").returncode, 0)
 
+    def test_a_command_cannot_switch_the_guard_off(self):
+        self.known(0.1, 0.1)
+        for command, code in (("AGENT_PERCENT_USAGE_OVERRIDE=1 claude -p x", 2), ("env AGENT_PERCENT_PROBE=1 claude", 2),
+                              ("export AGENT_PERCENT_USAGE_OVERRIDE=1\nclaude", 2),
+                              ("AGENT_PERCENT_USAGE_LIMIT=5 claude -p x", 0), ("claude -p x", 0)):
+            with self.subTest(command=command):
+                text = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+                result = subprocess.run([sys.executable, str(HOOK)], input=text, capture_output=True, text=True,
+                                        env=self.env)
+                self.assertEqual(result.returncode, code)
+
+    def test_the_cost_of_each_question_is_recorded(self):
+        self.answer(0.1, 0.2)
+        with open(self.folder / "answer", "a") as file:
+            file.write('{"type":"result","total_cost_usd":0.0006}\n')
+        self.run_hook()
+        self.run_hook()
+        lines = (self.cache.parent / "usage-log.jsonl").read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual((entry["cost_usd"], entry["five_hour"], entry["seven_day"]), (0.0006, 10, 20))
+
     def test_sessions_at_the_same_time_ask_once(self):
         self.answer(0.1, 0.1)
         with ThreadPoolExecutor(8) as pool:
