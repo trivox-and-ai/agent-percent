@@ -28,8 +28,9 @@ billed; the rules are not.
 8. **A budget is a gate.** A stage that reaches its ceiling stops and records why; raising a ceiling is the
    supervisor's call in the retro, not the stage's.
 
-9. **The plan limit is a gate.** At 80% of the 5-hour or the weekly limit the workflow pauses until that window
-   resets (AP-9). If usage cannot be read, it pauses too.
+9. **Each run mode has its own gate (AP-9).** Subscription mode pauses at 80% of the 5-hour or the weekly limit
+   until that window resets. API mode pauses at a daily and a monthly spend ceiling. In either mode, if the
+   number its gate needs cannot be read, the workflow pauses.
 
 ## Starting table
 

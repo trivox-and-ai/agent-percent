@@ -17,6 +17,11 @@ AP-8, AP-7. Then one supervised run of a small real ticket, then the foreman sta
 
 Newest first. A decision is superseded by a new entry that links the old one.
 
+- **2026-12-14 — Two ways to run agents, one workflow.** Prototyping uses the CLI on the maintainer's
+  subscription, started from a console with the maintainer in control. Autonomous running uses the API. The
+  subscription mode stays as an option for debugging the flow when the admin dialogue is not enough. Decided by
+  the maintainer; the technical design is AP-10. The 80% pause below applies to the subscription mode; the API
+  mode is bounded by a spend ceiling.
 - **2026-12-14 — Usage pause at 80%.** The autonomous workflow pauses when either the 5-hour or the weekly plan
   limit reaches 80%, and resumes after that window resets (AP-9). Decided by the maintainer.
 - **2026-12-14 — Order of the bootstrap.** The foreman (AP-8), the usage pause (AP-9) and how agents run (AP-10,
@@ -39,13 +44,13 @@ Newest first. A decision is superseded by a new entry that links the old one.
 - [ ] Stack and hosting of the three servers (AP-4).
 - [x] Create the public GitHub repository and push.
 - [ ] Confirm or reject the bootstrap exception (decision log, 2026-12-14).
-- [ ] Platform terms for continuous unattended use: `admin/requests/2026-12-14-unattended-use-terms.md`.
+- [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
+      cost estimate from measured stages.
 - [ ] First CI check, and then branch protection on `main`: needs something to check (AP-2).
 - [ ] Accounts on a streaming platform and a video platform: the maintainer's action, after AP-1 and AP-4.
 - [ ] LinkedIn URL for `README.md` and the website.
 - [ ] Check the name: domain, handle on the streaming and video platforms, trademark.
-- [ ] How the autonomous agents are run and billed (subscription or API key, which SDK): AP-10, and it
-      sets the numbers in `docs/token-budget.md`.
+- [ ] Technical design of the two run modes, and the ceilings in `docs/token-budget.md`: AP-10.
 
 ## Key facts
 
