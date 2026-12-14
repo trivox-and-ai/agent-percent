@@ -41,7 +41,7 @@ A picture to argue with, not a decision. Decisions are ADRs; the stack is AP-4.
 
 ## Open questions (each becomes an ADR)
 
-1. The game and category (AP-1): licence, scriptability, watchability.
+1. The game and category: decided, ADR-003.
 2. How the autonomous agents run: Claude Code headless, the Agent SDK, or managed agents; one long session or
    one per stage; how a stage is resumed after a limit (AP-10).
 3. How the "agent at a desktop" is produced: computer use on a virtual display, or scripted windows driven by
