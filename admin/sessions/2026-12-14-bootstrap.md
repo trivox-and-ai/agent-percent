@@ -16,8 +16,11 @@ The maintainer's first working session, held before `/admin` exists.
   skills exist, nobody but the maintainer checked a build or learned from it.
 - **Rule changed:** the same line now adds the test and merging without asking. Reason: the maintainer does not want
   to be asked about merges that reviewer and tester agree on.
+- **Rule changed:** the retro opens tickets sparingly: fix now, else extend a related open ticket, else a new one
+  (`finish` skill, `supervisor` agent). Reason: the maintainer wants no flood of small tickets.
 - **Opened:** AP-8 to AP-13. **Moved up:** AP-7.
 - **Direction given:** popular games without legal obligations (AP-1).
+- **Direction given:** the operational agent runs separately and is ready once it streams (AP-5); two spaces (ADR-002).
 - **Accepted:** the test levels and time limits of AP-12.
 - **Asked of the maintainer, open:** `admin/requests/2026-12-14-foreman-github-login.md`.
 - **Answered:** `admin/requests/2026-12-14-unattended-use-terms.md`.

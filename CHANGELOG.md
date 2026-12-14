@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-14: sessions and their agents stop at 80% of a plan limit (AP-17).
 - 2026-12-14: two spaces, development and operations; the website belongs to operations (ADR-002).
 - 2026-12-14: commits, pushes and merges with a personal email address are refused (AP-15).
 - 2026-12-14: independent tester, and merging without asking once reviewer and tester agree (AP-13).

@@ -1,0 +1,41 @@
+.........FFF..............
+======================================================================
+FAIL: test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check (test_board.BoardTest.test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check) (new='')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 199, in test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check
+    self.refused("Definition of Done changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check (test_board.BoardTest.test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check) (new='it slows down')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 199, in test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check
+    self.refused("Definition of Done changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+======================================================================
+FAIL: test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check (test_board.BoardTest.test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check) (new='- [x] it stops\n- [x] and more\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_board.py", line 199, in test_move_to_done_refuses_a_definition_of_done_that_changed_after_a_check
+    self.refused("Definition of Done changed after", "move", "AP-1", "done")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/tests/test_board.py", line 37, in refused
+    self.assertEqual(result.returncode, 1, "the command was not refused")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : the command was not refused
+
+----------------------------------------------------------------------
+Ran 24 tests in 7.793s
+
+FAILED (failures=3)

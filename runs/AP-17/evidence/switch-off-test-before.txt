@@ -1,0 +1,47 @@
+.FFF......E.....
+======================================================================
+ERROR: test_the_cost_of_each_question_is_recorded (test_usage_guard.UsageGuardTest.test_the_cost_of_each_question_is_recorded)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 147, in test_the_cost_of_each_question_is_recorded
+    lines = (self.cache.parent / "usage-log.jsonl").read_text().splitlines()
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/pathlib/__init__.py", line 787, in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/pathlib/__init__.py", line 771, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpncsivfdo/cache/agent-percent/usage-log.jsonl'
+
+======================================================================
+FAIL: test_a_command_cannot_switch_the_guard_off (test_usage_guard.UsageGuardTest.test_a_command_cannot_switch_the_guard_off) (command='AGENT_PERCENT_USAGE_OVERRIDE=1 claude -p x')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 139, in test_a_command_cannot_switch_the_guard_off
+    self.assertEqual(result.returncode, code)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_a_command_cannot_switch_the_guard_off (test_usage_guard.UsageGuardTest.test_a_command_cannot_switch_the_guard_off) (command='env AGENT_PERCENT_PROBE=1 claude')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 139, in test_a_command_cannot_switch_the_guard_off
+    self.assertEqual(result.returncode, code)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+======================================================================
+FAIL: test_a_command_cannot_switch_the_guard_off (test_usage_guard.UsageGuardTest.test_a_command_cannot_switch_the_guard_off) (command='export AGENT_PERCENT_USAGE_OVERRIDE=1\nclaude')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tools/tests/test_usage_guard.py", line 139, in test_a_command_cannot_switch_the_guard_off
+    self.assertEqual(result.returncode, code)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 2
+
+----------------------------------------------------------------------
+Ran 14 tests in 1.869s
+
+FAILED (failures=3, errors=1)
