@@ -1,11 +1,11 @@
 ---
 title: Are continuous unattended agents allowed on a subscription plan?
-status: open
+status: answered
 kind: legal
 raised_by: the maintainer's session
-blocks: none yet; to be settled before round-the-clock running or going on stream
+blocks:
 created: 2026-12-14
-answered:
+answered: 2026-12-14
 ---
 
 ## What is needed
@@ -29,3 +29,7 @@ No money; one message.
 Run on an API key with a spending limit. The login method is a configuration value (AP-10).
 
 ## Answer
+
+The subscription will not be used for continuous unattended running. It is for prototyping and debugging from a
+console, with the maintainer in control. Autonomous running uses the API. Anthropic was not asked; ask again if
+this plan changes.
