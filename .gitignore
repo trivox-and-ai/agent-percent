@@ -32,4 +32,4 @@ roms/
 .DS_Store
 
 # What the lab writes: ledger, inputs of attempts, logs
-services/runner/results/
+services/runner/results*/

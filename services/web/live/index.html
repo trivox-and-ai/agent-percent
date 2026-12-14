@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent% live</title>
+<style>
+  :root { color-scheme: dark; --ground: #14110f; --panel: #1d1916; --line: #3a322b; --text: #efe6da; --quiet: #a2958a; --thought: #ffc46b;
+          --way: #7fd1c7; --bad: #ff7a66; --good: #a6d96a; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--ground); color: var(--text); font: 16px/1.45 system-ui, sans-serif; min-height: 100vh;
+         display: grid; grid-template-rows: auto 1fr auto; gap: 14px; padding: 16px 20px; }
+  header { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; }
+  h1 { font-size: 24px; letter-spacing: -.01em; }
+  h1 span { color: var(--thought); }
+  header p { color: var(--quiet); flex: 1; min-width: 260px; }
+  .numbers { display: flex; gap: 26px; font-variant-numeric: tabular-nums; }
+  .numbers div { text-align: right; }
+  .numbers b { display: block; font-size: 22px; line-height: 1.1; }
+  .numbers small { color: var(--quiet); }
+  main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
+  .stage { position: relative; background: #000; border-radius: 6px; overflow: hidden; aspect-ratio: 4 / 3;
+           max-height: 62vh; margin: 0 auto; width: min(100%, calc(62vh * 4 / 3)); }
+  .stage img { width: 100%; height: 100%; display: block; object-fit: contain; }
+  .label { position: absolute; left: 10px; top: 10px; background: #000b; padding: 3px 10px; border-radius: 4px; font-size: 14px; }
+  .clock { position: absolute; right: 10px; top: 10px; background: #000b; padding: 3px 10px; border-radius: 4px; font-size: 22px;
+           font-weight: 700; font-variant-numeric: tabular-nums; }
+  .end { position: absolute; left: 0; right: 0; bottom: 17%; text-align: center; font-size: 22px; font-weight: 700; }
+  .end span { background: #000c; padding: 6px 16px; border-radius: 4px; }
+  .mind { margin-top: 14px; min-height: 148px; }
+  .mind .kind { color: var(--thought); font-weight: 600; }
+  .mind .say { font-size: clamp(21px, 2vw, 29px); line-height: 1.25; margin: 2px 0 6px; text-wrap: balance; }
+  .mind .why { color: var(--quiet); font-size: 17px; }
+  .mind.busy .kind::after { content: ""; display: inline-block; width: 1.4em; animation: dots 1.4s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  .goals { display: flex; list-style: none; padding: 0; margin-bottom: 10px; }
+  .goals li { flex: 1; border-top: 4px solid var(--line); padding-top: 5px; color: var(--quiet); font-size: 14px; margin-right: 4px; }
+  .goals li.got { border-color: var(--good); color: var(--text); }
+  .goals li.now { border-color: var(--thought); color: var(--thought); }
+  canvas { width: 100%; height: 44vh; display: block; background: var(--panel); border-radius: 6px; }
+  .key { color: var(--quiet); font-size: 13px; margin: 5px 0 12px; }
+  .key i { font-style: normal; }
+  ol.past { list-style: none; padding: 0; max-height: 31vh; overflow: auto; }
+  ol.past li { padding: 8px 0; border-top: 1px solid var(--line); }
+  ol.past b { font-weight: 600; }
+  ol.past small { display: block; color: var(--quiet); font-size: 14px; }
+  .better { color: var(--good); } .worse { color: var(--bad); }
+  footer { color: var(--quiet); font-size: 13px; }
+  footer a { color: inherit; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } canvas { height: 52vw; } ol.past { max-height: none; } }
+  @media (prefers-reduced-motion: reduce) { .mind.busy .kind::after { animation: none; content: "..."; } }
+</style>
+
+<header>
+  <h1>Agent<span>%</span></h1>
+  <p>An AI agent invents a speedrun. It has an idea, a script tries it in the game, and it learns from what happens.</p>
+  <div class="numbers">
+    <div><b id="count">0</b><small>ideas so far</small></div>
+    <div><b id="best">not finished yet</b><small>best so far</small></div>
+    <div><b id="bar">55.49 s</b><small>best human run</small></div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="stage">
+      <img id="picture" alt="The game, live" src="/picture">
+      <div class="label" id="label">waiting for the first attempt</div>
+      <div class="clock" id="clock">0.0</div>
+      <div class="end" id="end" hidden><span></span></div>
+    </div>
+    <div class="mind" id="mind" aria-live="polite">
+      <p class="kind">Getting ready</p><p class="say">The agent is about to start.</p><p class="why"></p>
+    </div>
+  </section>
+  <section>
+    <ul class="goals" id="goals"></ul>
+    <canvas id="map"></canvas>
+    <p class="key"><i style="color:var(--way)">●</i> player &nbsp; <i style="color:var(--bad)">✕</i> where attempts ended &nbsp;
+      <i style="color:var(--thought)">◎</i> what the agent looks at</p>
+    <ol class="past" id="past"></ol>
+  </section>
+</main>
+
+<footer>A script plays the game, thought up by an AI agent. Game: Freedoom, copyright 2001-2024 Contributors to the Freedoom
+  project, <a href="https://github.com/freedoom/freedoom/blob/master/COPYING.adoc">licence</a>. Prototype without sound.</footer>
+
+<script>
+"use strict";
+const at = id => document.getElementById(id), colour = name => getComputedStyle(document.documentElement).getPropertyValue(name);
+let level = null, next = 0, shift = 0, film = null, ends = [], ways = [], focus = null, target = null, best = null, ideas = [], lastFilm = 0;
+
+function say(kind, text, why = "", busy = false) {
+  const [a, b, c] = at("mind").children;
+  a.textContent = kind; b.textContent = text; c.textContent = why;
+  at("mind").classList.toggle("busy", busy);
+}
+function goals() {
+  if (!level) return;
+  const got = best ? best.reached : [];
+  at("goals").replaceChildren(...level.goals.map(([name], i) => {
+    const item = document.createElement("li");
+    item.textContent = name[0].toUpperCase() + name.slice(1) + (got[i] ? ` ${got[i][1].toFixed(1)} s` : "");
+    item.className = got[i] ? "got" : i === got.length ? "now" : "";
+    return item;
+  }));
+}
+function past() {
+  at("count").textContent = ideas.length;
+  at("past").replaceChildren(...ideas.slice(-30).reverse().map(idea => {
+    const item = document.createElement("li"), head = document.createElement("b"), more = document.createElement("small");
+    head.textContent = `${idea.number}. ${idea.text}`;
+    const mark = document.createElement("span");
+    if (idea.outcome) { mark.textContent = idea.outcome + " "; mark.className = idea.better ? "better" : "worse"; }
+    more.append(mark, idea.lesson || "");
+    item.append(head, more);
+    return item;
+  }));
+}
+const outcome = e => e.time ? `Finished in ${e.time.toFixed(2)} s.` : e.better ? "Further than ever." : e.died ? "It died." : "Got no further.";
+const ending = e => e.time ? `Finished in ${e.time.toFixed(2)} s` : e.died ? "Dead" : e.end.includes("not done") ? "Stuck here" : "End of the plan";
+
+function take(e) {
+  const idea = ideas[ideas.length - 1];
+  if (e.kind === "start") {  // an idea that a stop cut off was never tried to its end
+    ideas = ideas.filter(i => i.outcome).slice(0, e.ideas); past();
+    say("Getting ready", "The agent plays its best attempt so far.");
+  }
+  if (e.kind === "thinking") say("The agent is thinking", e.about[0].toUpperCase() + e.about.slice(1), "", true);
+  if (e.kind === "lesson") { say("What I learned", e.text); const old = ideas.find(i => i.number === e.idea); if (old) old.lesson = e.text; past(); }
+  if (e.kind === "question") say("I wonder", e.text);
+  if (e.kind === "look") {
+    focus = e.place; target = e.to;
+    at("mind").children[2].textContent = { way: "Searching the map for a way", objects: "Looking at what lies around there",
+      switches: "Looking for doors and switches nearby" }[e.what];
+  }
+  if (e.kind === "idea") { ideas.push({ ...e }); focus = e.place; target = null; say(`Idea ${e.number}`, e.text, e.reason); past(); }
+  if (e.kind === "searching") at("mind").children[2].textContent = `A script tries small changes: ${e.tried} attempts, ${e.left} s left`;
+  if (e.kind === "attempt") {
+    if (e.better) best = e;
+    if (idea && !idea.outcome) { idea.outcome = outcome(e); idea.better = e.better; if (idea.reason) at("mind").children[2].textContent = idea.reason; }
+    film = null; last = e; at("best").textContent = best && best.time ? best.time.toFixed(2) + " s" : "not finished yet";
+    goals(); past();
+  }
+  if (e.kind === "film") {
+    if (e.id !== lastFilm && last && e.path.length) { ends.push({ spot: e.path[e.path.length - 1], died: last.died }); ways.push(e.path); ways = ways.slice(-25); }
+    lastFilm = e.id; film = { ...e, outcome: last };
+    at("label").textContent = e.again ? "Replay of the last attempt" : ideas.length ? `Trying idea ${ideas.length}` : "Best attempt so far";
+  }
+  if (e.kind === "stopped") { at("label").textContent = "Picture paused: " + e.why; film = null; }
+  if (e.kind === "rest") say("Pause", e.text, "The picture shows the last attempt.");
+}
+let last = null;
+
+function draw() {
+  const canvas = at("map"), scale = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * scale)) canvas.width = Math.round(w * scale);
+  if (canvas.height !== Math.round(h * scale)) canvas.height = Math.round(h * scale);
+  const pen = canvas.getContext("2d");
+  pen.setTransform(scale, 0, 0, scale, 0, 0);
+  pen.clearRect(0, 0, w, h);
+  let shown = 0;
+  if (level) {
+    // The level is tall, the space is wide: the map is turned so that north is left.
+    const xs = level.lines.flatMap(l => [l[0], l[2]]), ys = level.lines.flatMap(l => [l[1], l[3]]);
+    const [x1, x2, y1, y2] = level.size ||= [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const z = Math.min((w - 24) / (y2 - y1), (h - 24) / (x2 - x1)), ox = (w - z * (y2 - y1)) / 2, oy = (h - z * (x2 - x1)) / 2;
+    const p = (x, y) => [ox + (y2 - y) * z, oy + (x2 - x) * z];
+    for (const [kind, ink, size] of [[1, "#4a4038", .7], [0, "#8b7d70", 1.2], [2, "#b07f3f", 1.4]]) {
+      pen.beginPath(); pen.strokeStyle = ink; pen.lineWidth = size;
+      for (const l of level.lines) if (l[4] === kind) { pen.moveTo(...p(l[0], l[1])); pen.lineTo(...p(l[2], l[3])); }
+      pen.stroke();
+    }
+    const trail = (way, ink, size, until = way.length) => {
+      pen.beginPath(); pen.strokeStyle = ink; pen.lineWidth = size; pen.lineJoin = "round";
+      way.slice(0, until).forEach((s, i) => i ? pen.lineTo(...p(...s)) : pen.moveTo(...p(...s)));
+      pen.stroke();
+    };
+    ways.forEach(way => trail(way, "#7fd1c72e", 1.5));
+    pen.font = "600 13px system-ui"; pen.textAlign = "center";
+    level.goals.forEach(([name, spot]) => {
+      const [x, y] = p(...spot), ink = { "blue key": "#6fa8ff", "red key": "#ff6b5e", "yellow key": "#ffe066", exit: "#a6d96a" }[name];
+      pen.fillStyle = ink; pen.beginPath(); pen.arc(x, y, 5, 0, 7); pen.fill(); pen.fillText(name, x, y - 9);
+    });
+    pen.strokeStyle = colour("--bad"); pen.lineWidth = 2;
+    ends.slice(-40).forEach(({ spot }) => { const [x, y] = p(...spot); pen.beginPath(); pen.moveTo(x - 4, y - 4); pen.lineTo(x + 4, y + 4); pen.moveTo(x + 4, y - 4); pen.lineTo(x - 4, y + 4); pen.stroke(); });
+    if (film) {
+      const gone = Math.max(0, Date.now() / 1000 + shift - film.began), first = film.first / 35;
+      shown = Math.min(film.total, first + gone);
+      const until = Math.max(1, Math.min(film.path.length, Math.round(shown * 7)));
+      trail(film.path, colour("--way"), 2.5, until);
+      const [x, y] = p(...film.path[until - 1]);
+      pen.fillStyle = colour("--way"); pen.beginPath(); pen.arc(x, y, 6, 0, 7); pen.fill();
+      const over = first + gone >= film.total;
+      at("end").hidden = !over || !film.outcome;
+      if (over && film.outcome) { at("end").firstElementChild.textContent = ending(film.outcome); at("end").style.color = film.outcome.time ? colour("--good") : film.outcome.died ? colour("--bad") : colour("--text"); }
+      at("clock").textContent = shown.toFixed(1);
+    } else at("end").hidden = true;
+    for (const spot of [focus, target]) if (spot) {
+      const [x, y] = p(...spot), beat = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : Math.sin(Date.now() / 250) * 3;
+      pen.strokeStyle = colour("--thought"); pen.lineWidth = 2; pen.beginPath(); pen.arc(x, y, 12 + beat, 0, 7); pen.stroke();
+    }
+  }
+  requestAnimationFrame(draw);
+}
+
+async function listen() {
+  try {
+    if (!level) { level = await (await fetch("/level")).json(); goals(); }
+    const news = await (await fetch("/story?after=" + next)).json();
+    if (news.next < next) location.reload();
+    shift = news.now - Date.now() / 1000; next = news.next;
+    news.events.forEach(take);
+  } catch { at("label").textContent = "No connection to the lab"; }
+  setTimeout(listen, 400);
+}
+listen(); draw();
+</script>
+</html>

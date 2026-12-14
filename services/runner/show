@@ -1,0 +1,84 @@
+#!/bin/sh
+# The show on this computer: the lab in its container, the page, and the agent that thinks.
+#
+#   show start [ideas]   start everything; the agent stops after so many ideas (15)
+#   show open            open the page in the browser
+#   show status          what is running, and the load of the lab
+#   show stop            stop everything that start began; results stay
+#   show forget          stop, and put the results away, so that the agent begins from nothing
+#
+# A person starts the agent and watches: it thinks on that person's own login.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+results="$here/results"
+page="http://127.0.0.1:8018"
+name=agent-percent-lab
+
+stop_process() {  # the number of the process is kept in a file, with the program it belongs to
+    file="$results/$1.pid"
+    if [ -f "$file" ]; then
+        number=$(cat "$file")
+        if [ -r "/proc/$number/cmdline" ] && tr "\0" " " < "/proc/$number/cmdline" | grep -q "$2"; then
+            kill "$number"
+        fi
+        rm -f "$file"
+    fi
+}
+
+stop() {
+    stop_process agent agent/agent.py
+    stop_process page live/serve.py
+    docker rm --force "$name" >/dev/null 2>&1 || true
+    rm -f "$results"/in/* "$results/level.json" "$results/live.jpg"
+}
+
+case "${1:-}" in
+start)
+    mkdir -p "$results"
+    stop
+    docker build --quiet --tag "$name" "$here/lab" >/dev/null
+    docker run --detach --name "$name" --hostname lab --network none --cap-drop ALL \
+        --security-opt no-new-privileges --memory 4g --pids-limit 400 --read-only --tmpfs /tmp \
+        --user "$(id -u):$(id -g)" --volume "$results:/results" "$name" >/dev/null
+    setsid nohup python3 "$here/../web/live/serve.py" >/dev/null 2>"$results/page.log" &
+    echo $! > "$results/page.pid"
+    tries=0
+    until [ -f "$results/level.json" ]; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] || { echo "the lab does not start"; exit 1; }
+        sleep 1
+    done
+    setsid nohup python3 "$here/agent/agent.py" --ideas "${2:-15}" >"$results/agent.log" 2>&1 &
+    echo $! > "$results/agent.pid"
+    echo "The show is on: $page"
+    ;;
+open)
+    xdg-open "$page"
+    ;;
+status)
+    for part in page agent; do
+        if [ -f "$results/$part.pid" ] && kill -0 "$(cat "$results/$part.pid")" 2>/dev/null; then
+            echo "$part: running"
+        else
+            echo "$part: not running"
+        fi
+    done
+    docker stats --no-stream --format 'lab: running, processor {{.CPUPerc}}, memory {{.MemUsage}}' "$name" 2>/dev/null \
+        || echo "lab: not running"
+    ;;
+stop)
+    stop
+    echo "stopped"
+    ;;
+forget)
+    stop
+    if [ -d "$results" ]; then
+        mv "$results" "$results-$(date +%Y%m%d-%H%M%S)"
+    fi
+    echo "stopped, and the results are put away"
+    ;;
+*)
+    sed -n '2,11s/^# \{0,1\}//p' "$0"
+    exit 1
+    ;;
+esac

@@ -18,6 +18,8 @@ jobs:
         run: python3 tools/board.py --self-test
       - name: Usage guard tests
         run: python3 -m unittest discover -s tools/tests -p test_usage_guard.py
+      - name: Show tests
+        run: python3 services/runner/test_show.py
       - name: The board is valid
         run: python3 tools/board.py validate
       - name: The board can be exported
