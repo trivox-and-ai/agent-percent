@@ -7,6 +7,8 @@ text goes through the scan for private data before the page can show it. Before 
 import argparse
 import getpass
 import json
+import math
+import os
 import re
 import signal
 import socket
@@ -19,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 RESULTS = ROOT / "services" / "runner" / "results"
 sys.path[:0] = [str(ROOT / "services" / "runner" / "lab"), str(ROOT / "tools")]
-from check_private import Scan  # noqa: E402
+from check_private import IP4, IP6, Scan  # noqa: E402
 from pilot import read_route  # noqa: E402
 
 MODEL = "sonnet"
@@ -84,11 +86,48 @@ def usage_left():
         raise Stop("Its share of tokens for now is used up.", "tokens")
 
 
+# What the page shows of the agent is a plain sentence: these characters and nothing else. No path, address, mail,
+# markup or command can be written with them; what is left to look for are the names of this computer and numbers.
+PLAIN = re.compile(r"[A-Za-z0-9 .,;:!?'\"()%+-]*")
+# Words that the rules publish anyway: one of them in a text gives nothing away, even when it is also a login name.
+KNOWN = set(re.findall(r"[a-z]+", RULES.lower()))
+PATH = re.compile(r"(?:^|[^\w.])(?:/|~/?|[A-Za-z]:\\)\w")
+MAIL = re.compile(r"\S@\S+\.\w")
+COLONS = re.compile(r"[0-9a-f]*:[0-9a-f]*:", re.I)  # two colons with only hex digits between: an IPv6 address, short or long
+
+
+def squash(text):
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def own_names():
+    """The login, the host name and the public name of the page, except words that the rules publish anyway."""
+    names = {getpass.getuser(), socket.gethostname(), *os.environ.get("AGENT_PERCENT_HOST", "").split(",")}
+    names |= {name.split(".")[0] for name in names}
+    return [name for name in names if len(squash(name)) > 2 and name.lower() not in KNOWN]
+
+
+def leaks(text):
+    """What a text must never hold, by kind. The same for the prompt and the page, so that what the page showed can
+    always go back into a prompt."""
+    found = ["a name of this computer" for name in own_names()
+             if (squash(name) in squash(text) if len(squash(name)) >= 6 else
+                 re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", text, re.I))]
+    found += [kind for kind, pattern in (("a path", PATH), ("a mail address", MAIL), ("an address", IP4),
+                                         ("an address", IP6), ("an address", COLONS)) if pattern.search(text)]
+    return found
+
+
 def unsafe(prompt):
     """What a prompt must never hold: it goes to another company."""
-    own = [re.escape(word) for word in (getpass.getuser(), socket.gethostname()) if len(word) > 2]
-    patterns = [r"/(home|root|tmp|Users)\b", r"\b\d{1,3}(\.\d{1,3}){3}\b", r"\S@\S+\.\w", *(rf"\b{word}\b" for word in own)]
-    return [pattern for pattern in patterns if re.search(pattern, prompt, re.I)]
+    return leaks(prompt)
+
+
+def coordinate(value):
+    """A number of the model's answer as a place on the map, or ValueError."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or abs(value) > 32768:
+        raise ValueError(f"not a place on the map: {value!r}")
+    return round(value)
 
 
 def think(prompt, schema):
@@ -112,18 +151,49 @@ def think(prompt, schema):
 
 
 def shown(text):
-    """The text as the page may show it."""
-    scan = Scan()
+    """The text as the page may show it: a plain sentence without anything private, or WITHHELD."""
     text = " ".join(str(text).split())[:240]
+    if not PLAIN.fullmatch(text) or leaks(text):
+        return WITHHELD
+    scan = Scan()
     scan.text("a thought", text)
     return WITHHELD if scan.problems else text
+
+
+def lines(path):
+    """(the whole records of a file of one JSON object on each line, the numbers of the damaged lines)."""
+    found, damaged = [], []
+    if path.exists():
+        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                record = None
+            if isinstance(record, dict):
+                found.append(record)
+            elif line.strip():
+                damaged.append(number)
+    return found, damaged
+
+
+def write(path, text):
+    """Write a file so that a reader sees the old one or the new one, never a part."""
+    new = path.with_suffix(".new")
+    new.write_text(text)
+    new.rename(path)
 
 
 class Agent:
     def __init__(self, results):
         self.results = results
         self.notes = results / "ideas.jsonl"
-        self.ideas = [json.loads(line) for line in self.notes.read_text().splitlines()] if self.notes.exists() else []
+        self.ideas, self.damaged = lines(self.notes)
+        if self.damaged:
+            print(f"ideas.jsonl: damaged lines {self.damaged} skipped", file=sys.stderr, flush=True)
+        for idea in self.ideas:  # written by an earlier version, perhaps with a weaker check
+            for field in ("idea", "reason", "lesson", "question"):
+                if field in idea:
+                    idea[field] = shown(idea[field])
         self.number = max([int(path.stem) for path in (results / "out").glob("*.json")], default=0)
         self.level = json.loads((results / "level.json").read_text())
         self.best = self.last = None
@@ -187,11 +257,15 @@ class Agent:
         self.tell("question", text=question)
         found = []
         for look in answer["look"][:3]:
-            at = [round(look["x"]), round(look["y"])]
-            order = {"do": "look", "what": look["what"], "at": at}
-            if look["what"] == "way":
-                order |= {"to": [round(look.get("to_x", 0)), round(look.get("to_y", 0))], "keys": look.get("keys", []),
-                          "opened": look.get("opened", [])}
+            try:
+                at = [coordinate(look["x"]), coordinate(look["y"])]
+                order = {"do": "look", "what": look["what"], "at": at}
+                if look["what"] == "way":
+                    order |= {"to": [coordinate(look.get("to_x", 0)), coordinate(look.get("to_y", 0))],
+                              "keys": look.get("keys", []), "opened": look.get("opened", [])}
+            except ValueError as error:
+                found.append(f"{look}: {error}")
+                continue
             self.tell("look", what=look["what"], place=at, to=order.get("to"))
             reply = self.lab(**order)
             found.append(f"{look}: " + "; ".join(reply.get("found", [reply.get("error", "")])))
@@ -223,14 +297,21 @@ class Agent:
         raise Stop("The agent stops: it could not put its idea into orders.")
 
     def save(self):
-        new = self.notes.with_suffix(".new")
-        new.write_text("".join(json.dumps(idea) + "\n" for idea in self.ideas))
-        new.rename(self.notes)
+        write(self.notes, "".join(json.dumps(idea) + "\n" for idea in self.ideas))
 
     def run(self, limit):
         kept = self.results / "best.json"
-        start = json.loads(kept.read_text())["route"] if kept.exists() else FIRST_ROUTE
+        try:
+            start = json.loads(kept.read_text())["route"]
+            read_route(start)
+        except FileNotFoundError:
+            start = FIRST_ROUTE
+        except (ValueError, KeyError, TypeError):
+            print("best.json is damaged; the agent begins with the first route", file=sys.stderr, flush=True)
+            start = FIRST_ROUTE
         self.tell("start", ideas=len(self.ideas), thinking=bool(limit))
+        if self.damaged:
+            self.tell("damaged", file="ideas.jsonl", lines=self.damaged)
         if "error" in self.fly(start):
             raise Stop("The agent stops: the game does not start.")
         if not limit:  # only the best attempt, again and again
@@ -238,8 +319,12 @@ class Agent:
         for _ in range(limit):
             question, found, spent = self.wonder()
             answer, route, changed, tokens = self.invent(question, found)
+            try:
+                place = [coordinate(answer["x"]), coordinate(answer["y"])]
+            except ValueError:
+                place = None
             idea = {"idea": shown(answer["idea"]), "reason": shown(answer["reason"]), "question": question,
-                    "tokens": spent + tokens, "place": [round(answer["x"]), round(answer["y"])], "before": self.best["left"]}
+                    "tokens": spent + tokens, "place": place, "before": self.best["left"]}
             self.tell("idea", number=len(self.ideas) + 1, text=idea["idea"], reason=idea["reason"], place=idea["place"])
             result = self.fly(route, changed, max(0, min(60, answer["search_seconds"])))
             if "error" in result:
@@ -251,15 +336,22 @@ class Agent:
                          "time": result["time"], "died": result["died"], "tried": result["tried"], "route": result["route"],
                          "versions": self.level["versions"]}
                 if result["better"]:
-                    kept.write_text(json.dumps(result))
+                    write(kept, json.dumps(result))
             self.ideas.append(idea)
             self.save()
         raise Stop("That was the last idea of this session.", "done")
 
 
+def ideas(text):
+    """How many ideas: a whole number from 0 to 100."""
+    if not re.fullmatch(r"[0-9]{1,3}", text) or int(text) > 100:
+        raise argparse.ArgumentTypeError("a whole number from 0 to 100")
+    return int(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ideas", type=int, default=15, help="stop after so many ideas (default 15); 0 only shows the best")
+    parser.add_argument("--ideas", type=ideas, default=15, help="stop after so many ideas (default 15); 0 only shows the best")
     agent = None
     for name in ("SIGHUP", "SIGTERM"):  # the terminal is closed, or the connection is lost
         signal.signal(getattr(signal, name), away)

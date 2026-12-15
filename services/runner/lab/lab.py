@@ -4,6 +4,7 @@
 /results/out/<n>.json   the answer
 /results/story.jsonl    what the page shows, one event for each line
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -32,9 +33,21 @@ class Story:
             story.write(json.dumps({"at": round(time.time(), 2), "kind": kind, **facts}) + "\n")
 
 
+def route_version(text):
+    """The version of a route: the first 12 hex digits of the SHA-256 of its text as the lab reads it."""
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def write(path, text):
+    """Write a file so that a reader sees the old one or the new one, never a part."""
+    new = path.with_name(path.name + ".new")
+    new.write_text(text)
+    new.rename(path)
+
+
 class Lab:
-    def __init__(self, story, projector):
-        self.story, self.projector = story, projector
+    def __init__(self, story, projector, versions):
+        self.story, self.projector, self.versions = story, projector, versions
         self.level = Level(WAD, "E1M2")
         self.ways = {}
         self.known = {}  # the orders of a route that was flown: the attempt
@@ -96,9 +109,11 @@ class Lab:
         changed = min(max(0, order.get("changed", 0)), len(marks) - 1)
         first = max(0, min(marks[changed] - 4 * STEPS_PER_SECOND, len(attempt.steps) - 10 * STEPS_PER_SECOND))
         first = max(first, len(attempt.steps) - 45 * STEPS_PER_SECOND)
+        # The time is the engine's own count for the level (ADR-003), read from levelstat.txt; nobody stops a clock.
         facts = {"id": order["id"], "time": attempt.time, "end": attempt.reason or "the level is finished",
                  "died": "died" in attempt.reason, "reached": reached, "left": left, "better": better, "tried": tried,
-                 "length": round(len(attempt.steps) / STEPS_PER_SECOND, 2)}
+                 "length": round(len(attempt.steps) / STEPS_PER_SECOND, 2), "level": route.level,
+                 "route_version": route_version(route_text(route)), "versions": self.versions}
         self.projector.show({"level": route.level, "steps": attempt.steps, "first": first, "id": order["id"],
                              "path": [place[:2] for place in places[::5]], "total": facts["length"]})
         self.story.tell("attempt", **facts)
@@ -125,6 +140,15 @@ class Lab:
                 + self.level.switches(places=way)}
 
 
+def answer(lab, path):
+    """The answer to the order in a file; a damaged order gets an error, not the end of the lab."""
+    try:
+        order = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        return lab.look(order) if order["do"] == "look" else lab.try_route(order)
+    except (ValueError, KeyError, TypeError, IndexError, RuntimeError, subprocess.SubprocessError) as error:
+        return {"error": f"{type(error).__name__}: {error}"[:200]}
+
+
 def main():
     for name in ("in", "out"):
         (RESULTS / name).mkdir(exist_ok=True)
@@ -132,25 +156,21 @@ def main():
     start_screen()
     projector = Projector(RESULTS, story.tell)
     projector.start()
-    lab = Lab(story, projector)
     packages = subprocess.run(["dpkg-query", "-W", "-f", "${Package} ${Version}\n", "dsda-doom", "freedoom"],
                               capture_output=True, text=True).stdout.splitlines()
-    (RESULTS / "level.json").write_text(json.dumps({
+    lab = Lab(story, projector, packages)
+    write(RESULTS / "level.json", json.dumps({
         "name": "Freedoom: Phase 1, E1M2", "lines": lab.level.drawing(), "goals": GOALS, "start": [608, 48],
         "versions": packages, "bar": 55.49, "switches": lab.level.switches()}))
     print("the lab is ready", flush=True)
     while True:
-        waiting = sorted((RESULTS / "in").glob("*.json"), key=lambda path: int(path.stem))
+        waiting = sorted((path for path in (RESULTS / "in").glob("*.json") if path.stem.isdigit()),
+                         key=lambda path: int(path.stem))
         if not waiting:
             time.sleep(0.1)
             continue
-        order = json.loads(waiting[0].read_text())
-        try:
-            answer = lab.look(order) if order["do"] == "look" else lab.try_route(order)
-        except (ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
-            answer = {"error": f"{type(error).__name__}: {error}"[:200]}
         new = RESULTS / "out" / (waiting[0].name + ".new")
-        new.write_text(json.dumps(answer))
+        new.write_text(json.dumps(answer(lab, waiting[0])))
         new.rename(RESULTS / "out" / waiting[0].name)
         waiting[0].unlink()
 

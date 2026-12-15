@@ -1,6 +1,11 @@
-"""Serves the live page on this computer only: the page, the level, the story and the picture, and nothing else."""
+"""Serves the live page on the loopback address only: the page, the level, the story and the picture, and nothing else.
+
+Viewers from outside come through the VPN's public-address service, which forwards to this address.
+"""
 import json
 import os
+import select
+import socket
 import sys
 import threading
 import time
@@ -18,22 +23,41 @@ VIEWERS = threading.BoundedSemaphore(int(os.environ.get("AGENT_PERCENT_VIEWERS",
 
 
 def events(path, after):
-    """(events from byte `after` on, where the next ones begin); a new page gets only the last ones."""
+    """(events from byte `after` on, where the next ones begin, damaged lines); a new page gets only the last ones.
+
+    A line that is not one whole event is skipped and counted, and so is the rest of a line that `after` points into.
+    """
     try:
         with open(path, "rb") as story:
             size = story.seek(0, 2)
             after = after if 0 <= after <= size else 0
-            story.seek(after)
+            story.seek(max(0, after - 1))
             data = story.read()
     except FileNotFoundError:
-        return [], 0
+        return [], 0, 0
+    if after:  # begin at a line: the byte before `after` must end one
+        cut = data.find(b"\n") + 1
+        data = data[cut:] if cut else b""
+        after += cut - 1 if cut else len(data)
     whole = data[:data.rfind(b"\n") + 1]
-    lines = whole.splitlines()
-    return [json.loads(line) for line in (lines if after else lines[-OPENING:])], after + len(whole)
+    found, damaged = [], 0
+    for line in whole.splitlines() if after else whole.splitlines()[-OPENING:]:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            event = None
+        if isinstance(event, dict):
+            found.append(event)
+        else:
+            damaged += 1
+    if damaged:
+        print(f"the story has {damaged} damaged line(s) after byte {after}", file=sys.stderr, flush=True)
+    return found, after + len(whole), damaged
 
 
 class Page(BaseHTTPRequestHandler):
     results = RESULTS
+    timeout = 10  # seconds a client may stay silent, or not read, before it is let go
 
     def do_GET(self):
         # A page of another site that points its name at this computer does not get in.
@@ -50,8 +74,9 @@ class Page(BaseHTTPRequestHandler):
                 after = int(parse_qs(address.query).get("after", ["0"])[0])
             except ValueError:
                 return self.send_error(400)
-            found, following = events(self.results / "story.jsonl", after)
-            self.answer(json.dumps({"now": time.time(), "next": following, "events": found}).encode(), "application/json")
+            found, following, damaged = events(self.results / "story.jsonl", after)
+            self.answer(json.dumps({"now": time.time(), "next": following, "events": found, "damaged": damaged}).encode(),
+                        "application/json")
         elif address.path == "/picture":
             self.picture()
         else:
@@ -69,21 +94,26 @@ class Page(BaseHTTPRequestHandler):
 
     def picture(self):
         """The picture as a row of JPEG files that the browser shows one after the other."""
-        if not VIEWERS.acquire(blocking=False):
+        viewers = VIEWERS  # the slot goes back where it was taken from
+        if not viewers.acquire(blocking=False):
             return self.send_error(503, "Too many viewers at once")
         try:
             self.stream()
         finally:
-            VIEWERS.release()
+            viewers.release()
 
     def stream(self):
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=next")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        path, last = self.results / "live.jpg", None
+        path, last, looked = self.results / "live.jpg", None, 0.0
         try:
             while True:
+                if time.time() - looked > 0.2:  # a viewer who left is noticed without waiting for a new picture
+                    looked = time.time()
+                    if self.gone():
+                        return
                 try:
                     changed = path.stat().st_mtime_ns
                     if changed != last:
@@ -93,16 +123,33 @@ class Page(BaseHTTPRequestHandler):
                 except FileNotFoundError:
                     pass
                 time.sleep(0.02)
-        except (BrokenPipeError, ConnectionResetError):
+        except OSError:  # the viewer left, or did not read for `timeout` seconds
             pass
+
+    def gone(self):
+        """True when the viewer closed the connection; a viewer sends nothing after its request."""
+        if not select.select([self.connection], [], [], 0)[0]:
+            return False
+        try:
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
 
     def log_message(self, *_):
         pass
 
 
-if __name__ == "__main__":
+def server(page=Page, port=PORT):
+    return ThreadingHTTPServer((ADDRESS, port), page)
+
+
+def main(arguments):
     print(f"http://{ADDRESS}:{PORT}", flush=True)
     try:
-        ThreadingHTTPServer((ADDRESS, PORT), Page).serve_forever()
+        server().serve_forever()
     except KeyboardInterrupt:
-        sys.exit(0)
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -222,6 +222,8 @@ async function listen() {
   } catch { at("label").textContent = "No connection to the lab"; }
   setTimeout(listen, 400);
 }
+// The server lets a picture go when nobody reads it for a while, or when it starts again; ask for it anew.
+at("picture").onerror = () => setTimeout(() => { at("picture").src = "/picture?" + Date.now(); }, 3000);
 listen(); draw();
 </script>
 </html>

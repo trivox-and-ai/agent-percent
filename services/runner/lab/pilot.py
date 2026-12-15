@@ -11,6 +11,7 @@ The pilot knows where the player is only from the engine: it plays the steps so 
 the next few steps. Running with a sidestep is faster than straight ahead, so it looks aside of where it goes.
 """
 import math
+import re
 from dataclasses import dataclass, field
 
 from engine import STEPS_PER_SECOND, play
@@ -41,7 +42,11 @@ class Attempt:
             0, len(self.marks), -self.marks[-1][0] if self.marks else 0)
 
 
+NUMBER = re.compile(r"-?[0-9]{1,5}(\.[0-9]{1,3})?")  # plain digits only: no 1e3, 1_0, 0x10, nan, inf or other scripts
+
+
 def read_route(text):
+    """The route of a text, or ValueError. Every number is checked here, where the text comes in."""
     route = Route()
     for number, line in enumerate(text.splitlines(), 1):
         words = line.split("#")[0].split()
@@ -49,15 +54,21 @@ def read_route(text):
             continue
         try:
             name, values = words[0], words[1:]
-            if not all(value in ("above", "below") or abs(float(value)) <= 32768 for value in values):  # no nan, no inf
+            if not all(value in ("above", "below") or NUMBER.fullmatch(value) and abs(float(value)) <= 32768
+                       for value in values):
                 raise ValueError
             if name == "level":
                 route.level, = map(int, values)
+                if not 1 <= route.level <= 9:
+                    raise ValueError
             elif name == "start":
                 x, y, angle = map(float, values)
                 route.start = x, y, angle
             elif name == "go" and len(values) in (2, 3):
-                route.orders.append(("go", *map(float, values), *([40.0] if len(values) == 2 else [])))
+                order = ("go", *map(float, values), *([40.0] if len(values) == 2 else []))
+                if not 0 < order[3] <= 1024:  # how near is near enough: a closeness of 0 or less is never reached
+                    raise ValueError
+                route.orders.append(order)
             elif name == "use":
                 x, y, to_x, to_y = map(float, values)
                 route.orders.append(("use", x, y, to_x, to_y))
