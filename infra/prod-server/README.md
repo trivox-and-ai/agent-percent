@@ -32,24 +32,97 @@ and builds; it does not touch the service, which is what the cutover below is fo
 The unit reads its settings from `~/show.env`, which is not in the repository. Neither the script nor these steps
 print it; never `cat` it on the server, the screen may be on air.
 
-## The cutover from the development checkout, once
+## The cutover from the development checkout, once (AP-42)
 
-Needs AP-41 merged to `main`, so that the clone holds the guard and the unit. Run from a development checkout at
-`main`; `$U` is `~/.config/systemd/user`.
+Needs AP-41 merged to `main`, so that the clone holds the guard and the unit; `show-checkout` refuses a `main` without
+them. Everything runs from the development checkout `~/work/agent-percent`, clean and on `main`. Never `cat` the
+environment file `~/show.env`; nothing below prints it. Each "seen to fail" line is run before the step that makes it
+pass, and its output goes into AP-42's deploy record with the rest.
 
-1. While the old show still runs: `infra/prod-server/show-checkout` (clone, mark, check out, build the lab's image).
-   Then `~/show/agent-percent/services/runner/show check` must say `allowed`, and `services/runner/show check` in the
-   development checkout must say `refused: this is a development checkout`.
-2. `cp -p $U/agent-percent-show.service $U/agent-percent-show.service.before-AP-41` (kept for a rollback).
-3. `systemctl --user stop agent-percent-show`: the old unit runs the old `show stop`, which ends the old page and lab.
-4. `cp -a ~/work/agent-percent/services/runner/results ~/show/agent-percent/services/runner/results`: the results,
-   the films and the best attempt, copied with their times (the target must not exist yet, or `cp` nests the copy).
-   The old folder stays where it is; nothing is deleted.
-5. `infra/prod-server/show-checkout` again: it installs the new unit, reloads, and starts the show from its checkout.
-6. Check: the page answers on `127.0.0.1:8018` and under its public name, its best time is the one in
-   `results/best.json`, and `systemctl --user cat agent-percent-show` names `%h/show/agent-percent`.
+    cd ~/work/agent-percent
+    git status --short                       # empty
+    git pull --ff-only                       # main, with AP-41 merged
+    U=~/.config/systemd/user
 
-**Rollback** if step 5 or 6 fails: `systemctl --user stop agent-percent-show`, then
+    # Before: the seen-to-fail half of AP-42's items 1 and 3
+    systemctl --user cat agent-percent-show | grep ^Exec      # names %h/work/agent-percent: the development checkout
+    ls ~/show/agent-percent                                    # no such file or directory
+
+    # 1. While the old show still runs: clone, mark, check out, build the lab's image. The service is not touched.
+    infra/prod-server/show-checkout
+    ~/show/agent-percent/services/runner/show check            # allowed: the show's own checkout, at <hash> on main
+    services/runner/show check                                 # refused: this is a development checkout ...
+    diff -r services/runner/results ~/show/agent-percent/services/runner/results   # seen to fail: Only in ...: results
+
+    # 2. Keep the old unit for a rollback.
+    cp -p $U/agent-percent-show.service $U/agent-percent-show.service.before-AP-41
+
+    # 3. Stop with the old unit, so that the old `show stop` ends the old page and lab. The downtime starts here.
+    date +%s.%N
+    systemctl --user stop agent-percent-show
+    curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8018/   # seen to fail: 000, no answer
+
+    # 4. Copy the results, films and best attempt with their times. The target must not exist yet, or cp nests it.
+    #    The old folder stays where it is; nothing is deleted.
+    cp -a services/runner/results ~/show/agent-percent/services/runner/results
+
+    # 5. Install the new unit, reload, start from the show's checkout.
+    infra/prod-server/show-checkout
+    until curl -s -o /dev/null http://127.0.0.1:8018/; do sleep 1; done; date +%s.%N   # the downtime ends here
+
+**Proof of each item of AP-42**, run right after step 5 and written into its deploy record:
+
+1. *The show, its service and `show think` run from their own checkout of `main`, outside every development checkout;
+   no development session works in it.*
+
+        systemctl --user cat agent-percent-show | grep ^Exec     # names %h/show/agent-percent
+        tr '\0' ' ' < /proc/$(cat ~/show/agent-percent/services/runner/results/page.pid)/cmdline; echo
+                                                                 # python3 ~/show/agent-percent/.../serve.py
+        git -C ~/show/agent-percent config --local agent-percent.checkout          # show
+        git -C ~/show/agent-percent merge-base --is-ancestor HEAD origin/main; echo $?   # 0
+        git -C ~/show/agent-percent status --porcelain                              # empty
+        git -C ~/work/agent-percent worktree list                                   # does not list ~/show
+        services/runner/show think 0; echo $?                    # refused: this is a development checkout; 2
+
+   `show think` from the show's checkout, in a terminal the maintainer is connected to, and its process line from a
+   second terminal while it thinks (then Ctrl-C in the first):
+
+        ~/show/agent-percent/services/runner/show think 1
+        tr '\0' ' ' < /proc/$(cat ~/show/agent-percent/services/runner/results/agent.pid)/cmdline; echo
+                                                                 # python3 ~/show/agent-percent/services/runner/agent/agent.py --ideas 1
+                                                                 # (show writes its own pid there and execs the agent)
+
+   A session's Edit of a file under `~/show/agent-percent` is denied by `.claude/hooks/show_checkout.py` (its tests,
+   `tools/tests/test_show_checkout_hook.py`).
+
+2. *The page answers under its host name as before, and the tests of the live show pass against it.*
+
+        curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8018/            # 200
+        curl -s -o /dev/null -w '%{http_code}\n' https://<the public name>/          # 200, the name from the README
+        cd ~/show/agent-percent
+        nice python3 -m unittest services/runner/test_show.py                       # OK
+        nice python3 infra/prod-server/test_show_checkout.py                        # OK
+        git status --porcelain                                                      # still empty
+        services/runner/show check                                                  # still allowed
+        cd ~/work/agent-percent
+
+3. *The results, films and state stay where the show finds them; the best attempt is still shown; nothing published
+   is deleted.*
+
+        diff -r -x level.json -x live.jpg -x live.new -x watched -x in -x '*.pid' -x '*.log' -x beat.json \
+            services/runner/results ~/show/agent-percent/services/runner/results
+                                                                 # only what the new show wrote since the copy
+        curl -s 'http://127.0.0.1:8018/story?after=0' | python3 -c '
+        import json, sys
+        best = json.load(open(sys.argv[1]))
+        shown = [e for e in json.load(sys.stdin)["events"] if isinstance(e, dict) and e.get("better")]
+        print("page:", shown[-1].get("time") if shown else None, shown[-1].get("reached") if shown else None)
+        print("best.json:", best.get("time"), best.get("reached"))' ~/show/agent-percent/services/runner/results/best.json
+                                                                 # the two lines agree
+        ls -d services/runner/results                            # the old folder is still there
+
+**Rollback** if step 5 or a proof fails: `systemctl --user stop agent-percent-show`, then
 `cp -p $U/agent-percent-show.service.before-AP-41 $U/agent-percent-show.service`, `systemctl --user daemon-reload`
-and `systemctl --user start agent-percent-show`. The old results were never touched. Removing the old results folder
-from the development checkout is a decision of its own, not part of the cutover.
+and `systemctl --user start agent-percent-show`. The old results were never touched, so the old show finds them as it
+left them. Removing the old results folder from the development checkout is a decision of its own, not part of the
+cutover.

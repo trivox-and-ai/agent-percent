@@ -202,6 +202,71 @@ Then the proofs, each written into the deploy record:
   show has written since; the page's best time equals the one in `results/best.json`; the old folder still exists.
 - Rollback if the start or a check fails: in `infra/prod-server/README.md`.
 
+## Round 2: review finding 1 and the new DoD item
+
+**The fault, and its kind.** The guard compared `AGENT_PERCENT_PORT` as text with `8018`, while `serve.py` read it with
+`int()`; `08018`, ` 8018`, `+8018` and `8_018` passed as "a test show" from a development checkout, and the page would
+have bound 8018 (`runs/AP-41/06-review.md`, finding 1). The kind: **a guard compares a public identity in one spelling
+while the program that uses it accepts several.** It was possible because the guard and its consumers parsed the value
+separately: the guard as a shell string, `serve.py` as a Python number, Docker by its own name rules. The plan stated
+"another port than 8018" and nobody wrote down which spellings the consumer reads. The fix applies to the kind, not
+only the case: every value the guard compares to a public identity is taken in **one strict form** and any other
+spelling is refused, in `start` and in `stop`/`forget` alike (`strict_forms` in `services/runner/guard`).
+
+- **Port:** digits only, no leading zero, 1 to 65535. Because the form is canonical, text and number agree. `serve.py`
+  reads it the same strict way (`page_port`) and stops on anything else. An empty value counts as not set in `show`,
+  the guard and `serve.py` alike.
+- **Lab name:** `agent-percent-lab`, or `agent-percent-lab-` followed by lowercase letters, digits and dashes, at most
+  63 characters. Docker takes `/agent-percent-lab` (it puts a leading `/` on names) and a prefix of a container's id
+  for the public lab, so these had to be refused. They were: before the fix, `show stop` with
+  `LAB_NAME=/agent-percent-lab` from a development checkout called `docker rm --force /agent-percent-lab` (the stub saw
+  it, see below). That is the same kind of fault on the lab, found while looking for the port's siblings.
+- **Paths:** the guard compares no path text. It asks git for the top level, the mark and the git directories. The
+  hook resolves paths with `realpath` before comparing them (condition 2).
+
+**Other members of the kind that were tried** (each is now a test case):
+
+- Port: `08018`, ` 8018`, `8018 `, `+8018`, `8_018`, `8018` followed by a newline, `0x1f52`, Arabic-Indic digits
+  `٨٠١٨`, `0`, `65536`, `8028a`, `-1`. All are refused by the guard and stop `serve.page_port`.
+- Lab name: `/agent-percent-lab`, `agent-percent-lab/` (trailing slash), `Agent-Percent-Lab` (case), with a space
+  before or after it, `agent-percent-lab-` (empty suffix), `agent-percent-lab-Test`, `agent-percent-lab-a b`,
+  `agent-percent-lab-a/b`, `abc123` (an id prefix's shape), `x`. All are refused by `show check`, and none of them makes
+  `show stop` from a development checkout call `docker rm`.
+- Show's path, in the hook: `..` and symbolic links (round 1); now also `//`, `/./`, a trailing `/`, a doubled slash
+  before `show`, and `services/../services`. All are denied. The hook already resolved them, so these tests passed
+  before the fix; they were seen to fail against the raw-string hook.
+- Not a member: `AGENT_PERCENT_HOST` is not compared by the guard, and the decision names a test show that reaches the
+  public name as a reason to revisit.
+
+**Seen to fail.** The new tests, run against the round-1 code (`4543119`'s guard and `serve.py`), failed:
+`test_a_port_in_any_other_spelling_than_plain_digits_is_refused` (`0 != 2 : '08018'`),
+`test_a_lab_name_in_any_other_form_is_refused` (`0 != 2 : '/agent-percent-lab'`),
+`test_no_odd_lab_name_removes_a_lab_from_a_development_checkout` (the stub saw `rm --force /agent-percent-lab` ...),
+and `test_the_page_reads_the_port_as_strictly_as_the_guard` (error: no `page_port`). Against `serve.py` with
+`page_port` reduced to `int(text)`: `SystemExit not raised : '08018'`. Against the guard with `strict_forms` removed:
+the three guard tests fail. Against the raw-string hook: `test_other_spellings_of_the_same_path_are_denied` fails,
+along with the round-1 cases. Every earlier variant still fails as in round 1.
+
+**After the fix** (commit `eefb591`): `test_show.py` OK, now with 16 `Guard` tests; the hook tests OK (8); the
+`show-checkout` tests OK (10); the private-data scan finds nothing. From this worktree, the reviewer's own command
+`AGENT_PERCENT_PORT=08018 LAB_NAME=x services/runner/guard start` and the same with ` 8018`, `+8018`, `8_018` now exit
+2 with `refused: AGENT_PERCENT_PORT must be a plain port number ...`.
+
+**AP-22.** `serve.py`'s port line is no longer AP-22's byte for byte. The strict reading is what the review asked for,
+so `serve.py` now conflicts as well: the second to merge keeps `page_port` and AP-22's other changes. The `port=`,
+`name=` and `page=` lines in `show` are still identical. The note on AP-22's `Start` tests still stands, and their
+`LAB_NAME` must have the strict form, such as `agent-percent-lab-test`.
+
+**New DoD item (the pm's split, `runs/AP-41/08-pm.md`): the repository holds all the cutover needs.**
+`infra/prod-server/agent-percent-show.service` names `%h/show/agent-percent`. The cutover section of
+`infra/prod-server/README.md` now gives the commands in order with the seen-to-fail checks before each step, and the
+proof of each AP-42 item: the unit and the page's `/proc` process line, the mark, ancestry, clean status and worktree
+list; `show think` refused in the development checkout, and its process line when it runs from `~/show`; the curl
+checks on 8018 and the public name; the tests run in the clone, with the clone still clean afterwards; the `diff -r` of
+the results; the page's best (from `/story`) compared with `best.json`; the old folder still there. The rollback is
+there too. The cutover section further down in this record is kept as written in round 1. The README is the version
+to run.
+
 ## Decisions and open points
 
 - If AP-22 merges first, its `Start` test helper needs `guard` and the two test-show variables when this branch is
