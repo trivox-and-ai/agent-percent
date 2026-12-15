@@ -14,4 +14,6 @@ anywhere else, in plain words: from a development checkout or a worktree, with a
 started, but remove the public lab only from the show's checkout; elsewhere they leave it running and say so. A test
 show beside the public one runs from any checkout when both `AGENT_PERCENT_PORT` (not 8018) and `LAB_NAME` (not
 `agent-percent-lab`) are set; with only one of them it is refused, since it could take the public page or remove the
-public lab.
+public lab. Each is taken in one strict form only, and any other spelling is refused: the port as digits
+without a leading zero (`serve.py` reads it the same way), the lab as `agent-percent-lab-` and lowercase letters, digits
+and dashes.

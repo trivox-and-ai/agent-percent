@@ -12,6 +12,12 @@
 # A test show (AP-36) may run from any checkout, but only with both AGENT_PERCENT_PORT set to another port than 8018
 # and LAB_NAME to another name than agent-percent-lab: it can then neither take the public page nor remove the lab.
 #
+# Each value is compared in one strict form only, and any other spelling is refused, because the programs that use it
+# read more spellings than a comparison of text sees: serve.py reads the port as a number (08018 is 8018), and Docker
+# takes /agent-percent-lab or a prefix of the container's id for the public lab. The port is digits only, without a
+# leading zero, 1 to 65535 (serve.py reads it the same way); the lab is agent-percent-lab or agent-percent-lab-<suffix>
+# of lowercase letters, digits and dashes. An empty setting counts as not set, in show and serve.py alike.
+#
 # What this does not stop: the same Unix user changing files in the show's clone with a shell command, setting the mark
 # in a development checkout, or moving origin/main by hand; a file changed under a show that is already running; a
 # commit of main that is broken. A change in the clone is refused at the next start and by show-checkout; edits by a
@@ -37,6 +43,23 @@ home_relative() {  # a path under the home folder is shown from ~, so that a ref
     esac
 }
 
+strict_forms() {  # refuses a port or a lab name that is not in the one form compared below
+    case "$port" in
+    0* | *[!0-9]* | ??????*) refuse "AGENT_PERCENT_PORT must be a plain port number such as 8028: digits only, no leading zero, sign or space" ;;
+    esac
+    [ "$port" -le 65535 ] || refuse "AGENT_PERCENT_PORT must be at most 65535"
+    case "$name" in
+    "$public_name") ;;
+    "$public_name"-*)
+        case "${name#"$public_name"-}" in
+        '' | -* | *[!a-z0-9-]*) refuse "LAB_NAME must be $public_name-<lowercase letters, digits and dashes>, such as $public_name-test" ;;
+        esac
+        [ "${#name}" -le 63 ] || refuse "LAB_NAME must be at most 63 characters"
+        ;;
+    *) refuse "LAB_NAME must be $public_name-<lowercase letters, digits and dashes>, such as $public_name-test" ;;
+    esac
+}
+
 own_checkout() {  # refuses unless this is the show's own clone, and not a worktree of it
     top=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null) \
         || refuse "this is not a git checkout: the public show runs only from the show's own checkout (infra/prod-server/show-checkout)"
@@ -59,6 +82,7 @@ test_show() {  # neither the public port nor the public lab: a test show beside 
 
 case "${1:-}" in
 start)
+    strict_forms
     if test_show; then
         echo "allowed: a test show on port $port with the lab $name, beside the public one"
         exit 0
@@ -77,6 +101,7 @@ start)
     echo "allowed: the show's own checkout, at $commit on main"
     ;;
 lab)
+    strict_forms
     if [ "$name" != "$public_name" ]; then
         exit 0
     fi

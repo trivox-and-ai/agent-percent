@@ -816,6 +816,37 @@ class Guard(unittest.TestCase):
                          {"AGENT_PERCENT_PORT": "8018", "LAB_NAME": "agent-percent-lab-test"}):
             self.assertRefused(self.show("check", **settings), "a test show needs both")
 
+    # Ports that a reader of numbers takes for 8018, or that are no port at all. serve.py reads the port with int(),
+    # Docker and git read names and paths in their own ways: the guard must not compare a spelling that its consumer
+    # reads as the public identity, so it takes only one strict form of each and refuses every other.
+    ODD_PORTS = ("08018", " 8018", "8018 ", "+8018", "8_018", "8018\n", "0x1f52", "٨٠١٨", "0", "65536", "8028a", "-1")
+    ODD_NAMES = ("/agent-percent-lab", "agent-percent-lab/", "Agent-Percent-Lab", " agent-percent-lab",
+                 "agent-percent-lab ", "agent-percent-lab-", "agent-percent-lab-Test", "agent-percent-lab-a b",
+                 "agent-percent-lab-a/b", "abc123", "x")
+
+    def test_a_port_in_any_other_spelling_than_plain_digits_is_refused(self):
+        for port in self.ODD_PORTS:
+            done = self.show("check", AGENT_PERCENT_PORT=port, LAB_NAME="agent-percent-lab-test")
+            self.assertEqual(done.returncode, 2, repr(port))
+            self.assertNotIn("allowed", done.stdout, repr(port))
+
+    def test_a_lab_name_in_any_other_form_is_refused(self):
+        for name in self.ODD_NAMES:
+            done = self.show("check", AGENT_PERCENT_PORT="8028", LAB_NAME=name)
+            self.assertEqual(done.returncode, 2, repr(name))
+            self.assertNotIn("allowed", done.stdout, repr(name))
+
+    def test_no_odd_lab_name_removes_a_lab_from_a_development_checkout(self):
+        for name in self.ODD_NAMES:
+            self.assertEqual(self.show("stop", LAB_NAME=name).returncode, 0, repr(name))
+        self.assertEqual([call for call in self.docker() if call.startswith("rm")], [])
+
+    def test_the_page_reads_the_port_as_strictly_as_the_guard(self):
+        self.assertEqual([serve.page_port(text) for text in (None, "", "8028", "65535", "1")], [8018, 8018, 8028, 65535, 1])
+        for port in self.ODD_PORTS:
+            with self.assertRaises(SystemExit, msg=repr(port)):
+                serve.page_port(port)
+
     def test_the_public_lab_is_not_removed_from_a_development_checkout(self):
         for command in ("stop", "forget"):
             done = self.show(command)

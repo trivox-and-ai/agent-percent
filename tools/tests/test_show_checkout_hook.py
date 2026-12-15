@@ -39,6 +39,11 @@ class ShowCheckoutHookTest(unittest.TestCase):
     def test_a_path_through_dot_dot_is_denied(self):
         self.assertEqual(self.hook(f"{self.folder}/work/../show/agent-percent/services/show"), 2)
 
+    def test_other_spellings_of_the_same_path_are_denied(self):
+        for path in (f"{self.place}//services/show", f"{self.place}/./services/show", f"{self.place}/",
+                     f"{self.folder}//show/agent-percent", f"{self.place}/services/../services/show"):
+            self.assertEqual(self.hook(path), 2, path)
+
     def test_a_path_through_a_symbolic_link_is_denied(self):
         (self.folder / "work" / "link").symlink_to(self.place)
         self.assertEqual(self.hook(self.folder / "work" / "link" / "services" / "show"), 2)
