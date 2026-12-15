@@ -37,6 +37,15 @@
         ]
       },
       {
+        "matcher": "Edit|MultiEdit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/show_checkout.py\"; [ ! -f \"$f\" ] || python3 \"$f\""
+          }
+        ]
+      },
+      {
         "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit",
         "hooks": [
           {
