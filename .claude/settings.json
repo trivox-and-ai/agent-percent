@@ -10,7 +10,9 @@
     "deny": [
       "Read(./credentials/**)",
       "Read(~/.config/agent-percent-private/**)",
-      "Edit(~/.config/agent-percent-private/**)"
+      "Edit(~/.config/agent-percent-private/**)",
+      "Read(~/.config/gh/**)",
+      "Edit(~/.config/gh/**)"
     ]
   },
   "hooks": {

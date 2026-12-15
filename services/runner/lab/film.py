@@ -6,6 +6,7 @@ taken; with any other window it is thrown away, the picture stops, and the story
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -29,13 +30,20 @@ def windows():
                           timeout=5, check=True).stdout
 
 
+SCREEN_START = 300  # seconds at most for the virtual screen to come up; it is waited for while it runs
+
+
 def start_screen():
+    """Start the virtual screen and wait while it comes up: as long as it runs, up to SCREEN_START seconds, because on a
+    loaded computer that takes longer than on an idle one."""
     screen = subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", SIZE + "x24", "-nolisten", "tcp"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(50):
-        time.sleep(0.1)
+    end = time.time() + SCREEN_START
+    while time.time() < end and screen.poll() is None:
         if subprocess.run(["xwininfo", "-display", DISPLAY, "-root"], capture_output=True).returncode == 0:
             return screen
+        time.sleep(0.2)
+    screen.kill()
     raise RuntimeError("the virtual screen does not start")
 
 
@@ -64,9 +72,16 @@ class Projector(threading.Thread):
             try:
                 self.play(film, number, again=number == shown)
             except Exception as error:  # whatever it is, the page says so and the next film gets its chance
-                self.tell("stopped", why=f"the picture stands still ({type(error).__name__})")
+                self.say(f"the picture stands still ({type(error).__name__})")
                 time.sleep(2)
             shown = number
+
+    def say(self, why):
+        """Tell the story that the picture stopped; a story that cannot be written must not end the projector."""
+        try:
+            self.tell("stopped", why=why)
+        except Exception as error:
+            print(f"the story is not written: {type(error).__name__}", file=sys.stderr, flush=True)
 
     def play(self, film, number, again):
         length = (len(film["steps"]) - film["first"]) / STEPS_PER_SECOND
@@ -121,6 +136,6 @@ class Projector(threading.Thread):
     def strangers(self):
         found = foreign(windows())
         if found:
-            self.tell("stopped", why="something other than the game was on the screen")
+            self.say("something other than the game was on the screen")
             time.sleep(2)
         return bool(found)

@@ -5,7 +5,6 @@ role:
 result:               # compliance: clear | block; review: merge | change | park; test: pass | fail; others: done | fail | blocked | skipped
 commit:               # compliance, review and test only: the full hash that was checked
 model:
-tokens_in:
 tokens_out:
 started:
 ended:

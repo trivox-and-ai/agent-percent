@@ -1,0 +1,53 @@
+AP-18: the second live run of the speedrun agent, on the third build (d319ab0), approved by the
+maintainer in the admin dialogue ("1 - okay, please do"), 2026-12-15, while the maintainer was
+connected. Evidence only; no verdict.
+
+Commands (from the repository root)
+  services/runner/show status      -> page running, agent not running, lab running (1 GiB limit)
+  services/runner/show think 3     run in the background; ended by itself 423 s later, exit code 0
+                                   terminal output: two lines (start, "That was the last idea of this session.")
+  (headless Chrome, 1280x1100) one screenshot of the page at its local address after the run
+  The show was not restarted for this run; the fix round had restarted it once before.
+
+Ideas
+  asked for: 3; named: 3 (17, 18, 19); ended "done": 3; abandoned: 0; ideas.jsonl now 1 to 19
+  What happened, in order (seconds from the agent's start):
+     0    start (thinking)
+    64    the lab's replay of the best route answers; "looking at how the last attempt ended"
+   111    lesson (written to idea 15, whose attempt it was)
+   115    question; the map looked up twice (objects, way)
+   146    idea 17 with its reason
+   214    searching, 1 tried
+   235    attempt: died at order 65, blue key at 26.46 s, 3154 units left (was 3837); result event for 17:
+          done, better, died, 15651 tokens
+   252    lesson for 17; question; 2 looks; 265 idea 18
+   309    searching; 341 attempt: died at order 67, 3154 left; result for 18: done, not better, 16222 tokens
+   355    lesson for 18; question; 3 looks (objects twice, switches); 369 idea 19
+   390    searching, 1 tried; 413 searching, 2 tried
+   423    attempt: died at order 65, 3138 left; result for 19: done, better, died, 23357 tokens
+   423    rest, why "done"
+  The agent never gave up waiting; no idea was withdrawn in this run; the lab answered each order
+  in 64 to 95 s (load average about 8 on 2 processors at the start).
+  The film player reported no fault during the run (its six "picture stands still" events are all older).
+
+Tokens per idea (ideas.jsonl)
+  17: 15651   18: 16222   19: 23357   total 55230; uncounted 0 for each
+
+Best result
+  before: not finished; blue key at 26.5 s; 3837 units left
+  after:  not finished; blue key at 26.5 s; 3138 units left (best.json, attempt 90); died near the red key
+
+Seen, for the reviewer and the tester to weigh
+  - The lab's replay of the unchanged best route at the agent's start is an attempt event with
+    "better": true and the same 3837 units left (attempts 78 and 80); a replay is not an improvement.
+    No result event follows it, so the page's idea list is not affected; whether the map or anything
+    else reads that flag was not checked.
+  - Ideas 17 and 19 count as better because the death was 683 and 16 units nearer the next goal; the
+    page says "Got further than ever, then died." Idea 19's gain is 16 units.
+  - The resting text says "Out of ideas for today. Waiting for a human decision." The run length was
+    set by the maintainer's "3".
+  - The header says 19 ideas, matching ideas.jsonl.
+
+Screenshot
+  1-after-three-ideas.png   the page after the run: resting, ideas 19, 18, 17 with outcomes and lessons,
+                            the replay of the last attempt ("Dead" at 63.5 s), the map with where it ended
