@@ -1,0 +1,182 @@
+#!/bin/sh
+# Brings the show's own checkout to a commit of main and installs the show's user service (AP-41): the one written
+# step until AP-24 gives the deploy command. Nothing is copied by hand; see infra/prod-server/README.md.
+#
+#   show-checkout                              the newest main
+#   show-checkout <commit>                     an older commit of main, to roll back
+#   show-checkout --move-from <old> [commit]   the cutover, once: the show moves here from the old checkout <old>
+#
+# First run: clones the public repository over https, with no credential, to ~/show/agent-percent (SHOW_CHECKOUT),
+# marks it as the show's (agent-percent.checkout=show), puts it at the commit and builds the lab's image there. It does
+# not touch the running service: the cutover in the README copies the results and then runs this a second time.
+# Later runs: refuse a clone that is not the show's, is a worktree or has local changes; fetch main; refuse a commit
+# that is not on main; build the lab's image while the old show still runs; then stop the service, install its unit
+# when it changed (the old one is kept beside it), put the clone at the commit and start the service. A commit older
+# than the unit file (before AP-41) keeps the unit of the clone's present commit, so that a rollback never puts the
+# show back on a development checkout. A refusal changes nothing in the clone, the unit or the service. It never prints
+# the show's environment file.
+# --move-from: after the stop, ends whatever is left of the old show without running any code of the old checkout
+# (its page and agent by their pid files, the lab by its name), checks that no lab and no page are left, and copies
+# the old results (films and best attempt included) into the clone; the old folder is kept. Whatever commit the old
+# checkout is on, and whether or not its show still runs, nothing here depends on it.
+set -eu
+# Git takes the repository, the work tree and extra settings from GIT_* variables of the environment. None of them may
+# point this script at another checkout, so all are dropped, and only the checkout's own configuration is read.
+for variable in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    unset "$variable"
+done
+GIT_CONFIG_NOSYSTEM=1
+GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
+checkout="${SHOW_CHECKOUT:-$HOME/show/agent-percent}"
+repository="${SHOW_REPOSITORY:-https://github.com/trivox-and-ai/agent-percent.git}"
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+service=agent-percent-show
+unit="infra/prod-server/$service.service"
+page_port="${SHOW_PAGE_PORT:-8018}"  # the public page's port; the tests set another, never the live one
+move_from=
+if [ "${1:-}" = --move-from ]; then
+    [ -n "${2:-}" ] || { echo "refused: --move-from needs the old checkout" >&2; exit 2; }
+    move_from=$2
+    shift 2
+fi
+target="${1:-origin/main}"
+
+refuse() {
+    echo "refused: $1" >&2
+    exit 2
+}
+
+home_relative() {  # a path under the home folder is shown from ~, so that a refusal names no user
+    case "$1" in
+    "${HOME:-/nonexistent}"/*) echo "~${1#"$HOME"}" ;;
+    *) echo "$1" ;;
+    esac
+}
+
+build_lab() {  # $1: the lab's folder; the same image name and build as `show start`, so its start finds it built
+    docker build --quiet --tag agent-percent-lab "$1" >/dev/null
+}
+
+alive() {  # $1: a pid file, $2: the program; whether that process still runs that program
+    number=$(cat "$1" 2>/dev/null || true)
+    case "$number" in '' | *[!0-9]*) return 1 ;; esac
+    [ -r "/proc/$number/cmdline" ] && tr '\0' ' ' < "/proc/$number/cmdline" | grep -q "$2"
+}
+
+answers() {  # whether something answers on the public page's port
+    python3 -c 'import socket, sys
+try:
+    socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()
+except OSError:
+    sys.exit(1)' "$page_port"
+}
+
+end_old_show() {  # the old page, agent and lab, by pid file and by name; no code of the old checkout runs
+    for part in page:live/serve.py agent:agent/agent.py; do
+        if alive "$old_results/${part%%:*}.pid" "${part#*:}"; then
+            kill "$(cat "$old_results/${part%%:*}.pid")" 2>/dev/null || true
+        fi
+    done
+    docker rm --force agent-percent-lab >/dev/null 2>&1 || true
+    tries=0
+    while alive "$old_results/page.pid" live/serve.py || alive "$old_results/agent.pid" agent/agent.py \
+        || docker container inspect agent-percent-lab >/dev/null 2>&1 || answers; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 20 ]; then
+            what="the old page or agent still runs"
+            docker container inspect agent-percent-lab >/dev/null 2>&1 && what="the lab agent-percent-lab still runs"
+            answers && what="something still answers on port $page_port"
+            echo "The show is stopped, and nothing was copied or started: $what. End it, then run this again." >&2
+            exit 1
+        fi
+        sleep 0.5
+    done
+}
+
+case "$repository" in
+*@*) refuse "the repository address carries a name or a credential; the show's clone reads the public repository with none" ;;
+esac
+
+if [ -n "$move_from" ]; then
+    [ -e "$checkout" ] || refuse "the show's checkout does not exist yet: run it once without --move-from first"
+    old_results="$move_from/services/runner/results"
+    [ -d "$old_results" ] || refuse "$(home_relative "$move_from") has no results to move (services/runner/results)"
+    [ "$(cd "$move_from" && pwd -P)" != "$(cd "$checkout" && pwd -P)" ] || refuse "--move-from names the show's own checkout"
+    [ ! -e "$checkout/services/runner/results" ] \
+        || refuse "the show's checkout already has results; nothing was changed (the move is done once)"
+fi
+
+if [ ! -e "$checkout" ]; then
+    mkdir -p "$(dirname "$checkout")"
+    new="$checkout.new"
+    rm -rf "$new"
+    git clone --quiet --no-checkout "$repository" "$new"
+    commit=$(git -C "$new" rev-parse --verify --quiet "$target^{commit}") \
+        || { rm -rf "$new"; refuse "no such commit: $target"; }
+    git -C "$new" merge-base --is-ancestor "$commit" origin/main \
+        || { rm -rf "$new"; refuse "$target is not a commit of main"; }
+    git -C "$new" config agent-percent.checkout show
+    git -C "$new" checkout --quiet --detach "$commit"
+    mv "$new" "$checkout"
+    build_lab "$checkout/services/runner/lab"
+    echo "The show's checkout is at $(git -C "$checkout" rev-parse --short HEAD) on main, in $(home_relative "$checkout")."
+    echo "The service is not touched; the cutover in infra/prod-server/README.md moves it here."
+    exit 0
+fi
+
+[ "$(git -C "$checkout" config --local --get agent-percent.checkout 2>/dev/null || true)" = show ] \
+    || refuse "$(home_relative "$checkout") is not the show's checkout: it has no mark agent-percent.checkout=show"
+[ "$(cd "$checkout" && git rev-parse --path-format=absolute --git-dir)" = \
+    "$(cd "$checkout" && git rev-parse --path-format=absolute --git-common-dir)" ] \
+    || refuse "$(home_relative "$checkout") is a worktree, not the show's own clone"
+[ -z "$(git -C "$checkout" status --porcelain)" ] \
+    || refuse "the show's checkout has local changes, and nothing was changed: git -C $(home_relative "$checkout") status"
+git -C "$checkout" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
+commit=$(git -C "$checkout" rev-parse --verify --quiet "$target^{commit}") || refuse "no such commit: $target"
+git -C "$checkout" merge-base --is-ancestor "$commit" origin/main || refuse "$target is not a commit of main"
+short=$(git -C "$checkout" rev-parse --short "$commit")
+before=$(git -C "$checkout" rev-parse --short HEAD)
+
+staged=$(mktemp -d)
+trap 'rm -rf "$staged"' EXIT
+# A commit from before AP-41 has no unit file; the unit of the clone's present commit names the same checkout.
+git -C "$checkout" show "$commit:$unit" > "$staged/unit" 2>/dev/null \
+    || git -C "$checkout" show "HEAD:$unit" > "$staged/unit" 2>/dev/null \
+    || refuse "$target has no $unit, and neither has the clone's present commit"
+if [ -z "$move_from" ] && [ "$commit" = "$(git -C "$checkout" rev-parse HEAD)" ] \
+    && cmp -s "$staged/unit" "$units/$service.service"; then
+    echo "The show's checkout is already at $short on main, with its unit installed; nothing to do."
+    exit 0
+fi
+
+# The new lab's image is built while the old show still runs, so that the page is down only for a stop and a start.
+mkdir "$staged/lab"
+git -C "$checkout" archive "$commit:services/runner/lab" | tar -x -C "$staged/lab"
+build_lab "$staged/lab"
+
+# Stopped with the unit that started it, so that its own `show stop` ends its own page.
+if ! systemctl --user stop "$service"; then
+    echo "the service $service did not stop (systemctl --user status $service says why); nothing else was changed" >&2
+    exit 1
+fi
+if [ -n "$move_from" ]; then
+    end_old_show
+    cp -a "$old_results" "$checkout/services/runner/results"
+    echo "The results are copied from $(home_relative "$old_results"); the old folder is kept."
+fi
+if ! cmp -s "$staged/unit" "$units/$service.service"; then
+    mkdir -p "$units"
+    if [ -f "$units/$service.service" ]; then
+        cp -p "$units/$service.service" "$units/$service.service.before-$(date +%Y%m%d-%H%M%S)"
+    fi
+    cp "$staged/unit" "$units/$service.service"
+    systemctl --user daemon-reload
+    systemctl --user enable --quiet "$service"
+fi
+git -C "$checkout" checkout --quiet --detach "$commit"
+if ! systemctl --user start "$service"; then
+    echo "The show did not start at $short (journalctl --user -u $service); back to the commit before: infra/prod-server/show-checkout $before" >&2
+    exit 1
+fi
+echo "The show runs from $(home_relative "$checkout") at $short on main (before: $before)."
