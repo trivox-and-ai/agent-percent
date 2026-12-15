@@ -92,6 +92,25 @@ class BoardTest(unittest.TestCase):
         self.new()
         self.assertIn("board/backlog/002-AP-2.md", self.files())
 
+    def test_new_skips_the_keys_of_other_branches(self):
+        """A key on any local or remote-tracking branch is in use, in board/ or in runs/, even when this branch's board
+        and counter do not know it."""
+        self.new()
+        main = self.commit()
+        self.git("switch", "-q", "-c", "side")
+        (self.root / "board" / "backlog" / "002-AP-7.md").write_text("x\n")
+        self.commit()
+        self.git("switch", "-q", "--detach", main)
+        (self.root / "runs" / "AP-12").mkdir(parents=True)
+        (self.root / "runs" / "AP-12" / "01-plan.md").write_text("x\n")
+        self.git("update-ref", "refs/remotes/origin/other", self.commit())
+        self.git("switch", "-q", "--detach", main)
+        self.assertFalse((self.root / "runs").exists())
+        self.assertNotIn("AP-7", str(self.files()))
+        self.assertIn("AP-13 created", self.new())
+        self.assertIn("AP-14.", self.files()["board/README.md"])
+        self.ok("validate")
+
     def test_new_refuses_without_a_definition_of_done(self):
         args = ("new", "--title", "T", "--type", "Task", "--source", "maintainer")
         for body in ("## Problem\n\nIt hurts.\n",
