@@ -213,3 +213,33 @@ stored. Two film folders were left at the end.
   an early order.
 - Running the checks at nice 10, as the server's rule asks, broke a check that read the nice value. It was fixed in
   7a8ae69.
+
+## Merge of AP-41
+
+`main` at dea1a12 (AP-41: the public show runs only from the show's own checkout) was merged into this branch in
+ed218f4, resolved as `runs/AP-41/04-build.md` asks:
+
+- `services/web/live/serve.py`: AP-41's strict `page_port`.
+- `services/runner/show`: the guard is kept for `start`, `think`, `stop` and `forget`. AP-22's `FIRST_FILM`, the film
+  wait, `give_up` and the `stop` that keeps complete films are also kept. In `stop`, the guard's `lab` block takes the
+  place of the bare `docker rm`. The help reads the header up to `set` (`sed -n '2,/^set /...'`).
+- `services/runner/test_show.py`: both classes are kept. AP-22's input-guard class is renamed `InputGuard`, because
+  AP-41's `Guard` has the same name and would have hidden it. AP-22's `Start` tests copy `guard` beside `show` and run
+  as a test show (`LAB_NAME=agent-percent-lab-test`, `AGENT_PERCENT_PORT=8099`).
+- Board: AP-22 stays only in `board/in-review/`, and the rest of `main`'s board is kept.
+
+All suites ran with `nice -n 10` at ed218f4:
+
+    python3 services/runner/test_show.py                                        Ran 100 tests ... OK
+    python3 -m unittest discover -s tools/tests -p test_board.py                Ran 27 tests ... OK
+    python3 -m unittest discover -s tools/tests -p test_check_private.py        Ran 31 tests ... OK
+    python3 -m unittest discover -s tools/tests -p test_show_checkout_hook.py   Ran 10 tests ... OK
+    python3 -m unittest discover -s tools/tests -p test_usage_guard.py          Ran 16 tests ... OK
+    python3 infra/prod-server/test_show_checkout.py                             Ran 19 tests ... OK
+    python3 tools/board.py --self-test; python3 tools/board.py validate         OK; board is valid: 42 tickets
+    python3 tools/check_private.py --self-test; ... files                       OK; no refusal
+
+The 100 checks include AP-41's strict `Guard` checks, which run against this resolution. From this development worktree,
+with no test settings, both `services/runner/guard start` and `services/runner/show start` give `refused: this is a
+development checkout ...` with exit 2, and `show think 1` is refused the same way. Nothing was started, and the live
+service was not touched.
