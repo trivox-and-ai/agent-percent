@@ -88,6 +88,7 @@
 "use strict";
 const at = id => document.getElementById(id), colour = name => getComputedStyle(document.documentElement).getPropertyValue(name);
 let level = null, next = 0, shift = 0, film = null, ends = [], ways = [], focus = null, target = null, best = null, ideas = [], lastFilm = 0;
+let count = 0, trying = null;  // ideas named so far, by their numbers; the idea being tried now
 
 function say(kind, text, why = "", busy = false) {
   const [a, b, c] = at("mind").children;
@@ -105,7 +106,7 @@ function goals() {
   }));
 }
 function past() {
-  at("count").textContent = ideas.length;
+  at("count").textContent = count;
   at("past").replaceChildren(...ideas.slice(-30).reverse().map(idea => {
     const item = document.createElement("li"), head = document.createElement("b"), more = document.createElement("small");
     head.textContent = `${idea.number}. ${idea.text}`;
@@ -116,15 +117,18 @@ function past() {
     return item;
   }));
 }
-const outcome = e => e.time ? `Finished in ${e.time.toFixed(2)} s.` : e.better ? "Further than ever." : e.died ? "It died." : "Got no further.";
+// What became of an idea, from the agent, which read the result: a death further on is further, not a finish.
+const outcome = e => e.end === "abandoned" ? `Given up: ${e.why || "it was cut off."}` : e.failed ? "It could not be tried."
+  : e.time ? `Finished in ${e.time.toFixed(2)} s${e.better ? "" : ", not faster than the best"}.`
+  : e.better ? (e.died ? "Got further than ever, then died." : "Got further than ever.")
+  : e.died ? "Died, no further than before." : "Got no further.";
 const ending = e => e.time ? `Finished in ${e.time.toFixed(2)} s` : e.died ? "Dead" : e.end.includes("not done") ? "Stuck here" : "End of the plan";
 
 function take(e) {
-  const idea = ideas[ideas.length - 1];
-  if (e.kind === "start" && e.thinking === false) return;
-  if (e.kind === "start") {  // an idea that a stop cut off was never tried to its end
-    ideas = ideas.filter(i => i.outcome).slice(0, e.ideas); past();
-    say("Getting ready", "The agent plays its best attempt so far.");
+  if (e.kind === "start") {  // an idea without an end was cut off by an earlier version of the agent
+    ideas.forEach(i => { if (!i.outcome) i.outcome = "Cut off."; });
+    count = Math.max(count, e.ideas || 0); trying = null; past();
+    if (e.thinking !== false) say("Getting ready", "The agent plays its best attempt so far.");
   }
   if (e.kind === "thinking") say("The agent is thinking", e.about[0].toUpperCase() + e.about.slice(1), "", true);
   if (e.kind === "lesson") { say("What I learned", e.text); const old = ideas.find(i => i.number === e.idea); if (old) old.lesson = e.text; past(); }
@@ -134,21 +138,32 @@ function take(e) {
     at("mind").children[2].textContent = { way: "Searching the map for a way", objects: "Looking at what lies around there",
       switches: "Looking for doors and switches nearby" }[e.what];
   }
-  if (e.kind === "idea") { ideas.push({ ...e }); focus = e.place; target = null; say(`Idea ${e.number}`, e.text, e.reason); past(); }
+  if (e.kind === "idea") {
+    ideas.push({ ...e }); trying = e.number; count = Math.max(count, e.number);
+    focus = e.place; target = null; say(`Idea ${e.number}`, e.text, e.reason); past();
+  }
+  if (e.kind === "result") {  // the end of an idea, however it ended; one that ended before it had a name is listed too
+    let idea = ideas.find(i => i.number === e.number);
+    if (!idea) { idea = { number: e.number, text: "An idea given up before it had a name." }; ideas.push(idea); }
+    idea.outcome = outcome(e); idea.better = e.end === "done" && e.better;
+    if (trying === e.number) trying = null;
+    count = Math.max(count, e.number); past();
+  }
   if (e.kind === "searching") at("mind").children[2].textContent = `A script tries small changes: ${e.tried} attempts, ${e.left} s left`;
   if (e.kind === "attempt") {
+    if (e.withdrawn) return;  // the lab finished an order that nobody waited for any more: not a result of anything
     if (e.better) best = e;
-    if (idea && !idea.outcome) { idea.outcome = outcome(e); idea.better = e.better; if (idea.reason) at("mind").children[2].textContent = idea.reason; }
     film = null; last = e; at("best").textContent = best && best.time ? best.time.toFixed(2) + " s" : "not finished yet";
     goals(); past();
   }
   if (e.kind === "film") {
     if (e.id !== lastFilm && last && e.path.length) { ends.push({ spot: e.path[e.path.length - 1], died: last.died }); ways.push(e.path); ways = ways.slice(-25); }
     lastFilm = e.id; film = { ...e, outcome: last };
-    at("label").textContent = e.again ? "Replay of the last attempt" : ideas.length ? `Trying idea ${ideas.length}` : "Best attempt so far";
+    at("label").textContent = e.again ? "Replay of the last attempt" : trying ? `Trying idea ${trying}` : "Best attempt so far";
   }
   if (e.kind === "stopped") { at("label").textContent = "Picture paused: " + e.why; film = null; }
   if (e.kind === "rest") {
+    trying = null;
     const [kind, text] = {
       away: ["Resting", "Resting, and waiting for a human decision."],
       done: ["Resting", "Out of ideas for today. Waiting for a human decision."],
@@ -222,6 +237,8 @@ async function listen() {
   } catch { at("label").textContent = "No connection to the lab"; }
   setTimeout(listen, 400);
 }
+// The server lets a picture go when nobody reads it for a while, or when it starts again; ask for it anew.
+at("picture").onerror = () => setTimeout(() => { at("picture").src = "/picture?" + Date.now(); }, 3000);
 listen(); draw();
 </script>
 </html>

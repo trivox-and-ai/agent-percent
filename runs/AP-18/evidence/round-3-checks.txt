@@ -1,0 +1,150 @@
+AP-18, round 3 (15-build.md): the checks of this build. Evidence only; no verdict.
+
+1. The new checks of services/runner/test_show.py against the code of 3ed9ff5 (the commit before this build)
+   (a copy of the tree at 3ed9ff5 with only the new test_show.py put in; the copy was removed afterwards)
+   RuntimeError: the camera
+   OSError: the disk is full
+   ERROR: test_a_thought_without_an_answer_reports_its_tokens
+   AttributeError: 'Stop' object has no attribute 'tokens'
+   ERROR: test_an_idea_given_up_is_kept_with_its_tokens
+   KeyError: 'number'
+   ERROR: test_numbers_are_never_used_twice
+   KeyError: 'number'
+   ERROR: test_tokens_of_a_thought_that_failed_are_counted
+   KeyError: 'number'
+   ERROR: test_a_flight_stops_when_it_is_told
+   ImportError: cannot import name 'HALTED' from 'pilot' (<copy>
+   ERROR: test_a_withdrawn_order_is_not_begun
+   TypeError: 'Mock' object is not subscriptable
+   ERROR: test_an_attempt_withdrawn_while_it_runs_is_recorded_as_such
+   AttributeError: module 'lab' has no attribute 'Beat'
+   ERROR: test_better_means_better_than_the_agents_best
+   AttributeError: module 'lab' has no attribute 'Beat'
+   ERROR: test_the_lab_beats_with_what_it_does
+   AttributeError: module 'lab' has no attribute 'Beat'
+   ERROR: test_the_screen_is_waited_for_while_it_starts
+   RuntimeError: the virtual screen does not start
+   ERROR: test_workers_follow_the_cpu_limit_of_the_container
+   AttributeError: module 'lab' has no attribute 'workers'
+   ERROR: test_the_page_takes_no_more_viewers_than_its_own_limit
+   AttributeError: module 'serve' has no attribute 'viewers'
+   ERROR: test_an_attempt_is_recorded_with_its_time_and_versions
+   AttributeError: 'Lab' object has no attribute 'best'. Did you mean: 'beat'?
+   ERROR: test_a_search_is_waited_for_until_its_own_end
+   AttributeError: module 'agent' has no attribute 'STALL'
+   ERROR: test_a_silent_lab_is_not_waited_for
+   AttributeError: module 'agent' has no attribute 'STALL'
+   ERROR: test_an_attempt_that_makes_no_progress_is_not_waited_for
+   AttributeError: module 'agent' has no attribute 'STALL'
+   FAIL: test_an_idea_left_open_is_closed_as_cut_off
+   AssertionError: Tuples differ: (3, 'open', 40) != (3, 'abandoned', 40)
+   FAIL: test_the_lesson_goes_to_the_idea_that_was_tried
+   AssertionError: Lists differ: [] != [(4, 'The lift was too slow.', 'done'), (5, None, 'abandoned')]
+   FAIL: test_a_film_that_fails_never_stops_the_projector
+   AssertionError: False is not true : [1]
+   FAIL: test_higher_limits_only_when_asked_for
+   AssertionError: None != '--cpus 2 --memory 4g'
+   FAIL: test_lower_limits_are_taken
+   AssertionError: None != '--cpus 0.5 --memory 512m'
+   FAIL: test_one_core_and_one_gigabyte_by_default
+   AssertionError: None != '--cpus 1 --memory 1g'
+   FAIL: test_an_idea_shows_only_what_the_agent_made_of_it
+   AssertionError: 'Further than ever.' is not None
+   FAIL: test_a_slow_lab_that_works_is_waited_for
+   AssertionError: Stop('The agent stops: the game does not answer.') != {'found': ['done']}
+   FAIL: test_an_attempt_past_its_own_bound_is_not_waited_for
+   AssertionError: 400.0999999996634 not less than or equal to 22
+   FAIL: test_an_order_given_up_is_withdrawn
+   AssertionError: False is not true
+   Ran 51 tests in 15.493s
+   FAILED (failures=10, errors=16)
+   Of the 26 new checks, 25 fail or error here. test_higher_or_unknown_limits_are_refused passes, because the old
+   script refused every unknown command; it fails under the mutations 'show: any number of processors' and 'show:
+   any memory' below. test_an_attempt_is_recorded_with_its_time_and_versions errors because its fixture now builds
+   a lab without a best of its own. Lines without a test name are messages printed by the film check.
+
+2. Mutation run: python3 runs/AP-18/evidence/mutate.py <repository> <work folder>
+   (round 2's 22 mutations and 26 new ones; each in a fresh copy of the tree, which is removed afterwards)
+   unchanged tree: 51 tests, exit 0, failed 0
+   usage guard not asked in think: exit 1, failed 2: test_a_thought_without_an_answer_reports_its_tokens, test_at_the_limit_nothing_is_sent
+   unsafe prompt check removed in think: exit 1, failed 1: test_an_unsafe_prompt_is_never_sent
+   viewer limit not kept: exit 1, failed 1: test_too_many_viewers_are_turned_away
+   host check removed: exit 1, failed 2: test_it_listens_on_the_loopback_address_only, test_the_public_name_only_when_it_is_set
+   a fifth route: any file of the results: exit 1, failed 1: test_no_other_file
+   listens on every address: exit 1, failed 1: test_it_listens_on_the_loopback_address_only
+   picture: a frame with a stranger is published: exit 1, failed 1: test_a_frame_with_something_else_on_the_screen_is_not_shown
+   picture: any window naming the game counts as the game: exit 1, failed 1: test_a_window_that_only_mentions_the_game_is_foreign
+   viewer slot: leaving not noticed: exit 1, failed 1: test_a_viewer_who_leaves_frees_the_picture
+   silent client: no timeout: exit 1, failed 1: test_a_client_that_says_nothing_is_let_go
+   story: offset inside a line not moved to a line start: exit 1, failed 1: test_a_damaged_line_costs_only_itself
+   story: damaged line not skipped: exit 1, failed 1: test_a_damaged_line_costs_only_itself
+   agent text: plain characters not required: exit 1, failed 1: test_the_page_shows_only_plain_sentences
+   agent text: words the rules publish count as private: exit 1, failed 1: test_ordinary_words_are_not_private
+   agent ideas: a damaged line is not skipped: exit 1, failed 1: test_a_damaged_idea_is_skipped_and_reported
+   agent ideas: stored text not checked again: exit 1, failed 1: test_stored_text_is_checked_again
+   agent: numbers of the model not checked: exit 1, failed 1: test_numbers_from_the_model_are_checked
+   route: closeness of 0 or less accepted: exit 1, failed 1: test_only_known_orders_are_read
+   route: any float accepted: exit 1, failed 1: test_only_known_orders_are_read
+   lab: a damaged order ends the lab: exit 1, failed 1: test_a_damaged_order_gets_an_answer
+   lab: an attempt without versions: exit 1, failed 1: test_an_attempt_is_recorded_with_its_time_and_versions
+   check: addresses read in the wrong byte order: exit 1, failed 1: test_the_check_sees_where_a_process_listens
+   agent: a silent lab is waited for: exit 1, failed 1: test_an_order_given_up_is_withdrawn
+   agent: an attempt without progress is waited for: exit 1, failed 1: test_an_attempt_that_makes_no_progress_is_not_waited_for
+   agent: an attempt past its own bound is waited for: exit 1, failed 1: test_an_attempt_past_its_own_bound_is_not_waited_for
+   agent: a search past its end is waited for: exit 1, failed 1: test_a_search_is_waited_for_until_its_own_end
+   agent: an order given up is not withdrawn: exit 1, failed 1: test_an_order_given_up_is_withdrawn
+   agent: numbers told in the story are not recovered: exit 1, failed 4: test_an_idea_given_up_is_kept_with_its_tokens, test_numbers_are_never_used_twice, test_the_lesson_goes_to_the_idea_that_was_tried, test_tokens_of_a_thought_that_failed_are_counted
+   agent: an idea is not saved when it ends: exit 1, failed 3: test_an_idea_given_up_is_kept_with_its_tokens, test_the_lesson_goes_to_the_idea_that_was_tried, test_tokens_of_a_thought_that_failed_are_counted
+   agent: tokens of a failed thought are lost: exit 1, failed 1: test_tokens_of_a_thought_that_failed_are_counted
+   agent: a thought that failed does not report its tokens: exit 1, failed 1: test_a_thought_without_an_answer_reports_its_tokens
+   agent: the lesson goes to the last line of the notes: exit 1, failed 1: test_the_lesson_goes_to_the_idea_that_was_tried
+   agent: an idea left open stays open: exit 1, failed 1: test_an_idea_left_open_is_closed_as_cut_off
+   lab: better than whatever the lab tried last: exit 1, failed 1: test_better_means_better_than_the_agents_best
+   lab: a withdrawn order is begun: exit 1, failed 1: test_a_withdrawn_order_is_not_begun
+   lab: a withdrawn attempt is judged: exit 1, failed 1: test_an_attempt_withdrawn_while_it_runs_is_recorded_as_such
+   lab: search workers from the computer, not the container: exit 1, failed 1: test_workers_follow_the_cpu_limit_of_the_container
+   pilot: the halt is not asked: exit 1, failed 1: test_a_flight_stops_when_it_is_told
+   film: a story that cannot be written ends the projector: exit 1, failed 1: test_a_film_that_fails_never_stops_the_projector
+   film: the screen is waited for 50 times: exit 1, failed 1: test_the_screen_is_waited_for_while_it_starts
+   page: the lab's answer is the idea's result: exit 1, failed 1: test_an_idea_shows_only_what_the_agent_made_of_it
+   page: a withdrawn attempt counts: exit 1, failed 1: test_an_idea_shows_only_what_the_agent_made_of_it
+   page: a death further on is not called a death: exit 1, failed 1: test_an_idea_shows_only_what_the_agent_made_of_it
+   page: the count is the length of the list: exit 1, failed 1: test_an_idea_shows_only_what_the_agent_made_of_it
+   show: any number of processors: exit 1, failed 1: test_higher_or_unknown_limits_are_refused
+   show: any memory: exit 1, failed 1: test_higher_or_unknown_limits_are_refused
+   show: 4 GB when nothing is set: exit 1, failed 1: test_one_core_and_one_gigabyte_by_default
+   page server: any number of viewers: exit 1, failed 1: test_the_page_takes_no_more_viewers_than_its_own_limit
+   restored tree: 51 tests, exit 0, failed 0
+   'agent: a silent lab is waited for' is caught by the withdrawal check only: in the other checks a lab that falls
+   silent also stops changing its beat, and the rule on progress stops the wait.
+
+3. What CI runs, on the finished tree
+   board self-test: OK
+   usage guard tests: OK
+   show tests: Ran 51 tests in 14.831s OK 
+   board validate: board is valid: 26 tickets
+   board export: exit 0
+   scan files:  exit 0
+   scan files exit 0
+   tools/check_private.py --self-test: FAILED (errors=1), test_the_data_hook_denies_when_it_takes_too_long, a timing
+   check of the scan that runs out of time on this loaded computer. The same on the unchanged tree (3ed9ff5); not
+   part of this ticket.
+
+4. Restart: systemctl --user restart agent-percent-show (once, at the end)
+   exit 0; is-active: active; page with the local host name 200, with a foreign host name 403
+   show status: page running, agent not running, lab running (1 processor, 1 GiB: NanoCpus 1000000000,
+   Memory 1073741824), with no LAB_ setting given on the command line
+   beat.json present (phase waiting); ideas.jsonl: 16 lines, numbers 1 to 16, ends done and abandoned (idea 16
+   recovered from the story as given up); the next idea is 17
+
+5. Withdrawal end to end, in the lab started by the restart (no other container)
+   one order: the best route, a search of 30 s, against a score no attempt can reach; withdrawn 25 s before the
+   end of its search
+   phases [('attempt', 2), ('search', 58)]
+   withdrawn at 62 s, search time left then 25
+   answer after 62 s; withdrawn flag True better False end withdrawn by the agent
+   attempt events for it [(True, False)]
+   marker left False
+   
+   The search's flights run in worker processes: all stopped at their next engine run; no judgement, no film;
+   the story's attempt event says withdrawn. The marker was removed by the lab.

@@ -7,12 +7,12 @@ last_updated: 2026-12-15
 
 # Status
 
-**Phase: first prototype.** An agent invents a speedrun of Freedoom E1M2 and a page shows it live (AP-18, not merged
-yet). Since 2026-12-15 the project, its development sessions and the page run on a small shared server, reached only
+**Phase: first prototype.** An agent invents a speedrun of Freedoom E1M2 and a page shows it live (AP-18, done
+2026-12-15; no idea has finished the level yet, the best got past the blue key). Since 2026-12-15 the project, its development sessions and the page run on a small shared server, reached only
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
-**Next:** finish and merge AP-18, then the backlog in rank: the live show runs from its own checkout of `main`, not
+**Next:** the backlog in rank: the live show runs from its own checkout of `main`, not
 from a development checkout (AP-41, a bug against ADR-002), the load of a resting show (AP-22), a monitor that warns
 before the shared server's disk or memory runs out and cleans up the project's own files (AP-40), the maintainer's
 fixes to the page (AP-21), the development system's state on the page (AP-25). After that product and support take

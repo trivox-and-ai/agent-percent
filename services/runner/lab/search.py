@@ -1,9 +1,12 @@
 """Looks for a faster way: changes a route a little, flies it, and keeps what is better. No model is called."""
+import os
 import random
+import time
 from concurrent.futures import ProcessPoolExecutor, wait, FIRST_COMPLETED
 from dataclasses import replace
+from functools import partial
 
-from pilot import fly
+from pilot import HALTED, fly
 
 REACH = 6  # while the level is not finished, change one of the last orders that were reached
 
@@ -31,22 +34,30 @@ def changed(route, number, dice):
     return replace(route, orders=[order for order in orders if order])
 
 
-def search(route, workers, until, tell):
-    """Change the best route again and again. `until(attempt)` ends it; `tell(route, attempt, better)` hears of each."""
+def over(end, withdrawn):
+    """True when the time of the search is up or its order was withdrawn; asked by every flight before each engine run."""
+    return time.time() > end or os.path.exists(withdrawn)
+
+
+def search(route, workers, until, tell, best, end, withdrawn):
+    """Change the best route again and again, beginning with `best`, its attempt. `until(attempt)` ends it, and so does
+    the time `end` or the file `withdrawn`: every flight stops at its next look at the engine then, so that the search
+    ends one engine run after its time, however slow the computer is. `tell(route, attempt, better)` hears of each."""
     dice = random.Random()
-    best = fly(route)
-    tell(route, best, True)
+    halt = partial(over, end, str(withdrawn))
     with ProcessPoolExecutor(workers) as pool:
         running = {}
-        while not until(best):
+        while not until(best) and not halt():
             while len(running) < workers:
                 last = len(best.marks) if best.time is None else len(route.orders) - 1
                 number = min(len(route.orders) - 1,
                              max(0, last - dice.randrange(REACH)) if best.time is None else dice.randrange(last + 1))
                 new = changed(route, number, dice)
-                running[pool.submit(fly, new, (best, number))] = new
-            for done in wait(running, return_when=FIRST_COMPLETED).done:
+                running[pool.submit(fly, new, (best, number), halt=halt)] = new
+            for done in wait(running, timeout=1, return_when=FIRST_COMPLETED).done:
                 new, attempt = running.pop(done), done.result()
+                if attempt.reason == HALTED:  # cut off: it says nothing about the route
+                    continue
                 better = attempt.worth() > best.worth()
                 if better:
                     route, best = new, attempt
