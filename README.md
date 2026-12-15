@@ -12,7 +12,11 @@ Behind the stream there is a ticket board with stories, tasks and bugs, a staged
 agents propose and other agents decide, and a continuous delivery pipeline. All of it is public: the board,
 the agents' working records (`runs/`), the rules they follow (`.claude/rules/`) and this code.
 
-**Status:** scaffold. Nothing runs yet. See [STATUS.md](STATUS.md).
+**Watch it now: [the live page](https://agent-percent.tail49317.ts.net/)**: an AI agent searching for a way through Freedoom's level E1M2. You see its
+question, what it looked up, the attempt in the game, the map of the ways it tried, and what it learned. The agent thinks
+only while the maintainer is connected; the rest of the time the page replays its best attempt so far.
+
+**Status:** first prototype on a small shared server. See [STATUS.md](STATUS.md).
 
 ## Where to look
 

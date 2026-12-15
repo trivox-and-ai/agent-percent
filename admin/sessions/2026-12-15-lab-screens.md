@@ -27,3 +27,5 @@ last_updated: 2026-12-15
 - **Decided:** everything the CV screen shows, and the specification the maintainer sent, stays on the server outside
   every repository; the repository holds only the code that reads it (`docs/decisions/2026-12-15-cv-content-stays-local.md`).
   The request for the design is answered, and AP-33 is no longer blocked on it.
+- **Decided:** the README links the live page; announcing it elsewhere still waits for AP-21
+  (`docs/decisions/2026-12-15-the-readme-links-the-live-page.md`).

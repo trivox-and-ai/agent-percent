@@ -9,7 +9,7 @@ last_updated: 2026-12-15
 
 **Phase: first prototype.** An agent invents a speedrun of Freedoom E1M2 and a page shows it live (AP-18, not merged
 yet). Since 2026-12-15 the project, its development sessions and the page run on a small shared server, reached only
-through the maintainer's VPN; the page is public there but not announced
+through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
 **Next:** finish and merge AP-18, then the backlog in rank: the load of a resting show (AP-22), the maintainer's
