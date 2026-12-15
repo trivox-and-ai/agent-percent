@@ -20,10 +20,11 @@
 #
 # What this does not stop: the same Unix user changing files in the show's clone with a shell command, setting the mark
 # in a development checkout, or moving origin/main by hand; a file changed under a show that is already running; a
-# commit of main that is broken. GIT_* settings in the environment are dropped (see below). A change in the clone is refused at the next start and by show-checkout; edits by a
+# commit of main that is broken. A change in the clone is refused at the next start and by show-checkout; edits by a
 # tool are refused by .claude/hooks/show_checkout.py; the real wall is a separate operational user (AP-23); a broken
 # main is for review, test and the deploy's health check (AP-24). `show status` only reads and is not guarded; `show
 # stop` and `show forget` always stop what this checkout started, and leave the public lab alone unless allowed here.
+# GIT_* settings in the environment are dropped (below), so they cannot point the guard at another checkout.
 set -eu
 # Git takes the repository, the work tree and extra settings from GIT_* variables of the environment. None of them may
 # point this script at another checkout, so all are dropped, and only the checkout's own configuration is read.
