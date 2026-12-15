@@ -847,6 +847,18 @@ class Guard(unittest.TestCase):
             with self.assertRaises(SystemExit, msg=repr(port)):
                 serve.page_port(port)
 
+    def test_git_settings_in_the_environment_do_not_point_the_guard_at_another_checkout(self):
+        self.mark()
+        development = self.clone.parent / "development"
+        self.git("clone", "--quiet", str(self.origin), str(development))
+        clone, git = str(self.clone), "GIT_"
+        for settings in ({git + "DIR": f"{clone}/.git", git + "WORK_TREE": clone}, {git + "DIR": f"{clone}/.git"},
+                         {git + "COMMON_DIR": f"{clone}/.git"},
+                         {git + "CONFIG_COUNT": "1", git + "CONFIG_KEY_0": "agent-percent.checkout",
+                          git + "CONFIG_VALUE_0": "show"},
+                         {git + "CONFIG_PARAMETERS": "'agent-percent.checkout'='show'"}):
+            self.assertRefused(self.show("check", where=development, **settings), "this is a development checkout")
+
     def test_the_public_lab_is_not_removed_from_a_development_checkout(self):
         for command in ("stop", "forget"):
             done = self.show(command)

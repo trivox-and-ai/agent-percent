@@ -6,7 +6,8 @@ only that script and the running show write there. An Edit, Write or NotebookEdi
 under the default place (or AGENT_PERCENT_SHOW_CHECKOUT), or under any clone marked `agent-percent.checkout=show`.
 The path is resolved first, so `..` and symbolic links do not lead past it.
 
-Exit code 2 denies the call. It does not see a file written by a shell command or another program; such a change is
+Exit code 2 denies the call. An event or a path that cannot be read (not JSON, not a string, a NUL byte in it) is
+denied too: a guard that cannot tell does not allow. It does not see a file written by a shell command or another program; such a change is
 refused at the show's next start (services/runner/guard) and by show-checkout, and the real wall is a separate
 operational user (AP-23).
 """
@@ -50,18 +51,31 @@ def in_show_checkout(path, cwd):
     return any(marked(folder) for folder in (resolved, *resolved.parents))
 
 
+UNREADABLE = "Denied: the hook that keeps edits out of the show's own checkout could not read this call's path."
+
+
 def main():
     try:
-        event = json.load(sys.stdin)
-    except ValueError:
+        event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        print(UNREADABLE, file=sys.stderr)
+        return 2
+    if not isinstance(event, dict) or not isinstance(event.get("tool_input", {}), dict):
+        print(UNREADABLE, file=sys.stderr)
+        return 2
+    given = event.get("tool_input", {})
+    keys = [key for key in ("file_path", "notebook_path") if key in given]
+    if not keys:
         return 0
-    if not isinstance(event, dict):
-        return 0
-    given = event.get("tool_input") or {}
-    path = given.get("file_path") or given.get("notebook_path") if isinstance(given, dict) else None
-    if not isinstance(path, str) or not path:
-        return 0
-    if in_show_checkout(path, event.get("cwd") or os.getcwd()):
+    path, cwd = given[keys[0]], event.get("cwd") or os.getcwd()
+    try:
+        if not isinstance(path, str) or not path or not isinstance(cwd, str):
+            raise ValueError
+        inside = in_show_checkout(path, cwd)
+    except (ValueError, OSError, RuntimeError):
+        print(UNREADABLE, file=sys.stderr)
+        return 2
+    if inside:
         print("Denied: this file is in the show's own checkout, where no session works. Change it on a branch of a "
               "development checkout; it reaches the show through main and infra/prod-server/show-checkout.",
               file=sys.stderr)

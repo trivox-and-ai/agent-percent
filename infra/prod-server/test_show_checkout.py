@@ -5,6 +5,7 @@ stood then; no git settings of the user are read.
 """
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -13,7 +14,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "show-checkout"
 UNIT = "infra/prod-server/agent-percent-show.service"
-STUB = '#!/bin/sh\nprintf "%s %s\\n" "$(basename "$0") $*" "$(git -C "$SHOW_CHECKOUT" rev-parse --short HEAD 2>/dev/null)" >> "$CALLS"\n'
+STUB = r"""#!/bin/sh
+printf "%s %s\n" "$(basename "$0") $*" "$(git -C "$SHOW_CHECKOUT" rev-parse --short HEAD 2>/dev/null)" >> "$CALLS"
+case "$(basename "$0") $*" in
+"systemctl --user stop"*) [ ! -e "$CALLS.stop-fails" ] || exit 1 ;;
+"docker rm --force agent-percent-lab") rm -f "$CALLS.lab" ;;
+"docker container inspect"*) [ -e "$CALLS.lab" ] || exit 1 ;;
+esac
+"""
 
 
 class ShowCheckoutTest(unittest.TestCase):
@@ -50,7 +58,7 @@ class ShowCheckoutTest(unittest.TestCase):
         self.root = Path(folder.name)
         self.work = self.root / "work"
         self.git("init", "--quiet", "--initial-branch=main", str(self.work))
-        self.commit("services/runner/lab/Dockerfile", "FROM scratch\n", "lab")
+        self.lab = self.commit("services/runner/lab/Dockerfile", "FROM scratch\n", "lab")
         self.first = self.commit(UNIT, "unit 1\n", "unit 1")
         self.origin = self.root / "origin.git"
         self.git("clone", "--quiet", "--bare", str(self.work), str(self.origin))
@@ -62,6 +70,9 @@ class ShowCheckoutTest(unittest.TestCase):
         self.checkout = self.root / "home" / "show" / "agent-percent"
         self.units = self.root / "config" / "systemd" / "user"
         self.calls = self.root / "calls"
+        with socket.socket() as free:  # never the public port: the live show may be on it
+            free.bind(("127.0.0.1", 0))
+            self.port = free.getsockname()[1]
 
     def advance(self, unit="unit 2\n"):
         """A new commit on main in the origin, which changes the unit."""
@@ -69,10 +80,10 @@ class ShowCheckoutTest(unittest.TestCase):
         self.git("-C", str(self.work), "push", "--quiet", "origin", "main")
         return commit
 
-    def run_script(self, *args, repository=None):
+    def run_script(self, *args, repository=None, **settings):
         env = dict(self.env, HOME=str(self.root / "home"), SHOW_CHECKOUT=str(self.checkout),
                    SHOW_REPOSITORY=repository or str(self.origin), XDG_CONFIG_HOME=str(self.root / "config"),
-                   CALLS=str(self.calls))
+                   CALLS=str(self.calls), SHOW_PAGE_PORT=str(self.port), **settings)
         return subprocess.run(["sh", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
 
     def head(self):
@@ -172,6 +183,120 @@ class ShowCheckoutTest(unittest.TestCase):
         for address in ("https://someone" + ":secret" + "@example.org/x.git", "https://tok" + "en" + "@example.org/x.git"):
             self.assertRefused(self.run_script(repository=address), "carries a name or a credential")
         self.assertFalse(self.checkout.exists())
+
+
+    def test_a_failing_stop_is_reported_in_plain_words_and_nothing_else_changes(self):
+        self.run_script()
+        self.advance()
+        Path(f"{self.calls}.stop-fails").write_text("")
+        done = self.run_script()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("the service agent-percent-show did not stop", done.stderr)
+        self.assertEqual(self.head(), self.first)
+        self.assertFalse((self.units / "agent-percent-show.service").exists())
+        self.assertEqual([call for call in self.called("systemctl") if " stop " not in call], [])
+
+    def test_a_rollback_to_a_commit_without_the_unit_keeps_the_unit_of_the_checkout(self):
+        self.run_script()
+        self.advance()
+        self.assertEqual(self.run_script().returncode, 0)  # installs unit 2
+        done = self.run_script(self.lab)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.head(), self.lab)
+        self.assertEqual((self.units / "agent-percent-show.service").read_text(), "unit 2\n")
+        self.assertTrue(self.called("systemctl")[-1].startswith("systemctl --user start"))
+
+    def test_a_commit_without_a_unit_is_refused_when_the_checkout_has_none_either(self):
+        self.run_script(self.lab)
+        self.assertRefused(self.run_script(self.lab), "has no infra/prod-server/agent-percent-show.service")
+        self.assertEqual(self.called("systemctl"), [])
+
+    def old_show(self, running=True):
+        """A development checkout whose show ran: results, and a page and an agent still running if `running`."""
+        old = self.root / "home" / "work" / "agent-percent"
+        results = old / "services" / "runner" / "results"
+        (results / "films" / "1").mkdir(parents=True)
+        (results / "best.json").write_text('{"time": 51.2}')
+        (results / "films" / "1" / "complete").write_text("")
+        numbers = []
+        if running:
+            for part, program in (("page", "live/serve.py"), ("agent", "agent/agent.py")):
+                started = subprocess.run(["sh", "-c", 'python3 -c "import time; time.sleep(120)" "$1" '
+                                          '>/dev/null 2>&1 & echo $!', "sh", program],
+                                         capture_output=True, text=True, check=True)
+                number = int(started.stdout)
+                self.addCleanup(lambda n=number: subprocess.run(["kill", str(n)], capture_output=True))
+                (results / f"{part}.pid").write_text(f"{number}\n")
+                numbers.append(number)
+            Path(f"{self.calls}.lab").write_text("")
+        return old, results, numbers
+
+    def alive(self, number):
+        try:
+            return "time.sleep" in Path(f"/proc/{number}/cmdline").read_bytes().decode(errors="replace")
+        except OSError:
+            return False
+
+    def test_the_move_ends_what_is_left_of_the_old_show_then_copies_its_results(self):
+        self.run_script()
+        old, results, numbers = self.old_show()
+        done = self.run_script("--move-from", str(old))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual([self.alive(number) for number in numbers], [False, False])
+        self.assertFalse(Path(f"{self.calls}.lab").exists(), "the old lab is still there")
+        moved = self.checkout / "services" / "runner" / "results"
+        self.assertEqual((moved / "best.json").read_text(), '{"time": 51.2}')
+        self.assertTrue((moved / "films" / "1" / "complete").exists())
+        self.assertTrue((results / "best.json").exists(), "the old results are kept")
+        calls = self.called()
+        stop = next(i for i, call in enumerate(calls) if call.startswith("systemctl --user stop"))
+        remove = calls.index(f"docker rm --force agent-percent-lab {self.first[:7]}")
+        self.assertLess(stop, remove)
+        self.assertTrue(calls[-1].startswith("systemctl --user start agent-percent-show"))
+        self.assertEqual((self.units / "agent-percent-show.service").read_text(), "unit 1\n")
+
+    def test_the_move_works_when_the_old_show_is_already_down(self):
+        self.run_script()
+        old, _, _ = self.old_show(running=False)
+        done = self.run_script("--move-from", str(old))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue((self.checkout / "services" / "runner" / "results" / "best.json").exists())
+
+    def test_the_move_copies_nothing_and_starts_nothing_while_the_old_page_still_answers(self):
+        self.run_script()
+        old, _, _ = self.old_show(running=False)
+        with socket.socket() as page:
+            page.bind(("127.0.0.1", self.port))
+            page.listen()
+            done = self.run_script("--move-from", str(old))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"something still answers on port {self.port}", done.stderr)
+        self.assertFalse((self.checkout / "services" / "runner" / "results").exists())
+        self.assertFalse(any(" start " in call for call in self.called("systemctl")))
+
+    def test_the_move_is_refused_before_anything_when_its_results_are_missing_or_already_moved(self):
+        self.run_script()
+        self.assertRefused(self.run_script("--move-from", str(self.root / "nowhere")), "has no results to move")
+        old, _, _ = self.old_show(running=False)
+        (self.checkout / "services" / "runner" / "results").mkdir(parents=True)
+        self.assertRefused(self.run_script("--move-from", str(old)), "already has results")
+        self.assertEqual(self.called("systemctl"), [])
+
+    def test_the_move_needs_the_shows_checkout_first(self):
+        old, _, _ = self.old_show(running=False)
+        self.assertRefused(self.run_script("--move-from", str(old)), "run it once without --move-from first")
+        self.assertFalse(self.checkout.exists())
+
+    def test_git_settings_in_the_environment_do_not_redirect_it(self):
+        self.run_script()
+        newer = self.advance()
+        decoy = self.root / "decoy"
+        self.git("clone", "--quiet", str(self.origin), str(decoy))
+        self.git("-C", str(decoy), "config", "agent-percent.checkout", "show")
+        settings = {"GIT_" + "DIR": str(decoy / ".git"), "GIT_" + "WORK_TREE": str(decoy)}
+        done = self.run_script(**settings)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.head(), newer)
 
 
 if __name__ == "__main__":

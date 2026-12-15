@@ -63,6 +63,24 @@ class ShowCheckoutHookTest(unittest.TestCase):
             config.write("[agent-percent]\n\tcheckout = show\n")
         self.assertEqual(self.hook(clone / "services" / "show"), 2)
 
+    def raw(self, text):
+        env = dict(os.environ, AGENT_PERCENT_SHOW_CHECKOUT=str(self.place))
+        return subprocess.run([sys.executable, str(HOOK)], input=text.encode("utf-8", "surrogateescape"), env=env,
+                              capture_output=True, timeout=30)
+
+    def test_a_path_that_cannot_be_read_is_denied_without_a_traceback(self):
+        for path in (f"{self.place}/a\u0000b", f"{self.folder}/work/a\u0000b", 7, ["x"], {"a": 1}, True):
+            done = self.raw(json.dumps({"tool_name": "Edit", "tool_input": {"file_path": path}}))
+            self.assertEqual(done.returncode, 2, repr(path))
+            self.assertNotIn(b"Traceback", done.stderr, repr(path))
+
+    def test_an_event_that_cannot_be_read_is_denied(self):
+        for text in ("not json", "[1, 2]", '"text"', '{"tool_input": "x"}', '{"tool_input": {"file_path": ""}}',
+                     "\udcff"):
+            done = self.raw(text)
+            self.assertEqual(done.returncode, 2, repr(text))
+            self.assertNotIn(b"Traceback", done.stderr, repr(text))
+
     def test_an_event_without_a_path_is_allowed(self):
         done = subprocess.run([sys.executable, str(HOOK)], input='{"tool_name": "Edit", "tool_input": {}}',
                               capture_output=True, text=True, timeout=30)
