@@ -32,7 +32,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] The list of private values is empty, so names and streets are not checked:
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`).
-- [ ] The design of the CV screen: the maintainer's message, `admin/requests/2026-12-15-cv-design.md` (AP-33).
+- [ ] The open questions of the CV specification, kept on the server with it, not in the repository
+      (`docs/decisions/2026-12-15-cv-content-stays-local.md`, AP-33).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official

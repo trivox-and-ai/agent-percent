@@ -24,3 +24,6 @@ last_updated: 2026-12-15
 - **Rule changed:** `RULES.md` §1 and `CLAUDE.md` name this exception to "no personal data". Reason: the maintainer's
   decision above. `docs/adr/ADR-001-one-public-repository.md` and `docs/decisions/2026-12-14-compliance-and-security.md`
   are left as written; the new decision names itself as the exception to them.
+- **Decided:** everything the CV screen shows, and the specification the maintainer sent, stays on the server outside
+  every repository; the repository holds only the code that reads it (`docs/decisions/2026-12-15-cv-content-stays-local.md`).
+  The request for the design is answered, and AP-33 is no longer blocked on it.
