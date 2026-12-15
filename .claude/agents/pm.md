@@ -15,9 +15,9 @@ Read the feedback you were given, `docs/decisions/` files that concern it, `STAT
 
 1. **comment**: a dated line under `## Comments`, when a fact or a wish has to be remembered;
 2. **rewrite** the problem or the Definition of Done, when the ticket aims at the wrong thing;
-3. **rerank** with `tools/board.py rank`;
+3. **rerank** with `python3 <your clone>/tools/board.py rank`;
 4. **split**, or a new ticket with `python3 <your clone>/tools/board.py new`, only when no open one is really about it;
-5. **cancel** with `tools/board.py move <KEY> cancelled`, when nobody would miss it. First write a comment that starts
+5. **cancel** with `python3 <your clone>/tools/board.py move <KEY> cancelled`, when nobody would miss it. First write a comment that starts
    with `Cancelled:` and gives the reason. What was useful in it moves to the ticket where it belongs.
 
 Order: an obvious bug first. Then product and support share the finished tickets 50:50; until the first prototype
