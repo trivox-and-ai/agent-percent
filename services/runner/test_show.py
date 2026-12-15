@@ -40,28 +40,30 @@ class Picture(unittest.TestCase):
         self.assertEqual(len(film.foreign('     0x400001 "how to play "dsda-doom": ("editor" "Editor")  9x9+0+0  +0+0\n')), 1)
 
 
-    def test_a_frame_with_something_else_on_the_screen_is_not_shown(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch("film.time.sleep"):
-            frame = Path(folder, "frame.jpg")
-            frame.write_bytes(b"picture")
-            projector = film.Projector(folder, lambda *_, **__: None)
-            with mock.patch("film.windows", return_value=GAME + OTHER):
-                self.assertFalse(projector.publish(frame))
-            self.assertFalse(Path(folder, "live.jpg").exists())
-            with mock.patch("film.windows", return_value=GAME):
-                self.assertTrue(projector.publish(frame))
-            self.assertTrue(Path(folder, "live.jpg").exists())
+    def test_a_frame_waits_for_a_clean_listing_that_began_after_it(self):
+        gate = film.Gate()
+        gate.hold(1.0, b"a")
+        gate.listed(0.9, GAME)  # began before the frame was taken: says nothing about it
+        self.assertEqual(gate.ready(9), [])
+        gate.listed(1.1, GAME)
+        self.assertEqual(gate.ready(9), [(1.0, b"a")])
 
-    def test_a_frame_with_something_else_on_the_screen_is_not_stored(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch("film.time.sleep"):
-            frame = Path(folder, "frame.jpg")
-            frame.write_bytes(b"picture")
-            projector = film.Projector(folder, lambda *_, **__: None)
-            projector.recording, projector.began = Path(folder, "films", "1"), time.time()
-            projector.recording.mkdir(parents=True)
-            with mock.patch("film.windows", return_value=GAME + OTHER):
-                projector.publish(frame)
-            self.assertEqual(list(projector.recording.iterdir()), [])
+    def test_after_another_window_no_held_frame_is_released(self):
+        gate = film.Gate()
+        gate.hold(1.0, b"a")
+        gate.listed(1.1, GAME + OTHER)
+        self.assertTrue(gate.foreign)
+        gate.listed(1.2, GAME)
+        self.assertEqual(gate.ready(9), [])
+
+    def test_frames_cleared_together_are_shown_one_after_the_other(self):
+        gate = film.Gate()
+        gate.hold(1.0, b"a")
+        gate.hold(1.04, b"b")
+        gate.listed(1.1, GAME)
+        self.assertEqual(gate.ready(5.0), [(1.0, b"a")])
+        self.assertEqual(gate.ready(5.0 + film.SPACING / 2), [])
+        self.assertEqual(gate.ready(5.0 + film.SPACING), [(1.04, b"b")])
 
 
 FILM = {"level": 2, "steps": [bytes(4)] * 7, "first": 0, "id": 1}
@@ -115,7 +117,7 @@ class Resting(unittest.TestCase):
             self.assertEqual(Path(folder, "live.jpg").read_bytes(), b"frame 20")
             self.assertEqual([(kind, facts.get("again")) for kind, facts in said], [("film", True)])
 
-    def recording(self, folder, watched):
+    def recording(self, folder, watched, listing=None):
         """Films FILM with a game and a grabber that only pretend; the grabber writes a new frame when asked."""
         def started(command, cwd, **_):
             process = mock.Mock()
@@ -130,7 +132,7 @@ class Resting(unittest.TestCase):
         projector = film.Projector(folder, tell)
         projector.show(FILM)
         with mock.patch("film.subprocess.Popen", side_effect=started) as start, \
-                mock.patch("film.windows", return_value=GAME), mock.patch("film.AFTER", 0), \
+                mock.patch("film.windows", side_effect=listing or (lambda: GAME)), mock.patch("film.AFTER", 0), \
                 mock.patch.object(projector, "watched", side_effect=watched):
             projector.turn()
         return start, said
@@ -148,6 +150,17 @@ class Resting(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             answers = iter([True] * 5)
             self.recording(folder, lambda: next(answers, False))  # the viewer leaves during the film
+            self.assertFalse(Path(folder, "films", "1").exists())
+
+    def test_a_frame_with_something_else_on_the_screen_is_neither_shown_nor_stored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            calls = []
+
+            def listing():  # clean until the grabber runs, then another window
+                calls.append(1)
+                return GAME + OTHER if len(calls) > 2 else GAME
+            self.recording(folder, lambda: True, listing)
+            self.assertFalse(Path(folder, "live.jpg").exists())
             self.assertFalse(Path(folder, "films", "1").exists())
 
     def test_older_films_go_when_a_new_one_is_complete(self):

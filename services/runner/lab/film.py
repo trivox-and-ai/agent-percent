@@ -1,7 +1,8 @@
 """Plays an attempt at real speed on the virtual screen and writes the picture as a JPEG file, again and again.
 
-Only the game may be in the picture. Every frame is held back until the windows on the screen were listed after it was
-taken; with any other window it is thrown away, the picture stops, and the story says why.
+Only the game may be in the picture. Every frame is held back until a listing of the windows on the screen that began
+after it was taken found only the game; with any other window it is thrown away, the picture stops, and the story says
+why. The windows are listed a few times a second beside the grabber, not once for every frame.
 
 An attempt is filmed once: the frames that were shown are kept in films/<n>/ under the millisecond they were taken at,
 and the film is replayed from them, without the game and the grabber. Nothing is filmed or replayed while nobody watches:
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 from engine import PROGRAM, STEPS_PER_SECOND, WAD, demo
@@ -23,6 +25,8 @@ DISPLAY, SIZE = ":9", "960x720"
 AFTER = 3  # seconds that the player stands still after the last step, so that the end can be seen
 GRACE = 5  # seconds without a sign of a viewer before the projector rests; a reload of the page takes less
 CHECK = 0.2  # seconds between two looks at `watched` while resting
+LISTING = 0.15  # seconds between two listings of the windows while filming
+SPACING = 0.03  # seconds at least between two frames put on the picture, so that the page sees each of them
 OURS = re.compile(r': \("dsda-doom" "dsda-doom"\)  \d+x\d+\S*  \S+$')  # the program, which no title can imitate
 
 
@@ -54,15 +58,42 @@ def start_screen():
     raise RuntimeError("the virtual screen does not start")
 
 
+class Gate:
+    """Frames wait here until a listing of the windows that began after they were taken found only the game."""
+
+    def __init__(self):
+        self.held, self.cleared, self.foreign, self.last = deque(), float("-inf"), False, float("-inf")
+        self.lock = threading.Lock()
+
+    def hold(self, at, picture):
+        with self.lock:
+            self.held.append((at, picture))
+
+    def listed(self, began, listing):
+        with self.lock:
+            if foreign(listing):
+                self.foreign = True
+                self.held.clear()
+            elif not self.foreign:
+                self.cleared = max(self.cleared, began)
+
+    def ready(self, now):
+        """The next frame that may be shown, as a list of none or one, one at least SPACING after the one before."""
+        with self.lock:
+            if self.foreign or not self.held or self.held[0][0] >= self.cleared or now - self.last < SPACING:
+                return []
+            self.last = now
+            return [self.held.popleft()]
+
+
 class Projector(threading.Thread):
     """Shows the present film over and over until it gets another one."""
 
     def __init__(self, folder, tell):
         super().__init__(daemon=True)
         self.folder, self.tell = Path(folder), tell
-        self.film, self.number, self.taken, self.change = None, 0, None, threading.Condition()
+        self.film, self.number, self.change = None, 0, threading.Condition()
         self.films, self.shown = self.folder / "films", 0
-        self.recording, self.began = None, None  # the folder that the frames of the present recording go to
 
     def show(self, film):
         """film: dict with level, steps, first (step to begin at), and whatever the page wants to know."""
@@ -144,7 +175,7 @@ class Projector(threading.Thread):
                     if '"dsda-doom' in windows():
                         break
                     time.sleep(0.1)
-                time.sleep(0.6)
+                time.sleep(0.2)
                 if self.strangers():
                     return
                 camera = subprocess.Popen(
@@ -153,19 +184,35 @@ class Projector(threading.Thread):
                      "frame.jpg"], cwd=folder, stdin=subprocess.DEVNULL)
                 began = time.time()
                 recording.mkdir(parents=True)
-                self.recording, self.began = recording, began
+                gate, done = Gate(), threading.Event()
+                lister = threading.Thread(target=self.list_windows, args=(gate, done), daemon=True)
+                lister.start()
                 self.tell("film", began=began, seconds=round(length, 1), again=again,
                           **{key: value for key, value in film.items() if key != "steps"})
-                while time.time() - began < length + AFTER:
-                    time.sleep(0.02)
-                    if camera.poll() is not None or game.poll() is not None:
-                        raise OSError("the camera or the game ended too early")
-                    if not self.publish(Path(folder, "frame.jpg")) or not self.watched() \
-                            or (number != self.number and time.time() - began > length + 1.5):
-                        return
+                frame, taken = Path(folder, "frame.jpg"), None
+                try:
+                    while time.time() - began < length + AFTER or gate.held:
+                        time.sleep(0.01)
+                        if camera.poll() is not None or game.poll() is not None:
+                            raise OSError("the camera or the game ended too early")
+                        changed = frame.stat().st_mtime_ns if frame.exists() else None
+                        if changed not in (None, taken) and time.time() - began < length + AFTER:
+                            taken = changed
+                            gate.hold(time.time(), frame.read_bytes())
+                        for at, picture in gate.ready(time.time()):
+                            (recording / f"{round((at - began) * 1000):07d}.jpg").write_bytes(picture)
+                            self.put(picture)
+                        if gate.foreign:
+                            self.tell("stopped", why="something other than the game was on the screen")
+                            time.sleep(2)
+                            return
+                        if not self.watched() or (number != self.number and time.time() - began > length + 1.5):
+                            return
+                finally:
+                    done.set()
+                    lister.join()
                 whole = True
             finally:
-                self.recording = None
                 for process in (camera, game):
                     if process:
                         process.kill()
@@ -178,19 +225,16 @@ class Projector(threading.Thread):
                 else:
                     shutil.rmtree(recording, ignore_errors=True)
 
-    def publish(self, frame):
-        """Put the newest frame where the page finds it; False when something else was on the screen."""
-        taken = frame.stat().st_mtime_ns if frame.exists() else None
-        if taken in (None, self.taken):
-            return True
-        picture = frame.read_bytes()
-        if self.strangers():
-            return False
-        self.taken = taken
-        if self.recording:
-            (self.recording / f"{round((time.time() - self.began) * 1000):07d}.jpg").write_bytes(picture)
-        self.put(picture)
-        return True
+    @staticmethod
+    def list_windows(gate, done):
+        """Lists the windows a few times a second while the grabber runs; each listing clears the frames before it."""
+        while not done.is_set():
+            began = time.time()
+            try:
+                gate.listed(began, windows())
+            except (OSError, subprocess.SubprocessError):
+                gate.listed(began, "  0x0 the windows could not be listed\n")  # not knowing counts as a stranger
+            done.wait(LISTING)
 
     def put(self, picture):
         new = self.folder / "live.new"
