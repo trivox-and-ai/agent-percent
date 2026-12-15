@@ -342,7 +342,8 @@ class Server(unittest.TestCase):
     def test_it_listens_on_the_loopback_address_only(self):
         # The server that `serve.py` starts, not a constant beside it.
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
-        with mock.patch.object(serve, "ThreadingHTTPServer") as made:
+        with mock.patch.object(serve, "Server") as made, mock.patch.object(serve, "Presence"), \
+                mock.patch.object(serve.Page, "presence", None):
             serve.main([])
         self.assertEqual(made.call_args.args[0], ("127.0.0.1", serve.PORT))
         self.assertEqual(self.get("/")[0], 200)
