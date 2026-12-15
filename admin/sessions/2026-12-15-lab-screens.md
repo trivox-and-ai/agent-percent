@@ -29,3 +29,11 @@ last_updated: 2026-12-15
   The request for the design is answered, and AP-33 is no longer blocked on it.
 - **Decided:** the README links the live page; announcing it elsewhere still waits for AP-21
   (`docs/decisions/2026-12-15-the-readme-links-the-live-page.md`).
+- **Direction given:** releases. One or several tickets form a release; a release candidate appears once all of them are
+  done and must pass the full regression suite before it goes out; every ticket still merges to `main` (rolling);
+  regression bugs are high-priority bugs. Releases are shown on the backlog screen and on the matrix. The workflow change
+  is a ticket, not done now.
+- **Opened:** AP-35 (decide the release model; the maintainer accepts it), AP-36 (the full regression suite), AP-37
+  (releases in the board tool), AP-38 (releases on the backlog list and the matrix). Comments on AP-8, AP-12, AP-16,
+  AP-23, AP-24, AP-28, AP-29, AP-31, AP-32. Record: `runs/AP-35/01-pm.md`.
+- **Waiting for the maintainer:** accepting the release model of AP-35 once it is proposed.

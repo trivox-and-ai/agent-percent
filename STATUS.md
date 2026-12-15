@@ -35,6 +35,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] The open questions of the CV specification, kept on the server with it, not in the repository
       (`docs/decisions/2026-12-15-cv-content-stays-local.md`, AP-33).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
+- [ ] What a release is, when its candidate is cut and what a regression found in it does: a proposal for the
+      maintainer to accept (AP-35); then the regression suite (AP-36), the board tool (AP-37) and releases on the
+      Agentic Lab (AP-38). Merging each ticket to `main` stays as it is.
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.
