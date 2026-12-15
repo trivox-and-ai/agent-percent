@@ -55,3 +55,5 @@ last_updated: 2026-12-15
   `admin/requests/2026-12-15-alarm-push-channel.md`.
 - **Decided:** alarms are also pushed through ntfy.sh, with a secret topic name kept outside the repository
   (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); AP-40 wires it.
+- **Amended:** the ntfy topic may be public; alarms must disclose nothing that helps an attack (the maintainer: "I'm fine
+  with public notifications unless it disclose anything that allows to hack the system").
