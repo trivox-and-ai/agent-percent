@@ -1,0 +1,11 @@
+# Starts the resource monitor every minute; Persistent catches up after the server was off.
+[Unit]
+Description=Agent% resource monitor every minute (AP-40)
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

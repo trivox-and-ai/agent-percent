@@ -14,6 +14,17 @@
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "f=\"$CLAUDE_PROJECT_DIR/infra/monitor/monitor.py\"; [ ! -f \"$f\" ] || python3 \"$f\" brief || true"
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "*",

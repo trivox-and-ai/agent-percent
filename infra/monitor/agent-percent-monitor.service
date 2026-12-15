@@ -1,0 +1,11 @@
+# The resource monitor of Agent% (AP-40), one round a minute, as the project's user without administrator rights.
+# Installed by the steps in infra/monitor/README.md; @CHECKOUT@ is the show's own checkout of main (AP-41).
+[Unit]
+Description=Agent% resource monitor (AP-40)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 @CHECKOUT@/infra/monitor/monitor.py run
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=300
