@@ -1,0 +1,15 @@
+[Unit]
+Description=Agent%%: the lab and the live page (the agent thinks only in a connected terminal)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=%h/show.env
+ExecStart=%h/show/agent-percent/services/runner/show start
+ExecStop=%h/show/agent-percent/services/runner/show stop
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target
