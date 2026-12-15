@@ -260,6 +260,7 @@ class PrivateTest(unittest.TestCase):
         result = subprocess.run([sys.executable, str(DATA_HOOK)], capture_output=True, text=True, env=self.env,
                                 input=json.dumps({"tool_name": tool, "cwd": str(self.repo), "tool_input": given}))
         self.assert_silent(result.stderr)
+        self.denial = result.stderr
         return result.returncode
 
     def test_text_for_github_is_checked(self):
@@ -372,6 +373,38 @@ class PrivateTest(unittest.TestCase):
                         "cat $HOME/notes.txt"):
             with self.subTest(allowed=command):
                 self.assertEqual(self.data_hook(command), 0)
+
+    def test_the_token_of_the_github_login_cannot_be_read(self):
+        folder = "~/.config/gh"
+        for command in (f"cat {folder}/hosts.yml", f"cd {folder} && cat *", f"ls {folder}", f"ls {folder}/",
+                        "grep -r oauth_token ~/.config/gh", "cat $HOME/.config/gh/hosts.yml", "cat ~/.config//gh/x",
+                        "cat /ho" + "me/someone/.config/gh/hosts.yml", "cat ~/.config/'gh'/hosts.yml",
+                        "GH_CONFIG_DIR=/tmp/x gh pr view 5", "export GH_CONFIG_DIR=x", "echo $GH_CONFIG_DIR",
+                        "find ~ -name hosts.yml", "find / -name hosts.yaml -exec cat {} +", "cp ~/.config/gh/hosts.yml x"):
+            with self.subTest(command=command):
+                self.assertEqual(self.data_hook(command), 2)
+                self.assertIn("GitHub login", self.denial)
+                self.assertNotIn("private list", self.denial)
+        for tool, given in (("Read", {"file_path": f"{folder}/hosts.yml"}),
+                            ("Read", {"file_path": "/ho" + "me/someone/.config/gh/hosts.yml"}),
+                            ("Edit", {"file_path": f"{folder}/config.yml"}), ("Write", {"file_path": f"{folder}/hosts.yml"}),
+                            ("Grep", {"pattern": "token", "path": folder}), ("Grep", {"pattern": "x", "glob": "hosts.yml"}),
+                            ("Glob", {"pattern": f"{folder}/*"}), ("Glob", {"pattern": "**/hosts.yml"})):
+            with self.subTest(tool=tool, given=given):
+                self.assertEqual(self.data_hook(None, tool, **given), 2)
+                self.assertIn("GitHub login", self.denial)
+        for command in ("gh auth status", "gh pr view 5", "cat ~/.config/ghostty/config", "ls ~/.config/other",
+                        "grep -n gh_config tools/x.py", "cat myhosts.yml.txt"):
+            with self.subTest(allowed=command):
+                self.assertEqual(self.data_hook(command), 0)
+        self.assertEqual(self.data_hook(None, "Write", file_path=str(self.repo / "notes.md"), content=f"{folder}/hosts.yml"),
+                         0)
+
+    def test_the_settings_deny_the_file_tools_the_github_login(self):
+        deny = json.loads((TOOLS.parent / ".claude" / "settings.json").read_text())["permissions"]["deny"]
+        for rule in ("Read(~/.config/gh/**)", "Edit(~/.config/gh/**)"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, deny)
 
     def test_the_data_hook_denies_when_its_helper_stops(self):
         copy = self.repo / ".claude" / "hooks"
