@@ -1,5 +1,7 @@
 """Checks of the show that need neither the game nor a model."""
+import contextlib
 import http.client
+import io
 import ipaddress
 import json
 import os
@@ -49,6 +51,110 @@ class Picture(unittest.TestCase):
             with mock.patch("film.windows", return_value=GAME):
                 self.assertTrue(projector.publish(frame))
             self.assertTrue(Path(folder, "live.jpg").exists())
+
+    def test_a_frame_with_something_else_on_the_screen_is_not_stored(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("film.time.sleep"):
+            frame = Path(folder, "frame.jpg")
+            frame.write_bytes(b"picture")
+            projector = film.Projector(folder, lambda *_, **__: None)
+            projector.recording, projector.began = Path(folder, "films", "1"), time.time()
+            projector.recording.mkdir(parents=True)
+            with mock.patch("film.windows", return_value=GAME + OTHER):
+                projector.publish(frame)
+            self.assertEqual(list(projector.recording.iterdir()), [])
+
+
+FILM = {"level": 2, "steps": [bytes(4)] * 7, "first": 0, "id": 1}
+
+
+def told():
+    said = []
+    return said, lambda kind, **facts: said.append((kind, facts))
+
+
+def watching(folder, now=True):
+    path = Path(folder, "watched")
+    path.write_text("watched")
+    if not now:
+        os.utime(path, (time.time() - 60, time.time() - 60))
+
+
+class Resting(unittest.TestCase):
+    """The game and the grabber run only for a viewer, and an attempt is filmed only once."""
+
+    def test_nothing_is_filmed_or_replayed_while_nobody_watches(self):
+        for now in (None, False):  # never watched, or not for a minute
+            with tempfile.TemporaryDirectory() as folder, mock.patch("film.subprocess.Popen") as start, \
+                    mock.patch("film.windows", return_value=GAME), mock.patch("film.time.sleep") as wait:
+                if now is not None:
+                    watching(folder, now)
+                said, tell = told()
+                projector = film.Projector(folder, tell)
+                projector.show(FILM)
+                projector.turn()
+                start.assert_not_called()
+                wait.assert_called_with(film.CHECK)
+                self.assertFalse(Path(folder, "live.jpg").exists())
+                self.assertEqual(said, [])
+
+    def test_a_complete_film_is_replayed_without_a_process(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("film.subprocess.Popen") as start, \
+                mock.patch("film.subprocess.run") as run:
+            watching(folder)
+            stored = Path(folder, "films", "1")
+            stored.mkdir(parents=True)
+            for at in (0, 10, 20):
+                (stored / f"{at:07d}.jpg").write_bytes(b"frame %d" % at)
+            (stored / "complete").write_text("")
+            said, tell = told()
+            projector = film.Projector(folder, tell)
+            projector.show(FILM)
+            projector.turn()
+            start.assert_not_called()
+            run.assert_not_called()
+            self.assertEqual(Path(folder, "live.jpg").read_bytes(), b"frame 20")
+            self.assertEqual([(kind, facts.get("again")) for kind, facts in said], [("film", True)])
+
+    def recording(self, folder, watched):
+        """Films FILM with a game and a grabber that only pretend; the grabber writes a new frame when asked."""
+        def started(command, cwd, **_):
+            process = mock.Mock()
+            process.poll.return_value = None
+            if command[0] == "ffmpeg":
+                def grab():
+                    Path(cwd, "frame.jpg").write_bytes(os.urandom(8))
+                    return None
+                process.poll.side_effect = grab
+            return process
+        said, tell = told()
+        projector = film.Projector(folder, tell)
+        projector.show(FILM)
+        with mock.patch("film.subprocess.Popen", side_effect=started) as start, \
+                mock.patch("film.windows", return_value=GAME), mock.patch("film.AFTER", 0), \
+                mock.patch.object(projector, "watched", side_effect=watched):
+            projector.turn()
+        return start, said
+
+    def test_a_whole_recording_is_kept_and_marked_complete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            start, said = self.recording(folder, lambda: True)
+            self.assertEqual(start.call_count, 2)  # the game and the grabber, once
+            stored = Path(folder, "films", "1")
+            self.assertTrue((stored / "complete").exists())
+            self.assertGreater(len(list(stored.glob("*.jpg"))), 1)
+            self.assertEqual([(kind, facts.get("again")) for kind, facts in said], [("film", False)])
+
+    def test_a_recording_cut_short_is_deleted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            answers = iter([True] * 5)
+            self.recording(folder, lambda: next(answers, False))  # the viewer leaves during the film
+            self.assertFalse(Path(folder, "films", "1").exists())
+
+    def test_older_films_go_when_a_new_one_is_complete(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "films", "0").mkdir(parents=True)
+            self.recording(folder, lambda: True)
+            self.assertEqual([path.name for path in Path(folder, "films").iterdir()], ["1"])
 
 
 class Prompt(unittest.TestCase):
@@ -205,7 +311,9 @@ class Server(unittest.TestCase):
         self.results = Path(folder.name)
         (self.results / "agent.log").write_text("inner words")
         (self.results / "story.jsonl").write_text('{"kind": "start"}\n{"kind": "half')
-        page = type("Page", (serve.Page,), {"results": self.results, "timeout": 0.5})
+        self.presence = serve.Presence(self.results, every=0.05, story_for=0.3)
+        threading.Thread(target=self.presence.run, daemon=True).start()
+        page = type("Page", (serve.Page,), {"results": self.results, "timeout": 0.5, "presence": self.presence})
         self.server = serve.server(page, 0)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -291,6 +399,44 @@ class Server(unittest.TestCase):
         story = json.loads(self.get("/story")[1])
         self.assertEqual([event["kind"] for event in story["events"]], ["start"])
         self.assertEqual(json.loads(self.get(f"/story?after={story['next']}")[1])["events"], [])
+
+    def test_watched_is_touched_while_a_picture_is_sent_and_not_after(self):
+        watched = self.results / "watched"
+        line = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        line.request("GET", "/picture", headers={"Host": "127.0.0.1"})
+        answer = line.getresponse()  # kept: the stream stays open while the answer is held
+        time.sleep(0.5)  # longer than the story counts: only the open picture keeps it fresh
+        first = watched.stat().st_mtime_ns
+        time.sleep(0.2)
+        self.assertGreater(watched.stat().st_mtime_ns, first)
+        answer.close()
+        line.close()
+        time.sleep(0.5)
+        left = watched.stat().st_mtime_ns
+        time.sleep(0.3)
+        self.assertEqual(watched.stat().st_mtime_ns, left)
+
+    def test_watched_holds_no_address(self):
+        self.get("/story")
+        text = (self.results / "watched").read_text()
+        self.assertEqual(text, "watched")
+        self.assertFalse(any(sign.isdigit() or sign == ":" for sign in text))
+
+    def test_a_failing_request_prints_no_address(self):
+        written = io.StringIO()
+        with mock.patch.object(serve.Page, "answer", side_effect=RuntimeError("broken")), \
+                contextlib.redirect_stderr(written):
+            line = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+            self.addCleanup(line.close)
+            line.request("GET", "/", headers={"Host": "127.0.0.1"})
+            with contextlib.suppress(http.client.HTTPException, OSError):
+                line.getresponse()
+            port = str(line.sock.getsockname()[1]) if line.sock else None
+            time.sleep(0.2)
+        self.assertIn("RuntimeError", written.getvalue())
+        self.assertNotIn("127.0.0.1", written.getvalue())
+        if port:
+            self.assertNotIn(port, written.getvalue())
 
 
 class Clock:

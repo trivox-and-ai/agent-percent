@@ -4,18 +4,20 @@
 #   show start           start the game and the page; they show the best attempt so far
 #   show think [ideas]   the agent thinks in this terminal, so many ideas (15); it rests when the terminal goes away
 #   show open            open the page in the browser
-#   show status          what is running, and the load of the lab
+#   show status          what is running, and the load of the lab (services/runner/measure measures it longer)
 #   show stop            stop everything that start began; results stay
 #   show forget          stop, and put the results away, so that the agent begins from nothing
 #   show limits          the limits of the lab: one processor and 1 GB, or lower ones from LAB_CPUS and LAB_MEMORY
 #
 # The agent thinks on the login of the person in the terminal, and only while that person is connected.
 # Higher limits for the lab only with LAB_RAISE=yes beside them; whoever starts the show without settings gets safe ones.
+# The lab films and replays only while a page is open. A second show for a test: LAB_NAME and AGENT_PERCENT_PORT.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 results="$here/results"
-page="http://127.0.0.1:8018"
-name=agent-percent-lab
+port="${AGENT_PERCENT_PORT:-8018}"
+page="http://127.0.0.1:$port"
+name="${LAB_NAME:-agent-percent-lab}"
 
 refuse() {
     echo "$1" >&2
@@ -59,7 +61,8 @@ stop() {
     stop_process agent agent/agent.py
     stop_process page live/serve.py
     docker rm --force "$name" >/dev/null 2>&1 || true
-    rm -f "$results"/in/* "$results/level.json" "$results/live.jpg" "$results/beat.json"
+    rm -f "$results"/in/* "$results/level.json" "$results/live.jpg" "$results/beat.json" "$results/watched"
+    rm -rf "$results/films"
 }
 
 case "${1:-}" in
@@ -78,7 +81,7 @@ start)
     docker run --detach --name "$name" --hostname lab --network none --cap-drop ALL \
         --security-opt no-new-privileges $lab --pids-limit 400 \
         --read-only --tmpfs /tmp $who --volume "$results:/results" "$name" >/dev/null
-    setsid nohup python3 "$here/../web/live/serve.py" >/dev/null 2>"$results/page.log" &
+    AGENT_PERCENT_PORT="$port" setsid nohup python3 "$here/../web/live/serve.py" >/dev/null 2>"$results/page.log" &
     echo $! > "$results/page.pid"
     # Waited for while the lab's container runs, up to the lab's own bound for its screen (300 s) and a margin: on a
     # loaded computer the lab starts more slowly than on an idle one.
@@ -112,8 +115,7 @@ status)
             echo "$part: not running"
         fi
     done
-    docker stats --no-stream --format 'lab: running, processor {{.CPUPerc}}, memory {{.MemUsage}}' "$name" 2>/dev/null \
-        || echo "lab: not running"
+    "$here/measure" now --lab "$name" 2>/dev/null || echo "lab: not running"
     ;;
 limits)
     limits
@@ -130,7 +132,7 @@ forget)
     echo "stopped, and the results are put away"
     ;;
 *)
-    sed -n '2,15s/^# \{0,1\}//p' "$0"
+    sed -n '2,14s/^# \{0,1\}//p' "$0"
     exit 1
     ;;
 esac

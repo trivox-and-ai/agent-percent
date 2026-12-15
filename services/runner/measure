@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Measures what the show costs, read-only: it gives the lab no orders and changes no file.
+
+  measure load SECONDS [--watch]   the lab's average share of one core over the window, how often the game and the
+                                   grabber ran, and whether the picture changed; --watch keeps the page open meanwhile
+                                   (the picture stream, and the story every 400 ms, as the page asks) and counts the
+                                   distinct frames that arrive
+  measure arrive [--tries N] [--stay S]
+                                   N times: wait until nobody watches and the game is stopped, open the picture and
+                                   time the first new frame, stay S seconds, leave, and check that the game and grabber
+                                   stopped and no unfinished film is left
+  measure now                      one line for `show status`
+
+It prints numbers only: no process arguments, no environment, no connections, no addresses.
+Options: --lab NAME (the container, default agent-percent-lab), --page URL (default http://127.0.0.1:8018),
+--results FOLDER (default: the results beside this script).
+"""
+import argparse
+import http.client
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+RESULTS = Path(__file__).resolve().parent / "results"
+GAME, GRABBER = "dsda-doom", "ffmpeg"
+GRACE = 5  # seconds after the last viewer, as in film.py
+QUIET = 12  # seconds to wait for the lab to rest before a try: the grace, the page's three seconds and a margin
+
+
+class Lab:
+    """The container's control group, found through its first process."""
+
+    def __init__(self, name):
+        found = subprocess.run(["docker", "inspect", "--format", "{{.State.Pid}}", name], capture_output=True, text=True)
+        number = found.stdout.strip()
+        if found.returncode or not number.isdigit() or number == "0":
+            sys.exit("the lab is not running")
+        line = next(line for line in Path(f"/proc/{number}/cgroup").read_text().splitlines() if line.startswith("0::"))
+        self.group = Path("/sys/fs/cgroup" + line[3:])
+
+    def counters(self):
+        fields = dict(line.split() for line in (self.group / "cpu.stat").read_text().splitlines())
+        return time.monotonic(), int(fields["usage_usec"]), int(fields.get("nr_throttled", 0)), int(fields.get("nr_periods", 0))
+
+    def running(self):
+        """The names of the processes in the lab, counted."""
+        names = {}
+        for number in (self.group / "cgroup.procs").read_text().split():
+            try:
+                name = Path(f"/proc/{number}/comm").read_text().strip()
+            except OSError:
+                continue
+            names[name] = names.get(name, 0) + 1
+        return names
+
+
+class Viewer(threading.Thread):
+    """Keeps the page open as a browser does and counts the distinct frames that arrive."""
+
+    def __init__(self, page, story=True):
+        super().__init__(daemon=True)
+        self.page, self.story = urlsplit(page), story
+        self.frames, self.first_new, self.stopped, self.opened = 0, None, threading.Event(), None
+        try:
+            self.old = (RESULTS / "live.jpg").read_bytes()  # the picture that was there before; it is not new
+        except FileNotFoundError:
+            self.old = None
+
+    def connect(self):
+        return http.client.HTTPConnection(self.page.hostname, self.page.port or 80, timeout=10)
+
+    def run(self):
+        if self.story:
+            threading.Thread(target=self.ask_story, daemon=True).start()
+        line = self.connect()
+        self.opened = time.monotonic()
+        line.request("GET", "/picture", headers={"Host": self.page.hostname})
+        answer, last = line.getresponse(), None
+        try:
+            while not self.stopped.is_set():
+                head = {}
+                while True:
+                    text = answer.fp.readline()
+                    if not text:
+                        return
+                    text = text.strip()
+                    if not text and head:
+                        break
+                    if b":" in text:
+                        key, value = text.split(b":", 1)
+                        head[key.strip().lower()] = value.strip()
+                data = answer.fp.read(int(head[b"content-length"]))
+                answer.fp.readline()
+                if data != last:
+                    self.frames += 1
+                    if data != self.old and self.first_new is None:
+                        self.first_new = time.monotonic() - self.opened
+                    last = data
+        finally:
+            line.close()
+
+    def ask_story(self):
+        after = 0
+        while not self.stopped.is_set():
+            line = self.connect()
+            try:
+                line.request("GET", f"/story?after={after}", headers={"Host": self.page.hostname})
+                after = json.loads(line.getresponse().read())["next"]
+            except (OSError, ValueError, KeyError):
+                pass
+            finally:
+                line.close()
+            self.stopped.wait(0.4)
+
+
+def changed_at():
+    try:
+        return (RESULTS / "live.jpg").stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def unfinished():
+    return sum(1 for folder in (RESULTS / "films").glob("*") if folder.is_dir() and not (folder / "complete").exists())
+
+
+def complete():
+    return sum(1 for folder in (RESULTS / "films").glob("*") if (folder / "complete").exists())
+
+
+def load(lab, seconds, watch, page):
+    viewer = Viewer(page) if watch else None
+    if viewer:
+        viewer.start()
+    picture = changed_at()
+    begin = lab.counters()
+    samples = game = grabber = 0
+    end = begin[0] + seconds
+    while time.monotonic() < end:
+        running = lab.running()
+        samples += 1
+        game += running.get(GAME, 0) > 0
+        grabber += running.get(GRABBER, 0) > 0
+        time.sleep(max(0.0, min(1.0, end - time.monotonic())))
+    finish = lab.counters()
+    window = finish[0] - begin[0]
+    if viewer:
+        viewer.stopped.set()
+    share = (finish[1] - begin[1]) / 1e6 / window * 100
+    print(f"window {window:.1f} s")
+    print(f"lab processor {share:.1f} % of one core; throttled in {finish[2] - begin[2]} of {finish[3] - begin[3]} periods")
+    print(f"game running in {game} of {samples} samples; grabber running in {grabber} of {samples} samples")
+    print(f"live.jpg changed: {'yes' if changed_at() != picture else 'no'}")
+    if viewer:
+        print(f"frames received {viewer.frames}, {viewer.frames / window:.1f} a second")
+
+
+def arrive(lab, tries, stay, page):
+    for number in range(1, tries + 1):
+        end = time.monotonic() + 120
+        while time.monotonic() < end:  # nobody watches and the lab rests
+            running = lab.running()
+            if not running.get(GAME) and not running.get(GRABBER):
+                break
+            time.sleep(0.2)
+        time.sleep(QUIET)
+        cold = "warm" if complete() else "cold"
+        viewer = Viewer(page, story=False)
+        viewer.start()
+        time.sleep(stay)
+        viewer.stopped.set()
+        delay = f"{viewer.first_new:.2f} s" if viewer.first_new is not None else "none"
+        time.sleep(QUIET)
+        running = lab.running()
+        print(f"try {number} ({cold}): first new frame after {delay}; after leaving: game {running.get(GAME, 0)}, "
+              f"grabber {running.get(GRABBER, 0)}, unfinished films {unfinished()}, complete films {complete()}", flush=True)
+
+
+def main():
+    global RESULTS
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("what", choices=["load", "arrive", "now"])
+    parser.add_argument("seconds", type=float, nargs="?", default=60)
+    parser.add_argument("--watch", action="store_true")
+    parser.add_argument("--tries", type=int, default=3)
+    parser.add_argument("--stay", type=float, default=5)
+    parser.add_argument("--lab", default="agent-percent-lab")
+    parser.add_argument("--page", default="http://127.0.0.1:8018")
+    parser.add_argument("--results", type=Path, default=RESULTS)
+    arguments = parser.parse_args()
+    RESULTS = arguments.results
+    lab = Lab(arguments.lab)
+    if arguments.what == "load":
+        load(lab, arguments.seconds, arguments.watch, arguments.page)
+    elif arguments.what == "arrive":
+        arrive(lab, arguments.tries, arguments.stay, arguments.page)
+    else:
+        begin = lab.counters()
+        time.sleep(2)
+        finish, running = lab.counters(), lab.running()
+        print(f"lab: running, processor {(finish[1] - begin[1]) / 1e4 / (finish[0] - begin[0]):.0f} % of one core, "
+              f"game {running.get(GAME, 0)}, grabber {running.get(GRABBER, 0)}")
+
+
+if __name__ == "__main__":
+    main()
