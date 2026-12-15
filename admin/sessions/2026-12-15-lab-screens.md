@@ -1,0 +1,26 @@
+---
+title: Admin session 2026-12-15, the screens of the page
+status: active
+owner: the maintainer
+last_updated: 2026-12-15
+---
+
+# Admin session 2026-12-15: the screens of the page
+
+- **Direction given:** the page gets three screens. The live search with commentary stays the main one and opens first.
+  The second, the Agentic Lab, holds the backlog in order of priority, a 2x2 matrix of impact against complexity with a
+  rule for choosing among the quadrants, and the agents of the project, with those at work highlighted: what they do,
+  which ticket, and the possible next steps. The third is a placeholder for the maintainer's digital CV. Split into as
+  many tickets as needed; the architecture stage may open further sub-tasks.
+- **Opened:** EPIC-07, the Agentic Lab. AP-27 (the three screens and the CV placeholder), AP-28 (the backlog in order),
+  AP-29 (decide how impact and complexity choose the next ticket), AP-30 (the two fields in the board tool), AP-31 (the
+  matrix), AP-32 (the agents at work), AP-33 (the CV). **Rewritten:** AP-19 now explains the workflow and the operational
+  agent on the Agentic Lab. **Extended:** AP-25 exports the state that AP-32 shows. Record: `runs/AP-27/01-pm.md`.
+- **Waiting for the maintainer:** accepting the rule of AP-29 once it is proposed, because it changes how the next ticket
+  is chosen; the design of the CV screen, `admin/requests/2026-12-15-cv-design.md`.
+- **Decided:** the CV screen may show the maintainer's email address, phone number and LinkedIn link; email and phone as
+  images drawn by the server from its private configuration, never as text and never in the repository; the images stop
+  simple scrapers, not text recognition (`docs/decisions/2026-12-15-cv-contact-details.md`).
+- **Rule changed:** `RULES.md` §1 and `CLAUDE.md` name this exception to "no personal data". Reason: the maintainer's
+  decision above. `docs/adr/ADR-001-one-public-repository.md` and `docs/decisions/2026-12-14-compliance-and-security.md`
+  are left as written; the new decision names itself as the exception to them.

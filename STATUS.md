@@ -13,8 +13,10 @@ through the maintainer's VPN; the page is public there but not announced
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
 **Next:** finish and merge AP-18, then the backlog in rank: the load of a resting show (AP-22), the maintainer's
-fixes to the page (AP-21), the development system's state on the page (AP-25). After that product and support take turns, and an obvious bug goes before both. The order is the rank
-of the tickets in `board/backlog/`.
+fixes to the page (AP-21), the development system's state on the page (AP-25). After that product and support take
+turns, and an obvious bug goes before both: the server deploys from `main` (AP-24), the page gets three screens, the
+live search first, the Agentic Lab and a CV placeholder (AP-27), the server is set up by script (AP-23), the Agentic
+Lab lists the backlog (AP-28). The order is the rank of the tickets in `board/backlog/`; the Agentic Lab is EPIC-07.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
 
@@ -28,7 +30,10 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       project's own website (AP-20); the maintainer adds a video platform later.
 - [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
 - [ ] The list of private values is empty, so names and streets are not checked:
-      `admin/requests/2026-12-14-private-list.md`.
+      `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
+      go into it (`docs/decisions/2026-12-15-cv-contact-details.md`).
+- [ ] The design of the CV screen: the maintainer's message, `admin/requests/2026-12-15-cv-design.md` (AP-33).
+- [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.
