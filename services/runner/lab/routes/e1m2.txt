@@ -1,0 +1,103 @@
+# Freedoom 0.13.0, E1M2, written by hand: blue key, red key, yellow key, exit.
+level 2
+start 608 48 270
+
+# the switch that opens the wall of the blue key
+go 665 -624 24     # the shotgun lies here
+go 620 -820
+go 780 -985
+go 925 -960
+go 944 -740
+go 1088 -576
+go 1300 -575
+go 1325 -900
+go 1260 -1040
+go 1240 -1340
+use 1310 -1408 1400 -1408
+go 1440 -1408 30
+wait above 239
+go 1560 -1300
+go 1640 -1040
+use 1664 -1000 1664 -900
+go 1504 -1020
+go 1504 -955 20
+
+# back, dropping off the lift, and through the blue door
+go 1560 -1100
+go 1552 -1270
+go 1440 -1400
+go 1300 -1408
+use 1000 -1408 900 -1408
+go 900 -1400
+
+# the switch that raises the bars, then through them to the red key
+go 700 -1400
+go 560 -1500
+go 576 -1580
+go 800 -1584
+go 1145 -1880
+go 1140 -2050
+go 1050 -2240
+go 930 -2290
+shoot 640 -2304 4
+go 690 -2304
+go 600 -2300
+use 584 -2340 584 -2450
+go 620 -2304 24
+shoot 900 -2280 3
+go 690 -2304
+go 1100 -2250
+go 1200 -2200 30
+go 1360 -2250
+go 1472 -2416
+go 1632 -2416
+go 1728 -2320
+go 1904 -2290
+go 2000 -2400
+go 2000 -2496
+go 1888 -2608
+go 1472 -2608
+go 1344 -2768
+go 864 -2768
+go 672 -2900
+go 672 -2955 20
+
+# through the red door and back to the start
+go 736 -2700
+use 736 -2620 736 -2500
+go 736 -2480
+go 900 -2300
+go 1040 -2208
+go 1104 -1900
+go 960 -1808
+go 752 -1680
+go 560 -1568
+go 560 -1504
+go 700 -1400
+go 920 -1440
+go 1040 -1340
+go 1200 -1150
+go 1200 -880
+go 1325 -690
+go 1300 -560
+go 976 -560
+go 864 -430
+go 992 -400
+go 1160 -200
+use 1180 -160 1300 -160
+
+# the switch of the yellow key, the key, the exit
+go 1300 -160
+go 1480 -200
+go 1620 -20
+go 1740 240
+go 1780 500
+go 2000 700
+use 2210 720 2100 704
+wait below 100
+go 2272 768 20
+go 2176 768
+go 2000 830
+use 1840 910 1840 1000
+go 1840 1000
+use 1840 1200 1840 1300

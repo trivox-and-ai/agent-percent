@@ -1,0 +1,22 @@
+# E1M1, the practice level of ADR-003: the points of the AP-1 proof, written as a route for the lab's pilot, with three
+# corners from the lab's map reader where the pilot's sidestep met a wall.
+level 1
+start -416 256 0
+go 128 256 30
+wait below -100
+go 675 256
+go 800 385
+use 832 475 832 600
+go 832 600
+go 620 1024
+use 590 1024 400 1024
+go 440 1024
+go 300 1250
+go 280 1320 24
+go 256 1424 24
+go 192 1488 24
+go -224 1470
+use -224 1435 -224 1300
+go -224 1340
+go -340 1296
+use -362 1296 -500 1296

@@ -21,7 +21,9 @@ get a commit of their own.
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Commit, push, open the pull request.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
-   describe the change to any of them.
+   describe the change to any of them. When an item can be proven only by a running service, tell the tester it may
+   run one instance of its own while the shared computer can bear it: today by stopping the service and starting it
+   again afterwards, once `show` takes its names from the environment (AP-36) under a name of its own.
 
    Each agent gets a clone of its own in the scratch directory and never learns the path of the real checkout:
 

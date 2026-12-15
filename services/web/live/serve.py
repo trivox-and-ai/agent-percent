@@ -1,0 +1,163 @@
+"""Serves the live page on the loopback address only: the page, the level, the story and the picture, and nothing else.
+
+Viewers from outside come through the VPN's public-address service, which forwards to this address.
+"""
+import json
+import os
+import select
+import socket
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+HERE = Path(__file__).resolve().parent
+RESULTS = HERE.parents[1] / "runner" / "results"
+ADDRESS, PORT = "127.0.0.1", 8018
+OPENING = 400  # events that a page gets when it opens
+# Names the page answers to: this computer, and the public name when it is put on the internet (AGENT_PERCENT_HOST).
+HOSTS = {"127.0.0.1", "localhost", *filter(None, os.environ.get("AGENT_PERCENT_HOST", "").split(","))}
+MOST_VIEWERS = 40  # pictures sent at once: each holds a thread; a setting may lower it, never raise it
+
+
+def viewers(text):
+    """The number of pictures sent at once, from the setting AGENT_PERCENT_VIEWERS: 1 to MOST_VIEWERS, else the most."""
+    return int(text) if text and text.isascii() and text.isdigit() and 1 <= int(text) <= MOST_VIEWERS else MOST_VIEWERS
+
+
+VIEWERS = threading.BoundedSemaphore(viewers(os.environ.get("AGENT_PERCENT_VIEWERS")))
+
+
+def events(path, after):
+    """(events from byte `after` on, where the next ones begin, damaged lines); a new page gets only the last ones.
+
+    A line that is not one whole event is skipped and counted, and so is the rest of a line that `after` points into.
+    """
+    try:
+        with open(path, "rb") as story:
+            size = story.seek(0, 2)
+            after = after if 0 <= after <= size else 0
+            story.seek(max(0, after - 1))
+            data = story.read()
+    except FileNotFoundError:
+        return [], 0, 0
+    if after:  # begin at a line: the byte before `after` must end one
+        cut = data.find(b"\n") + 1
+        data = data[cut:] if cut else b""
+        after += cut - 1 if cut else len(data)
+    whole = data[:data.rfind(b"\n") + 1]
+    found, damaged = [], 0
+    for line in whole.splitlines() if after else whole.splitlines()[-OPENING:]:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            event = None
+        if isinstance(event, dict):
+            found.append(event)
+        else:
+            damaged += 1
+    if damaged:
+        print(f"the story has {damaged} damaged line(s) after byte {after}", file=sys.stderr, flush=True)
+    return found, after + len(whole), damaged
+
+
+class Page(BaseHTTPRequestHandler):
+    results = RESULTS
+    timeout = 10  # seconds a client may stay silent, or not read, before it is let go
+
+    def do_GET(self):
+        # A page of another site that points its name at this computer does not get in.
+        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in HOSTS:
+            return self.send_error(403)
+        address = urlsplit(self.path)
+        if address.path == "/":
+            self.answer((HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif address.path == "/level":
+            path = self.results / "level.json"
+            self.answer(path.read_bytes() if path.exists() else b"null", "application/json")
+        elif address.path == "/story":
+            try:
+                after = int(parse_qs(address.query).get("after", ["0"])[0])
+            except ValueError:
+                return self.send_error(400)
+            found, following, damaged = events(self.results / "story.jsonl", after)
+            self.answer(json.dumps({"now": time.time(), "next": following, "events": found, "damaged": damaged}).encode(),
+                        "application/json")
+        elif address.path == "/picture":
+            self.picture()
+        else:
+            self.send_error(404)
+
+    def answer(self, data, kind):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def picture(self):
+        """The picture as a row of JPEG files that the browser shows one after the other."""
+        viewers = VIEWERS  # the slot goes back where it was taken from
+        if not viewers.acquire(blocking=False):
+            return self.send_error(503, "Too many viewers at once")
+        try:
+            self.stream()
+        finally:
+            viewers.release()
+
+    def stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=next")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        path, last, looked = self.results / "live.jpg", None, 0.0
+        try:
+            while True:
+                if time.time() - looked > 0.2:  # a viewer who left is noticed without waiting for a new picture
+                    looked = time.time()
+                    if self.gone():
+                        return
+                try:
+                    changed = path.stat().st_mtime_ns
+                    if changed != last:
+                        data, last = path.read_bytes(), changed
+                        self.wfile.write(b"--next\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(data))
+                        self.wfile.write(data + b"\r\n")
+                except FileNotFoundError:
+                    pass
+                time.sleep(0.02)
+        except OSError:  # the viewer left, or did not read for `timeout` seconds
+            pass
+
+    def gone(self):
+        """True when the viewer closed the connection; a viewer sends nothing after its request."""
+        if not select.select([self.connection], [], [], 0)[0]:
+            return False
+        try:
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
+    def log_message(self, *_):
+        pass
+
+
+def server(page=Page, port=PORT):
+    return ThreadingHTTPServer((ADDRESS, port), page)
+
+
+def main(arguments):
+    print(f"http://{ADDRESS}:{PORT}", flush=True)
+    try:
+        server().serve_forever()
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

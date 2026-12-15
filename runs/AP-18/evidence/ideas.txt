@@ -1,0 +1,61 @@
+AP-18 evidence: the first run of the operational agent, and the checks
+Written 2026-12-15 by the developer from the Git-ignored results of services/runner/results/
+(ideas.jsonl, best.json) and from a run of the tests on the server. Nothing was played again for this file.
+
+THE RUN
+Level E1M2 of Freedoom, lowest difficulty. Engine dsda-doom 0.29.0+dfsg-1, game data freedoom 0.13.0-2;
+each idea records these versions. One run of 15 ideas, the default limit of `show think`.
+"Left" is the distance in map units from where the attempt ended to the next goal: the blue key first,
+after it the next goal of the route. Numbers before and after the blue key therefore do not compare.
+
+Tokens per idea (all 15): 9486, 10475, 12115, 13353, 12614, 13441, 12392, 17061, 16047, 20607, 20988,
+21588, 17217, 22744, 17317. Total 237445, mean 15830, rising as the list of earlier ideas grows.
+
+ #  better  left before -> after  tries  what the agent tried, in its own words (shortened)
+ 1  yes     2795 -> 2403          8      take the shotgun, head southeast to the blue key, try the switch beside it
+ 2  yes     2403 ->  652          4      slip round the wall corner south of me, take the long loop
+ 3  no       652 ->  706          3      a lamp post blocks the way before the lift: step left around it
+ 4  yes      652 ->  549          3      pass the lamp post on its west side
+ 5  yes      549 ->  141          2      press use on the lift to call it down, ride up
+ 6  yes      141 ->   39          3      stop before the switch, walk up gently, press it
+ 7  no        39 ->  164          2      swing south around the obstacle to the switch
+ 8  yes       39 -> blue key     2      "no lamp or barrel there": press the switch from where I stood
+ 9  no      5072 -> 5802          2      ride the lift down, loop west, go through the door south
+10  no      5072 -> 5802          2      shoot the zombie past the door first
+11  no      5072 -> 5813          2      sidestep toward the zombie past the door
+12  yes     5072 -> 3971          2      "that spot is a dead end": go southwest to the blue door instead
+13  no      3971 -> 4051          2      fight south past the imp and demon, try the switch near the red door
+14  yes     3971 -> 3837          2      pass north of the barrel, head west, then turn south
+15  no      3837 -> 3859          2      treat the block as a wall corner and slip past southeast
+
+Each idea also carries its question, its reason, the route that was played, where and why the attempt ended,
+and one sentence of what was learned. Example, idea 4:
+  question: What exactly stands around me before the lift, and is there a clear way past it?
+  reason:   My sidestep to the other side hit something, but the side toward the green armour looks open.
+  result:   order 21 (go) not done, 549 units left.
+  lesson:   Passing west of the lamp post worked, but the lift stopped me; I never called it down.
+
+WHAT GOT FURTHER THAN BEFORE
+- Before the first idea, the best attempt kept so far ended 2795 units short of the blue key.
+- Idea 8 picked up the blue key at 26.46 s of game time, the first key in this run.
+  Ideas 2 to 8 built on each other: the corner, the lamp post, the lift, the switch.
+- Idea 12 went through the blue door with every order of its route done.
+- No attempt left the level, so no attempt has a time by the rule of ADR-003. The best attempt so far
+  (best.json) is idea 14's: 52 of 65 orders done, blue key at 26.46 s, ended 3837 units from the next goal.
+- Nobody died in any attempt. 9 of 15 ideas were better than the best before them.
+
+LOAD (show status, read once on 2026-12-15 while the lab replayed the best attempt and the agent rested)
+  lab: processor 85.76%, memory 201 MiB of a 1 GiB limit
+
+CHECKS (run on the server on 2026-12-15, on the build commit)
+  python3 services/runner/test_show.py                                       Ran 12 tests, OK
+  python3 -m unittest discover -s tools/tests -p test_usage_guard.py          Ran 16 tests, OK
+  python3 tools/board.py --self-test                                         Ran 26 tests, OK
+  python3 tools/board.py validate                                            board is valid: 26 tickets
+  python3 tools/board.py export                                              exit 0
+  python3 tools/check_private.py --self-test                                 Ran 29 tests, FAILED (errors=1):
+      test_the_data_hook_denies_when_it_takes_too_long timed out after 10 s. Twice in a row, while the lab
+      used most of a processor. This branch does not change check_private.py or its tests.
+
+THE STILL
+still.jpg is one frame of the virtual screen, copied from the live picture: the game only, with its status bar.

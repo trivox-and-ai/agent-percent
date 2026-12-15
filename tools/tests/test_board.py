@@ -140,6 +140,19 @@ class BoardTest(unittest.TestCase):
         self.assertNotIn("board/backlog/001-AP-1.md", self.files())
         self.assertIn("status: todo\n", self.files()["board/todo/001-AP-1.md"])
 
+    def test_a_ticket_is_cancelled_only_with_a_reason_and_when_nothing_waits_for_it(self):
+        self.new()
+        self.new("Second", "--blocked-by", "AP-1")
+        self.refused("reason", "move", "AP-1", "cancelled")
+        for name in ("backlog/001-AP-1.md", "backlog/002-AP-2.md"):
+            path = self.root / "board" / name
+            path.write_text(path.read_text() + "\n## Comments\n\n- 2026-12-14, pm: Cancelled: the aim changed.\n")
+        self.refused("AP-2", "move", "AP-1", "cancelled")
+        self.ok("move", "AP-2", "cancelled")  # blocked itself, which does not matter any more
+        self.ok("move", "AP-1", "cancelled")
+        self.assertIn("status: cancelled\n", self.files()["board/cancelled/002-AP-1.md"])
+        self.ok("validate")
+
     def test_move_refuses_while_a_blocking_ticket_is_open(self):
         self.new()
         self.new("Second", "--blocked-by", "AP-1")

@@ -40,3 +40,13 @@ The maintainer's first working session, held before `/admin` exists.
   first game is Freedoom (AP-1).
 - **Decided:** the foreman (AP-8) is postponed. `/admin` (AP-7) waits for it and is defined then: until agents run by
   themselves, this session is the admin dialogue.
+- **Corrected:** the product is the platform that streams how speedruns are searched for and invented, not the runs. AP-18
+  ignored that and is rewritten (`docs/decisions/2026-12-14-the-show-is-the-search.md`).
+- **Direction given:** the way the development agent searched for a route through E1M2 is what the stream should show. It
+  is written down as the model for the operational agent: `runs/AP-18/reference-episode.md`.
+- **Rule added:** feedback never stops the work; a `pm` agent reranks, comments, rewrites or cancels tickets and picks the
+  next one meanwhile (`RULES.md` §3, `.claude/agents/pm.md`). Reason: the session stopped after every correction.
+- **Direction given:** a frontend that runs locally, so that the maintainer can judge the show as a viewer. It is the screen
+  of AP-18.
+- **Decided:** the operational agent keeps thinking through the command line tool on the maintainer's subscription, as built
+  in AP-18. It stops at the usage limit of AP-17.
