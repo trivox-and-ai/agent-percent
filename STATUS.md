@@ -53,4 +53,7 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 
 - First game: Freedoom, level E1M2 on the lowest difficulty; the time to reach is 55.49 s (ADR-003).
 - GitHub account: `trivox-and-ai`.
+- The public show runs only from its own checkout of `main`, `~/show/agent-percent`, brought to a newer `main` by
+  `infra/prod-server/show-checkout` (AP-41). Until the cutover in `infra/prod-server/README.md` is done, the user
+  service still starts it from the development checkout.
 - Ticket keys: `AP-n`, next free number in `board/README.md`.
