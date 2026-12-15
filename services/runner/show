@@ -1,13 +1,14 @@
 #!/bin/sh
 # The show on this computer: the lab in its container, the page, and the agent that thinks.
 #
-#   show start [ideas]   start everything; the agent stops after so many ideas (15)
+#   show start           start the game and the page; they show the best attempt so far
+#   show think [ideas]   the agent thinks in this terminal, so many ideas (15); it rests when the terminal goes away
 #   show open            open the page in the browser
 #   show status          what is running, and the load of the lab
 #   show stop            stop everything that start began; results stay
 #   show forget          stop, and put the results away, so that the agent begins from nothing
 #
-# A person starts the agent and watches: it thinks on that person's own login.
+# The agent thinks on the login of the person in the terminal, and only while that person is connected.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 results="$here/results"
@@ -37,9 +38,15 @@ start)
     mkdir -p "$results"
     stop
     docker build --quiet --tag "$name" "$here/lab" >/dev/null
+    # Rootless Docker maps root in the container to the user who runs it; ordinary Docker needs the user named.
+    case "$(docker info --format '{{.SecurityOptions}}')" in
+    *rootless*) who= ;;
+    *) who="--user=$(id -u):$(id -g)" ;;
+    esac
+    # shellcheck disable=SC2086
     docker run --detach --name "$name" --hostname lab --network none --cap-drop ALL \
-        --security-opt no-new-privileges --memory 4g --pids-limit 400 --read-only --tmpfs /tmp \
-        --user "$(id -u):$(id -g)" --volume "$results:/results" "$name" >/dev/null
+        --security-opt no-new-privileges --memory "${LAB_MEMORY:-4g}" --cpus "${LAB_CPUS:-0}" --pids-limit 400 \
+        --read-only --tmpfs /tmp $who --volume "$results:/results" "$name" >/dev/null
     setsid nohup python3 "$here/../web/live/serve.py" >/dev/null 2>"$results/page.log" &
     echo $! > "$results/page.pid"
     tries=0
@@ -48,9 +55,15 @@ start)
         [ "$tries" -lt 60 ] || { echo "the lab does not start"; exit 1; }
         sleep 1
     done
-    setsid nohup python3 "$here/agent/agent.py" --ideas "${2:-15}" >"$results/agent.log" 2>&1 &
-    echo $! > "$results/agent.pid"
+    python3 "$here/agent/agent.py" --ideas 0 >"$results/agent.log" 2>&1
     echo "The show is on: $page"
+    ;;
+think)
+    [ -f "$results/level.json" ] || { echo "the show is not on: show start"; exit 1; }
+    stop_process agent agent/agent.py
+    echo $$ > "$results/agent.pid"
+    echo "The agent thinks while this terminal is open. Ctrl-C or closing it lets the agent rest."
+    exec python3 "$here/agent/agent.py" --ideas "${2:-15}" 2>>"$results/agent.log"
     ;;
 open)
     xdg-open "$page"
@@ -78,7 +91,7 @@ forget)
     echo "stopped, and the results are put away"
     ;;
 *)
-    sed -n '2,11s/^# \{0,1\}//p' "$0"
+    sed -n '2,12s/^# \{0,1\}//p' "$0"
     exit 1
     ;;
 esac

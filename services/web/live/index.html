@@ -121,6 +121,7 @@ const ending = e => e.time ? `Finished in ${e.time.toFixed(2)} s` : e.died ? "De
 
 function take(e) {
   const idea = ideas[ideas.length - 1];
+  if (e.kind === "start" && e.thinking === false) return;
   if (e.kind === "start") {  // an idea that a stop cut off was never tried to its end
     ideas = ideas.filter(i => i.outcome).slice(0, e.ideas); past();
     say("Getting ready", "The agent plays its best attempt so far.");
@@ -147,7 +148,15 @@ function take(e) {
     at("label").textContent = e.again ? "Replay of the last attempt" : ideas.length ? `Trying idea ${ideas.length}` : "Best attempt so far";
   }
   if (e.kind === "stopped") { at("label").textContent = "Picture paused: " + e.why; film = null; }
-  if (e.kind === "rest") say("Pause", e.text, "The picture shows the last attempt.");
+  if (e.kind === "rest") {
+    const [kind, text] = {
+      away: ["Resting", "Resting, and waiting for a human decision."],
+      done: ["Resting", "Out of ideas for today. Waiting for a human decision."],
+      tokens: ["Waiting", "Waiting for some tokens."],
+    }[e.why] || ["Pause", "Something went wrong, and the agent stopped."];
+    say(kind, text, "It thinks only while the maintainer is around. Meanwhile: the best attempt so far.");
+    at("label").textContent = "Best attempt so far";
+  }
 }
 let last = null;
 

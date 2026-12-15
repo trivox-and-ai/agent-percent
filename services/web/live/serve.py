@@ -1,6 +1,8 @@
 """Serves the live page on this computer only: the page, the level, the story and the picture, and nothing else."""
 import json
+import os
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +12,9 @@ HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "runner" / "results"
 ADDRESS, PORT = "127.0.0.1", 8018
 OPENING = 400  # events that a page gets when it opens
+# Names the page answers to: this computer, and the public name when it is put on the internet (AGENT_PERCENT_HOST).
+HOSTS = {"127.0.0.1", "localhost", *filter(None, os.environ.get("AGENT_PERCENT_HOST", "").split(","))}
+VIEWERS = threading.BoundedSemaphore(int(os.environ.get("AGENT_PERCENT_VIEWERS", "40")))  # pictures sent at once
 
 
 def events(path, after):
@@ -32,7 +37,7 @@ class Page(BaseHTTPRequestHandler):
 
     def do_GET(self):
         # A page of another site that points its name at this computer does not get in.
-        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
+        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in HOSTS:
             return self.send_error(403)
         address = urlsplit(self.path)
         if address.path == "/":
@@ -64,6 +69,14 @@ class Page(BaseHTTPRequestHandler):
 
     def picture(self):
         """The picture as a row of JPEG files that the browser shows one after the other."""
+        if not VIEWERS.acquire(blocking=False):
+            return self.send_error(503, "Too many viewers at once")
+        try:
+            self.stream()
+        finally:
+            VIEWERS.release()
+
+    def stream(self):
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=next")
         self.send_header("Cache-Control", "no-store")

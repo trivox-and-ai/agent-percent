@@ -97,6 +97,16 @@ class Server(unittest.TestCase):
         self.assertEqual(self.get("/")[0], 200)
         self.assertEqual(self.get("/", "example.org")[0], 403)
 
+    def test_the_public_name_only_when_it_is_set(self):
+        self.assertEqual(self.get("/", "agent-percent.example.net")[0], 403)
+        with mock.patch.object(serve, "HOSTS", serve.HOSTS | {"agent-percent.example.net"}):
+            self.assertEqual(self.get("/", "agent-percent.example.net")[0], 200)
+
+    def test_too_many_viewers_are_turned_away(self):
+        with mock.patch.object(serve, "VIEWERS", serve.threading.BoundedSemaphore(1)):
+            serve.VIEWERS.acquire()
+            self.assertEqual(self.get("/picture")[0], 503)
+
     def test_no_other_file(self):
         for path in ("/agent.log", "/../agent.log", "/story/../agent.log", "/%2e%2e/agent.log", "/serve.py", "/../serve.py"):
             status, text = self.get(path)

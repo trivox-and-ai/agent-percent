@@ -1,13 +1,14 @@
 """The operational agent: asks a question about what it sees, looks it up, has an idea, tries it and says what it learned.
 
-It thinks with a headless session without tools in an empty folder, on the login of whoever started it. A person
-starts it from a console and watches. The answers are data: only known orders with numbers reach the lab, and every
+It thinks with a headless session without tools in an empty folder, on the login of whoever started it. It thinks
+only while the maintainer is connected: it runs in the maintainer's terminal and stops when that terminal goes away. The answers are data: only known orders with numbers reach the lab, and every
 text goes through the scan for private data before the page can show it. Before each thought the usage guard is asked.
 """
 import argparse
 import getpass
 import json
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -64,7 +65,15 @@ things in the game (the lift, the blue door, two imps), no coordinates, no order
 
 
 class Stop(Exception):
-    """The agent has to stop; the text is for the page."""
+    """The agent has to stop; the text is for the page, `why` says which kind of pause it is."""
+
+    def __init__(self, text, why="fault"):
+        super().__init__(text)
+        self.why = why
+
+
+def away(*_):
+    raise Stop("The maintainer left.", "away")
 
 
 def usage_left():
@@ -72,7 +81,7 @@ def usage_left():
     guard = subprocess.run([sys.executable, str(ROOT / ".claude" / "hooks" / "usage_guard.py")], input="{}", text=True,
                            capture_output=True, timeout=120)
     if guard.returncode:
-        raise Stop("The agent rests: its budget for now is used up.")
+        raise Stop("Its share of tokens for now is used up.", "tokens")
 
 
 def unsafe(prompt):
@@ -221,9 +230,11 @@ class Agent:
     def run(self, limit):
         kept = self.results / "best.json"
         start = json.loads(kept.read_text())["route"] if kept.exists() else FIRST_ROUTE
-        self.tell("start", ideas=len(self.ideas))
+        self.tell("start", ideas=len(self.ideas), thinking=bool(limit))
         if "error" in self.fly(start):
             raise Stop("The agent stops: the game does not start.")
+        if not limit:  # only the best attempt, again and again
+            raise Stop("Nobody is connected.", "away")
         for _ in range(limit):
             question, found, spent = self.wonder()
             answer, route, changed, tokens = self.invent(question, found)
@@ -243,23 +254,27 @@ class Agent:
                     kept.write_text(json.dumps(result))
             self.ideas.append(idea)
             self.save()
-        raise Stop("The agent takes a break: that was the last idea of this session.")
+        raise Stop("That was the last idea of this session.", "done")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ideas", type=int, default=15, help="stop after so many ideas (default 15)")
+    parser.add_argument("--ideas", type=int, default=15, help="stop after so many ideas (default 15); 0 only shows the best")
     agent = None
+    for name in ("SIGHUP", "SIGTERM"):  # the terminal is closed, or the connection is lost
+        signal.signal(getattr(signal, name), away)
     try:
         arguments = parser.parse_args()
         agent = Agent(RESULTS)
         agent.run(arguments.ideas)
-    except Stop as stop:
-        agent.tell("rest", text=str(stop))
-        print(stop)
+    except (Stop, KeyboardInterrupt) as stop:
+        why = getattr(stop, "why", "away")
+        if agent:
+            agent.tell("rest", why=why, text=str(stop) or "The maintainer left.")
+        print(str(stop) or "stopped")
     except Exception as error:
         if agent:
-            agent.tell("rest", text="The agent stopped because of a fault in its program.")
+            agent.tell("rest", why="fault", text="The agent stopped because of a fault in its program.")
         raise error
 
 
