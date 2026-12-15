@@ -1,0 +1,97 @@
+#!/bin/sh
+# Brings the show's own checkout to a commit of main and installs the show's user service (AP-41): the one written
+# step until AP-24 gives the deploy command. Nothing is copied by hand; see infra/prod-server/README.md.
+#
+#   show-checkout            the newest main
+#   show-checkout <commit>   an older commit of main, to roll back
+#
+# First run: clones the public repository over https, with no credential, to ~/show/agent-percent (SHOW_CHECKOUT),
+# marks it as the show's (agent-percent.checkout=show), puts it at the commit and builds the lab's image there. It does
+# not touch the running service: the cutover in the README copies the results and then runs this a second time.
+# Later runs: refuse a clone that is not the show's, is a worktree or has local changes; fetch main; refuse a commit
+# that is not on main; build the lab's image while the old show still runs; then stop the service, install its unit
+# when it changed (the old one is kept beside it), put the clone at the commit and start the service. A refusal
+# changes nothing in the clone, the unit or the service. It never prints the show's environment file.
+set -eu
+checkout="${SHOW_CHECKOUT:-$HOME/show/agent-percent}"
+repository="${SHOW_REPOSITORY:-https://github.com/trivox-and-ai/agent-percent.git}"
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+service=agent-percent-show
+unit="infra/prod-server/$service.service"
+target="${1:-origin/main}"
+
+refuse() {
+    echo "refused: $1" >&2
+    exit 2
+}
+
+build_lab() {  # $1: the lab's folder; the same image name and build as `show start`, so its start finds it built
+    docker build --quiet --tag agent-percent-lab "$1" >/dev/null
+}
+
+case "$repository" in
+*@*) refuse "the repository address carries a name or a credential; the show's clone reads the public repository with none" ;;
+esac
+
+if [ ! -e "$checkout" ]; then
+    mkdir -p "$(dirname "$checkout")"
+    new="$checkout.new"
+    rm -rf "$new"
+    git clone --quiet --no-checkout "$repository" "$new"
+    commit=$(git -C "$new" rev-parse --verify --quiet "$target^{commit}") \
+        || { rm -rf "$new"; refuse "no such commit: $target"; }
+    git -C "$new" merge-base --is-ancestor "$commit" origin/main \
+        || { rm -rf "$new"; refuse "$target is not a commit of main"; }
+    git -C "$new" config agent-percent.checkout show
+    git -C "$new" checkout --quiet --detach "$commit"
+    mv "$new" "$checkout"
+    build_lab "$checkout/services/runner/lab"
+    echo "The show's checkout is at $(git -C "$checkout" rev-parse --short HEAD) on main, in $checkout."
+    echo "The service is not touched; the cutover in infra/prod-server/README.md moves it here."
+    exit 0
+fi
+
+[ "$(git -C "$checkout" config --local --get agent-percent.checkout 2>/dev/null || true)" = show ] \
+    || refuse "$checkout is not the show's checkout: it has no mark agent-percent.checkout=show"
+[ "$(cd "$checkout" && git rev-parse --path-format=absolute --git-dir)" = \
+    "$(cd "$checkout" && git rev-parse --path-format=absolute --git-common-dir)" ] \
+    || refuse "$checkout is a worktree, not the show's own clone"
+[ -z "$(git -C "$checkout" status --porcelain)" ] \
+    || refuse "the show's checkout has local changes, and nothing was changed: git -C $checkout status"
+git -C "$checkout" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
+commit=$(git -C "$checkout" rev-parse --verify --quiet "$target^{commit}") || refuse "no such commit: $target"
+git -C "$checkout" merge-base --is-ancestor "$commit" origin/main || refuse "$target is not a commit of main"
+short=$(git -C "$checkout" rev-parse --short "$commit")
+before=$(git -C "$checkout" rev-parse --short HEAD)
+
+staged=$(mktemp -d)
+trap 'rm -rf "$staged"' EXIT
+git -C "$checkout" show "$commit:$unit" > "$staged/unit" 2>/dev/null \
+    || refuse "$target has no $unit: it is older than the show's own checkout (AP-41)"
+if [ "$commit" = "$(git -C "$checkout" rev-parse HEAD)" ] && cmp -s "$staged/unit" "$units/$service.service"; then
+    echo "The show's checkout is already at $short on main, with its unit installed; nothing to do."
+    exit 0
+fi
+
+# The new lab's image is built while the old show still runs, so that the page is down only for a stop and a start.
+mkdir "$staged/lab"
+git -C "$checkout" archive "$commit:services/runner/lab" | tar -x -C "$staged/lab"
+build_lab "$staged/lab"
+
+# Stopped with the unit that started it, so that its own `show stop` ends its own page.
+systemctl --user stop "$service"
+if ! cmp -s "$staged/unit" "$units/$service.service"; then
+    mkdir -p "$units"
+    if [ -f "$units/$service.service" ]; then
+        cp -p "$units/$service.service" "$units/$service.service.before-$(date +%Y%m%d-%H%M%S)"
+    fi
+    cp "$staged/unit" "$units/$service.service"
+    systemctl --user daemon-reload
+    systemctl --user enable --quiet "$service"
+fi
+git -C "$checkout" checkout --quiet --detach "$commit"
+if ! systemctl --user start "$service"; then
+    echo "The show did not start at $short (journalctl --user -u $service); back to the commit before: $0 $before" >&2
+    exit 1
+fi
+echo "The show runs from $checkout at $short on main (before: $before)."
