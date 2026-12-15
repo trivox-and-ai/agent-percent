@@ -1,0 +1,65 @@
+AP-18: a live run of the speedrun agent, approved by the maintainer in the admin dialogue ("3-idea"),
+2026-12-15, while the maintainer was connected. Evidence only; no verdict.
+
+Commands (from the repository root)
+  services/runner/show think 3            run in the background, 14:50:45 UTC; ended by itself 631 s later
+  (headless Chrome, 1280x800, every ~30 s) screenshots of the page at its local address
+  services/runner/show stop                -> "stopped"; page refused connections, no lab container left
+  LAB_CPUS=1 LAB_MEMORY=1g services/runner/show start
+                                           -> "The show is on: <page address>" after 101 s
+  systemctl --user is-active agent-percent-show -> active
+  page with the local host name -> 200; with a foreign host name -> 403
+  services/runner/show status              -> page running, agent not running, lab running (one core, 1 GiB)
+
+Ideas
+  asked for: 3
+  named: 1 (idea 16); tried to the end by the agent: 0; kept in ideas.jsonl: 0 (still 15 lines)
+  What happened, in order (seconds from start):
+    3     start; the lab replays the best route (attempt: blue key at 26.46 s, not better)
+    99    thinking: what the last attempt taught
+    145   lesson written
+    149   question asked; the map looked up 3 times (once at 149, twice at 222)
+    231   idea 16 with its reason shown on the page (screenshot 3)
+    234   the lab's player of films fails: "the picture stands still (CalledProcessError)"
+    537   the same again
+    631   the agent gives up waiting: "The agent stops: the game does not answer."
+          (it waits 400 s for the lab); the page shows "Pause: Something went wrong, and the agent stopped."
+          (screenshot 4); story event rest, why "fault"
+  The lab answered the abandoned order about 700 s after it was given (at 928 s): 2 tries,
+  died, 3197 units left, marked "better" by the lab. The agent was gone, so best.json was not changed.
+  The two other ideas were not run: with the lab needing about 700 s against a 400 s wait on this
+  loaded computer (load average 9 to 15 on 2 processors), they would have failed the same way.
+
+Tokens per idea
+  idea 16: not recorded. The tokens of an idea are written only when the idea is saved, and an idea
+  given up on is not saved. The run made at least two model calls (lesson and question; idea).
+
+Best result
+  before: not finished; blue key at 26.5 s; 3837 units left (best.json, attempt 58)
+  after:  the same (best.json unchanged; 3837 units left)
+
+Story events (services/runner/results/story.jsonl), by kind
+  before the run, all time: film 216, look 49, thinking 37, searching 25, attempt 23, question 19,
+                            lesson 18, idea 17, stopped 15, start 8, rest 5 (432 lines)
+  during the run (0-631 s): film 12, look 3, thinking 2, stopped 2, start 1, attempt 1, lesson 1,
+                            question 1, idea 1, rest 1
+  after the agent left, the lab finishing its order: film 7, stopped 1 (OSError), searching 1, attempt 1
+  after show stop / show start: start 1, attempt 1, rest 1 (why "away"), film 1
+  No "searching" event came while the agent waited: the search had not begun reporting.
+
+Seen on the page, for the tester to weigh
+  - After the restart the page shows "Trying idea 16" over the replay and lists the lab's late
+    answer under idea 16 as "Further than ever", though the agent never read that result and
+    best.json did not change.
+  - The list shows three entries numbered 16: earlier runs that stopped before saving an idea
+    reused the number.
+  - The heading count says 16 ideas while ideas.jsonl holds 15.
+  - The systemd user service starts the show with "show start" without LAB_CPUS or LAB_MEMORY,
+    so after a reboot the lab would run without the one-core limit it has now.
+
+Screenshots (headless, page only)
+  1-attempt-ended-at-start.png    the replay of the best attempt, "Stuck here", lessons in the list
+  2-agent-wonders-and-looks.png   "I wonder": the question, "Searching the map for a way", the place
+                                  looked at marked on the map
+  3-idea-and-reason.png           idea 16 and its reason while a film plays
+  4-fault-pause.png               the pause after the fault, the best attempt replayed meanwhile
