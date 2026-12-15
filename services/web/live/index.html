@@ -159,7 +159,7 @@ function take(e) {
   if (e.kind === "film") {
     if (e.id !== lastFilm && last && e.path.length) { ends.push({ spot: e.path[e.path.length - 1], died: last.died }); ways.push(e.path); ways = ways.slice(-25); }
     lastFilm = e.id; film = { ...e, outcome: last };
-    at("label").textContent = e.again ? "Replay of the last attempt" : trying ? `Trying idea ${trying}` : "Best attempt so far";
+    at("label").textContent = e.best ? "Best attempt so far" : e.again ? "Replay of the last attempt" : trying ? `Trying idea ${trying}` : "Best attempt so far";
   }
   if (e.kind === "stopped") { at("label").textContent = "Picture paused: " + e.why; film = null; }
   if (e.kind === "rest") {
