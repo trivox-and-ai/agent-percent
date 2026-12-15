@@ -3,7 +3,7 @@
 #
 #   show start           start the game and the page; they show the best attempt so far
 #   show think [ideas]   the agent thinks in this terminal, so many ideas (15); it rests when the terminal goes away
-#   show open            open the page in the browser
+#   show open            print the address at which a viewer opens the page, and hand it to a browser if there is one
 #   show status          what is running, and the load of the lab
 #   show stop            stop everything that start began; results stay
 #   show forget          stop, and put the results away, so that the agent begins from nothing
@@ -16,6 +16,21 @@ here=$(cd "$(dirname "$0")" && pwd)
 results="$here/results"
 page="http://127.0.0.1:8018"
 name=agent-percent-lab
+
+address() {  # the public name the page answers to (the first in AGENT_PERCENT_HOST), else this computer's address
+    # The VPN's public-address service serves https only and forwards to the local address.
+    # Split on commas as serve.py does, skipping empty names.
+    names=${AGENT_PERCENT_HOST-}
+    while [ -n "$names" ]; do
+        host=${names%%,*}
+        if [ -n "$host" ]; then
+            echo "https://$host"
+            return
+        fi
+        case "$names" in *,*) names=${names#*,} ;; *) names= ;; esac
+    done
+    echo "$page"
+}
 
 refuse() {
     echo "$1" >&2
@@ -92,7 +107,7 @@ start)
         sleep 1
     done
     python3 "$here/agent/agent.py" --ideas 0 >"$results/agent.log" 2>&1
-    echo "The show is on: $page"
+    echo "The show is on: $(address)"
     ;;
 think)
     [ -f "$results/level.json" ] || { echo "the show is not on: show start"; exit 1; }
@@ -102,7 +117,11 @@ think)
     exec python3 "$here/agent/agent.py" --ideas "${2:-15}" 2>>"$results/agent.log"
     ;;
 open)
-    xdg-open "$page"
+    address
+    # A browser only where there is a screen for it; a server without a desktop just prints the address.
+    if [ -n "${DISPLAY-}${WAYLAND_DISPLAY-}" ] && command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$(address)" >/dev/null 2>&1 || true
+    fi
     ;;
 status)
     for part in page agent; do

@@ -387,6 +387,27 @@ class Waiting(unittest.TestCase):
         self.assertTrue((results / "in" / "1.withdrawn").exists())
 
 
+class Address(unittest.TestCase):
+    """`show open` prints the address a viewer opens, and works on a server without a desktop."""
+
+    def open(self, host=None):
+        env = {k: v for k, v in os.environ.items() if k not in ("AGENT_PERCENT_HOST", "DISPLAY", "WAYLAND_DISPLAY")}
+        if host is not None:
+            env["AGENT_PERCENT_HOST"] = host
+        return subprocess.run(["sh", str(HERE / "show"), "open"], env=env, capture_output=True, text=True, timeout=30)
+
+    def test_the_local_address_without_a_public_name(self):
+        for host in (None, ""):
+            done = self.open(host)
+            self.assertEqual((done.returncode, done.stdout.strip()), (0, "http://127.0.0.1:8018"), repr(host))
+
+    def test_the_first_public_name_over_https(self):
+        for host in ("agent-percent.example.net", "agent-percent.example.net,other.example.net",
+                     ",agent-percent.example.net"):
+            done = self.open(host)
+            self.assertEqual((done.returncode, done.stdout.strip()), (0, "https://agent-percent.example.net"), host)
+
+
 class Lab(unittest.TestCase):
     """The lab keeps to its own bounds, and an order that nobody waits for any more is not shown as a result."""
 
