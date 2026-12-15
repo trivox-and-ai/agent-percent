@@ -304,7 +304,8 @@ class Measuring(Case):
         self.assertEqual(first["parts"]["images"], 1_718_000_000)
 
     def test_no_model_is_called(self):
-        code = "\n".join(path.read_text() for path in HERE.glob("*.py") if path.name != "test_monitor.py")
+        checks = {"test_monitor.py", "seen_to_fail.py"}  # these two name a model client on purpose
+        code = "\n".join(path.read_text() for path in HERE.glob("*.py") if path.name not in checks)
         self.assertNotRegex(code, r"(?i)import\s+(anthropic|openai)|api\.anthropic|/v1/messages|claude\s+-p")
 
     def test_costly_probes_run_every_fifteen_minutes_only(self):
