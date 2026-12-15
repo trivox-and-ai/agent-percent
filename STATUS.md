@@ -12,7 +12,8 @@ yet). Since 2026-12-15 the project, its development sessions and the page run on
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
-**Next:** finish and merge AP-18, then the backlog in rank: the load of a resting show (AP-22), the maintainer's
+**Next:** finish and merge AP-18, then the backlog in rank: the load of a resting show (AP-22), a monitor that warns
+before the shared server's disk or memory runs out and cleans up the project's own files (AP-40), the maintainer's
 fixes to the page (AP-21), the development system's state on the page (AP-25). After that product and support take
 turns, and an obvious bug goes before both: the server deploys from `main` (AP-24), the page gets three screens, the
 live search first, the Agentic Lab and a CV placeholder (AP-27), the server is set up by script (AP-23), the Agentic
@@ -40,6 +41,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       Agentic Lab (AP-38). Merging each ticket to `main` stays as it is.
 - [ ] Ideas from published guides, demo files and videos of runs (AP-39): priority to be estimated by AP-29 and AP-30;
       the terms of each source kind are read before use, and a doubt goes to the maintainer as a request.
+- [ ] The shared server's disk was 84 % used on 2026-12-15, up from 78 % the same morning: a resource monitor with
+      alarms and a clean-up of the project's own files (AP-40, ranked second). Whether alarms are also pushed to the
+      maintainer's devices, and by which channel: `admin/requests/2026-12-15-alarm-push-channel.md`.
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.

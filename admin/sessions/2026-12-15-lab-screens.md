@@ -44,3 +44,12 @@ last_updated: 2026-12-15
   the source of an idea. The maintainer's words: "where to get ideas? I think agent may want to analyse 3rd barty guides
   and/or speedruns to try to repeat them". P3 and last in the backlog until AP-29 and AP-30 score it ("prio to be
   estimated"). Comments on AP-20 and AP-29. Record: `runs/AP-39/01-pm.md`.
+- **Opened:** AP-40, a resource monitor for the shared server, by script and cheap: disk free and the project's own use
+  by part, memory, load, the lab's processor, the show and the page answering; a warning and a critical level for the
+  disk, and at critical the project stops writing films and images and cleans what it owns and may delete, never the
+  other project's files and never published content; alarms at the start of the admin session, as a line on the page
+  and as a request; a small capped history. The maintainer's words: "tech dept task: monitoring of resources and
+  notifications/alarms (especially about free storage space)". P1, ranked second after AP-22 because the disk went from
+  78 % to 84 % used in one day. Comments on AP-4, AP-22, AP-23, AP-24, AP-25, AP-26, AP-32. Record: `runs/AP-40/01-pm.md`.
+- **Waiting for the maintainer:** whether alarms are also pushed to their devices, and by which channel,
+  `admin/requests/2026-12-15-alarm-push-channel.md`.
