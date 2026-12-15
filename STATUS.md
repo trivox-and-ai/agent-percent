@@ -2,26 +2,26 @@
 title: Agent% status
 status: active
 owner: the maintainer
-last_updated: 2026-12-14
+last_updated: 2026-12-15
 ---
 
 # Status
 
-**Phase: scaffold.** The repository layout, the always-on rules and the seed backlog exist. The board tool
-(AP-2) and the review, test and retro agents (AP-11, AP-13) are written. No service is written, only a proof that a script can
-play the first game, and no server is rented. The
-repository is public on GitHub.
+**Phase: first prototype.** An agent invents a speedrun of Freedoom E1M2 and a page shows it live (AP-18, not merged
+yet). Since 2026-12-15 the project, its development sessions and the page run on a small shared server, reached only
+through the maintainer's VPN; the page is public there but not announced
+(`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
-**Next:** a first working prototype: the game is chosen (AP-1, ADR-003); now a script speedruns it on a screen
-that can be watched (AP-18). After that product and support take turns, and an obvious bug goes before both. The order is the rank
+**Next:** finish and merge AP-18, then the backlog in rank: the load of a resting show (AP-22), the maintainer's
+fixes to the page (AP-21), the development system's state on the page (AP-25). After that product and support take turns, and an obvious bug goes before both. The order is the rank
 of the tickets in `board/backlog/`.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
 
 ## Open items
 
-- [ ] Stack and hosting of the two spaces, development and operations (AP-4, ADR-002). The maintainer will
-      provide a small rented server; its size is not known yet.
+- [ ] Stack and hosting of the two spaces (AP-4, ADR-002). The first server is in use, shared with another project
+      until it moves out; set it up by script (AP-23) and deploy from `main` (AP-24).
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
 - [ ] An account on a streaming platform: the maintainer's action, after AP-1 and AP-4. Videos are hosted on the
