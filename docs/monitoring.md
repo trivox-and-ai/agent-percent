@@ -1,0 +1,87 @@
+---
+title: The resource monitor of the server
+status: active
+owner: the developer
+last_updated: 2026-12-15
+---
+
+# The resource monitor of the server
+
+The project runs on a small server that it shares with another project (`docs/decisions/2026-12-15-the-first-server.md`).
+A script watches the disk, the memory, the load, the game and the page, warns before something runs out, holds large
+writes and cleans up what the project owns. It calls no model. Code: `infra/monitor/monitor.py`; every level is in
+`infra/monitor/thresholds.toml`; install steps: `infra/monitor/README.md`. Ticket: AP-40.
+
+## What is measured, and how often
+
+A user timer starts one round every minute, at low processor and disk priority, as the project's user without
+administrator rights.
+
+| Every minute | Every 15 minutes |
+|---|---|
+| free space on each filesystem the project writes to (the main disk and the agents' scratch space) | the project's own disk use by part: container images and build cache (as the container tool counts them), checkouts, results, run records, films, agents' scratch |
+| available memory | |
+| the 15-minute load average | |
+| the game container's processor and memory use, read from its control-group files | |
+| whether the show is meant to be on, and whether the page answers | |
+| the monitor's own processor time, and that of the container daemon while it is asked | |
+
+Of the other project nothing is read but the totals every user of the server sees (free space, memory, load). `du`
+runs only on the project's own folders, and a folder reached through a link is not walked.
+
+## The levels, and what happens at each
+
+| What | Warning | Critical | What the project does |
+|---|---|---|---|
+| main disk | 85 % used, or the pace of the last six hours reaches critical within a day | 92 % used, or less than 3 GB free | at critical: holds image builds, pulls and new films; cleans up (below); a person when that is not enough |
+| scratch space (about 2 GB) | 85 % used, or the pace as above | 92 % used (no absolute level: the space is too small for it) | cleans up old scratch; holds nothing |
+| memory | below 10 % available in five readings in a row | | a person, when the game uses less than half of what is in use |
+| load | 15-minute average above 8 | | a person, when the game causes less than half of it |
+| the game, while the agent rests | above 25 % of one core over ten minutes | | watched (AP-22 keeps it low) |
+| the page | | no answer to two checks in a row while the show is meant to be on | restarts the show once; a second failure within an hour goes to a person |
+
+An alarm says what was measured, the level, since when and what is done. It clears by itself when the value is back
+below the warning level, and the clearing is recorded. A show stopped on purpose is "show off", not an alarm.
+
+### At disk critical
+
+1. **Hold.** The monitor writes a hold marker. `monitor.py allows-build` then refuses, so no image is built or pulled,
+   and the game's film writer records no new film (both hooks come with AP-22 and AP-41). The hold ends when the disk
+   is below its warning level.
+2. **Clean up what the project owns**, regenerable things first and the oldest first within each kind, until the disk
+   is 1 GB below critical: dangling container images; the build cache older than a day; the agents' scratch folders
+   whose newest file is older than a day; last, films that are not published. Only on the user's own rootless
+   container daemon, only folders of the user that nobody else can write to, only files on the full filesystem, never
+   through a link. Without a readable list of published films no film is deleted. What was deleted is recorded as a
+   kind, a count and bytes, never a path.
+3. **Not enough, or not ours:** the monitor does nothing more and asks a person.
+
+## Where an alarm shows
+
+- **The start of every session in this repository.** A `SessionStart` hook runs `monitor.py brief`: request texts
+  waiting, then the open alarms in plain words, and "the monitor has not run for N minutes" when it stopped. On a quiet
+  server, and on a computer without the monitor, it prints nothing.
+- **The page.** The monitor writes one plain line per open alarm, for example "disk nearly full: the lab records no new
+  films and builds no images", with no figure. The page shows it once AP-25 and AP-32 carry the development system's
+  state; until then the line waits in the state folder.
+- **A request for a person.** A condition that needs a person gets one text from `docs/templates/human-request.md`
+  (kind `server`) in the monitor's outbox, never a second while it is open; a return adds a "seen again" line. The
+  admin session runs `python3 infra/monitor/monitor.py file-requests <checkout>`, which writes the files into
+  `admin/requests/` of that checkout after the private-data check, and commits them on a branch through a pull request.
+- **ntfy.** One message per change of state (opened, raised to critical, back to normal) to the maintainer's ntfy
+  topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`). A message holds a title from fixed words, such as
+  "Agent% disk: critical", and a body with one number and the time in UTC, such as "93 % used, 17:30 UTC"; nothing
+  else, and the client sends no header beyond the title. The topic is one line in a file of the user's own
+  configuration folder, never in the repository and never printed; without it push is off and everything else runs. A
+  failed message is tried at the next two rounds, then dropped and counted.
+
+No alarm, page line, request, message, brief or log holds a host name, address, port, login, path outside the
+repository, service or container name, error text or token: every one is built from fixed words, a kind, a level, a
+number and a time.
+
+## What it keeps
+
+A state folder outside every checkout (the user's state folder), capped at 20 MB: minute readings for two days, then
+hourly averages, one file a month, the oldest removed first; its own logs rotate at 1 MB with two old copies. The hold
+marker is also written in the show's results folder, which Git ignores; it is the interface for AP-22's film writer
+and AP-24's deploy.
