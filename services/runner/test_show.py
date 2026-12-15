@@ -125,7 +125,7 @@ class Guard(unittest.TestCase):
         engine.render()
         ran = engine.ran()
         self.assertEqual(film.NICE, 10)
-        self.assertEqual(ran["nice"], os.nice(0) + 10)
+        self.assertEqual(ran["nice"], min(19, os.nice(0) + 10))  # 19 is the most there is
         self.assertEqual(film.command(5)[:3], ["nice", "-n", "10"])
         self.assertNotIn("DISPLAY", ran["environment"])
         self.assertFalse(ran["config_writable"])
