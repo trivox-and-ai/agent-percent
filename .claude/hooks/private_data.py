@@ -9,6 +9,8 @@
 - `git` may not skip its hooks, which check each commit and each push. Only the commands in GIT_COMMANDS pass, so an
   alias is of no use wherever it was set, and no command may name a variable that gives git other settings.
 - No tool may name the directory of the maintainer's private list.
+- No tool may name the folder where gh keeps its login token as plain text, the variable GH_CONFIG_DIR that moves it,
+  or the token file's name; `gh auth status` still shows the login, without the token (AP-34).
 
 Exit code 2 denies the call. A denial never repeats the command or what was found in it.
 
@@ -18,8 +20,9 @@ is an agent without the access (AP-4, AP-8); see docs/decisions/2026-12-14-what-
 
 It also does not see changed or deleted git hooks, a clone that has none, what a script, a shell
 alias or another program sends or reads, a command, a variable or a path whose name is put together from pieces, a
-search through the whole home directory, or text sent with a tool other than the shell. Text written about these commands
-can be denied as well; use the file tools for it.
+search through the whole home directory (for the private list or for a token's content), or text sent with a tool other
+than the shell. A token that is printed anyway and then committed or sent with gh is found by tools/check_private.py.
+Text written about these commands can be denied as well; use the file tools for it.
 """
 import json
 import re
@@ -71,6 +74,8 @@ BODY = {"-b", "--body", "-F", "--body-file", "-f", "--fill", "--fill-first", "--
 PRIVATE_LIST = re.compile(r"agent-percent-private|\.config/*(?=$|[\s;|&)<>])|\.config/+[^\s/]*[*?\[{$]|"
                           r"(?:~|\$HOME|\$\{HOME\})/+[^\s/]*[*?\[{$]|(?:^|[\s/=:])\.c[^\s/]*[*?\[{$][^\s/]*/|"
                           r"XDG_CONFIG_HOME|AGENT_PERCENT_PRIVATE")
+# The folder where gh keeps its login token as plain text, the variable that moves it, and the file's name (AP-34).
+GH_LOGIN = re.compile(r"\.config/+gh(?![\w.-])|GH_CONFIG_DIR|(?<![\w.-])hosts\.ya?ml(?![\w.-])")
 
 
 def expands(text):
@@ -272,6 +277,8 @@ def problem_of(call):
         named.append(given.get("pattern"))
     if tool == "Bash":
         named = [re.sub(r"[\"'\\]", "", given["command"])]
+    if any(GH_LOGIN.search(str(text)) for text in named if text):
+        return "the GitHub login's token is not read by an agent; gh auth status shows the login without it"
     if any(PRIVATE_LIST.search(str(text)) for text in named if text):
         return "the private list is the maintainer's alone"
     if tool == "Bash" and GIT_SETTINGS.search(named[0]):

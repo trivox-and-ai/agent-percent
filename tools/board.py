@@ -21,6 +21,7 @@ FILE_NAME = re.compile(r"(\d{3})-(AP-\d+)\.md")
 # Files that may change after a review and a test: they record the work, they are not the work.
 RECORDS = re.compile(r"STATUS\.md|CHANGELOG\.md|(board|runs|admin|docs/decisions)/.+\.(md|txt|log|png|jpg)")
 COUNTER = re.compile(r"(\*\*Next free key: AP-)(\d+)(\.\*\*)")
+BRANCH_KEY = re.compile(r"(?<![A-Za-z0-9])AP-(\d+)(?![0-9])")
 DOD_ITEM = re.compile(r"^\s*- \[([ xX])\]\s+(\S.*)$", re.M)
 
 
@@ -150,6 +151,24 @@ class Board:
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True)
 
+    def keys_on_branches(self):
+        """The numbers of every AP-n in the file names under board/ and runs/ on all local and remote-tracking branches.
+        A branch made from main does not see the tickets of unmerged branches; without git there are none to see. Only the
+        root's own repository counts, not one that happens to contain the folder."""
+        if not (self.root / ".git").exists():
+            return []
+        try:
+            refs = self.git("for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+            if refs.returncode:
+                return []
+            numbers = []
+            for ref in refs.stdout.split():
+                names = self.git("ls-tree", "-r", "--name-only", ref, "--", "board", "runs").stdout
+                numbers += [int(number) for number in BRANCH_KEY.findall(names)]
+            return numbers
+        except OSError:
+            return []
+
     def changed_since(self, commit, record):
         """Files other than records that differ between the checked commit and the working tree."""
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -226,7 +245,8 @@ class Board:
                 raise Refused(f"{name}: not a plain value: {value!r}")
         if epic and epic not in [item.get("key") for item in self.epics()]:
             raise Refused(f"no such epic: {epic}")
-        number = max([self.counter()] + [int(ticket.file_key[3:]) + 1 for ticket in self.tickets()])
+        used = [int(ticket.file_key[3:]) for ticket in self.tickets()] + self.keys_on_branches()
+        number = max([self.counter()] + [used_number + 1 for used_number in used])
         key, today = f"AP-{number}", datetime.date.today().isoformat()
         values = dict(key=key, title=title.strip(), type=kind, status="backlog", priority=priority, epic=epic,
                       ui=ui, estimate="", blocked_by=blocked_by, source=source, created=today, updated=today)
