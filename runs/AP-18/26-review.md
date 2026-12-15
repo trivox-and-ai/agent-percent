@@ -3,7 +3,7 @@ ticket: AP-18
 stage: review
 role: reviewer
 result: change
-commit: f8a78ee
+commit: f8a78ee4480383ce9a9669091578f0282cd47475
 model: claude-sonnet-5-5
 tokens_in:
 tokens_out: total 30654
@@ -51,3 +51,5 @@ builder notes this for AP-5/AP-21); not a finding now since the page is not on a
 3. **Note.** `board/backlog/006-AP-4.md:27` and `docs/adr/ADR-002...:33` still say "real desktop" for the former personal
    computer (listed in `24-build.md`); for the pm or architect, not this ticket.
 4. **Note.** The ticket comment at line 85 ("README still says from this computer only") is history now.
+
+<!-- The session expanded the short hash f8a78ee in the commit line to the full hash, which the board tool requires; nothing else was changed. -->

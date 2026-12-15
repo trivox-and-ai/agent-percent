@@ -3,7 +3,7 @@ ticket: AP-18
 stage: compliance
 role: compliance
 result: clear
-commit: f8a78ee
+commit: f8a78ee4480383ce9a9669091578f0282cd47475
 model:
 tokens_out: total 21190
 started: 2026-12-15
@@ -34,3 +34,5 @@ The private-value check ran with an empty private list, so names were checked by
 ## Workflow observations
 
 - The empty private list keeps weakening the pattern check.
+
+<!-- The session expanded the short hash f8a78ee in the commit line to the full hash, which the board tool requires; nothing else was changed. -->
