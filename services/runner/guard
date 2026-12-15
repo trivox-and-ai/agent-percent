@@ -30,6 +30,13 @@ refuse() {
     exit 2
 }
 
+home_relative() {  # a path under the home folder is shown from ~, so that a refusal names no user
+    case "$1" in
+    "${HOME:-/nonexistent}"/*) echo "~${1#"$HOME"}" ;;
+    *) echo "$1" ;;
+    esac
+}
+
 own_checkout() {  # refuses unless this is the show's own clone, and not a worktree of it
     top=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null) \
         || refuse "this is not a git checkout: the public show runs only from the show's own checkout (infra/prod-server/show-checkout)"
@@ -61,7 +68,7 @@ start)
     fi
     own_checkout
     [ -z "$(git -C "$top" status --porcelain 2>/dev/null)" ] \
-        || refuse "the show's checkout has local changes: it runs only what is committed on main (git -C $top status)"
+        || refuse "the show's checkout has local changes: it runs only what is committed on main (git -C $(home_relative "$top") status)"
     git -C "$top" rev-parse --verify --quiet origin/main >/dev/null \
         || refuse "the show's checkout has no origin/main to compare with (infra/prod-server/show-checkout fetches it)"
     commit=$(git -C "$top" rev-parse --short HEAD)

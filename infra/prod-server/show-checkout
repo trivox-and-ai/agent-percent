@@ -25,6 +25,13 @@ refuse() {
     exit 2
 }
 
+home_relative() {  # a path under the home folder is shown from ~, so that a refusal names no user
+    case "$1" in
+    "${HOME:-/nonexistent}"/*) echo "~${1#"$HOME"}" ;;
+    *) echo "$1" ;;
+    esac
+}
+
 build_lab() {  # $1: the lab's folder; the same image name and build as `show start`, so its start finds it built
     docker build --quiet --tag agent-percent-lab "$1" >/dev/null
 }
@@ -46,18 +53,18 @@ if [ ! -e "$checkout" ]; then
     git -C "$new" checkout --quiet --detach "$commit"
     mv "$new" "$checkout"
     build_lab "$checkout/services/runner/lab"
-    echo "The show's checkout is at $(git -C "$checkout" rev-parse --short HEAD) on main, in $checkout."
+    echo "The show's checkout is at $(git -C "$checkout" rev-parse --short HEAD) on main, in $(home_relative "$checkout")."
     echo "The service is not touched; the cutover in infra/prod-server/README.md moves it here."
     exit 0
 fi
 
 [ "$(git -C "$checkout" config --local --get agent-percent.checkout 2>/dev/null || true)" = show ] \
-    || refuse "$checkout is not the show's checkout: it has no mark agent-percent.checkout=show"
+    || refuse "$(home_relative "$checkout") is not the show's checkout: it has no mark agent-percent.checkout=show"
 [ "$(cd "$checkout" && git rev-parse --path-format=absolute --git-dir)" = \
     "$(cd "$checkout" && git rev-parse --path-format=absolute --git-common-dir)" ] \
-    || refuse "$checkout is a worktree, not the show's own clone"
+    || refuse "$(home_relative "$checkout") is a worktree, not the show's own clone"
 [ -z "$(git -C "$checkout" status --porcelain)" ] \
-    || refuse "the show's checkout has local changes, and nothing was changed: git -C $checkout status"
+    || refuse "the show's checkout has local changes, and nothing was changed: git -C $(home_relative "$checkout") status"
 git -C "$checkout" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
 commit=$(git -C "$checkout" rev-parse --verify --quiet "$target^{commit}") || refuse "no such commit: $target"
 git -C "$checkout" merge-base --is-ancestor "$commit" origin/main || refuse "$target is not a commit of main"
@@ -91,7 +98,7 @@ if ! cmp -s "$staged/unit" "$units/$service.service"; then
 fi
 git -C "$checkout" checkout --quiet --detach "$commit"
 if ! systemctl --user start "$service"; then
-    echo "The show did not start at $short (journalctl --user -u $service); back to the commit before: $0 $before" >&2
+    echo "The show did not start at $short (journalctl --user -u $service); back to the commit before: infra/prod-server/show-checkout $before" >&2
     exit 1
 fi
-echo "The show runs from $checkout at $short on main (before: $before)."
+echo "The show runs from $(home_relative "$checkout") at $short on main (before: $before)."
