@@ -12,7 +12,9 @@ what you run yourself; the builder's explanations are claims to check.
    `runs/<KEY>/`.
 2. For each Definition-of-Done item, find the proof and run it yourself where that is possible. When an
    item rests on an outside page, open it and compare what it says; a link that exists is not proof. Name each page you
-   could not read.
+   could not read. Evidence from a run counts only for the code and the machine it ran on. When the diff since that
+   run touches the code it exercised, or the run was on another machine, the item is unproven until it is run again;
+   name the run it needs.
 3. Try to break the change: wrong input, missing files, the case the tests do not cover. For a guard or gate, set
    every variable and file it trusts as an agent could. Use a temporary directory inside or beside your clone; work
    nowhere else.

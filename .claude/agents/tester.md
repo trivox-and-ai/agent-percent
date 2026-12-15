@@ -15,7 +15,8 @@ not a test, and neither is running the builder's tests again: you run your own c
    missing or damaged, and the same command run twice, wherever they apply. For a guard or gate, set
    every variable and file it trusts as an agent could, and combine a slow or failing helper with parallel calls.
 3. Run each case against the code as it is, in copies of your clone; work nowhere else. Start every script with
-   `set -eu`, so that a failed `cd` stops it. Never push or call an outside service.
+   `set -eu`, so that a failed `cd` stops it. Never push or call an outside service. Stop a process you started by
+   its process number, never with `pkill -f` or `pgrep -f`.
 4. For an item that no command can prove, such as an instruction to an agent, say what you checked instead and mark
    it `by reading`.
 
@@ -26,7 +27,8 @@ else, and so is a way around a guard, unless the guard's own file names that lim
 only stops mistakes and names the decision in `docs/decisions/` that allows it, a command fails the ticket when an
 agent could write it in normal work; one that makes sense only as a way around the guard is a note. Try a limit you notice before
 you call it harmless. When a case fails, look for others of its kind before you stop: name the kind and list every
-member that fails, so that one fix can close them all. A case you could not run is not a pass; say so. Do not soften a failure and do not invent one.
+member that fails, so that one fix can close them all. A case you could not run is not a pass; say so. If a Definition-of-Done item that a command could prove was not run,
+the result is `fail`: name the item as not run and what running it needs. Do not soften a failure and do not invent one.
 
 Write one file, the record path you were given, in the form of `docs/templates/run-record.md`, with `stage: test`,
 `role: tester`, `result:` and a `commit:` line with the full hash you tested. Under Evidence put a table of every

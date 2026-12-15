@@ -1,0 +1,144 @@
+AP-18, second build: checks and proofs, 2026-12-15. Folders of this computer are written as <repo> and <scratch>.
+
+== 1. The new unit checks before the fixes ==
+After a refactor that only gave names to existing code (serve.server, serve.main, lab.answer), before any fix:
+  python3 services/runner/test_show.py
+  ERROR: test_numbers_from_the_model_are_checked
+  ERROR: test_a_damaged_idea_is_skipped_and_reported
+  ERROR: test_a_damaged_order_gets_an_answer
+  ERROR: test_a_client_that_says_nothing_is_let_go
+  ERROR: test_a_damaged_line_costs_only_itself
+  ERROR: test_an_attempt_is_recorded_with_its_time_and_versions
+  FAIL: test_ordinary_words_are_not_private
+  FAIL: test_the_page_shows_only_plain_sentences
+  FAIL: test_what_the_page_shows_never_stops_the_thinking
+  FAIL: test_stored_text_is_checked_again
+  FAIL: test_only_known_orders_are_read
+  FAIL: test_a_viewer_who_leaves_frees_the_picture
+  Ran 24 tests in 9.417s
+  FAILED (failures=6, errors=6)
+Not failing on the old code, and why:
+  test_at_the_limit_nothing_is_sent, test_an_unsafe_prompt_is_never_sent (rewritten): the old code has the guards;
+    they fail when the guard is removed (section 2).
+  test_a_viewer_who_does_not_read_is_let_go: the test page shortens the timeout itself; on the old code the page has
+    none, which test_a_client_that_says_nothing_is_let_go asserts and which failed above.
+  test_the_check_sees_where_a_process_listens: the check is new; it fails under a mutation (section 2).
+
+== 2. Mutation run: each check broken once, in a copy of the tree ==
+  python3 runs/AP-18/evidence/mutate.py <repo> <scratch>/ap18-mut
+  unchanged tree: 25 tests, exit 0, failed 0
+  usage guard not asked in think: exit 1, failed 1: test_at_the_limit_nothing_is_sent
+  unsafe prompt check removed in think: exit 1, failed 1: test_an_unsafe_prompt_is_never_sent
+  viewer limit not kept: exit 1, failed 1: test_too_many_viewers_are_turned_away
+  host check removed: exit 1, failed 2: test_it_listens_on_the_loopback_address_only, test_the_public_name_only_when_it_is_set
+  a fifth route: any file of the results: exit 1, failed 1: test_no_other_file
+  listens on every address: exit 1, failed 1: test_it_listens_on_the_loopback_address_only
+  picture: a frame with a stranger is published: exit 1, failed 1: test_a_frame_with_something_else_on_the_screen_is_not_shown
+  picture: any window naming the game counts as the game: exit 1, failed 1: test_a_window_that_only_mentions_the_game_is_foreign
+  viewer slot: leaving not noticed: exit 1, failed 1: test_a_viewer_who_leaves_frees_the_picture
+  silent client: no timeout: exit 1, failed 1: test_a_client_that_says_nothing_is_let_go
+  story: offset inside a line not moved to a line start: exit 1, failed 1: test_a_damaged_line_costs_only_itself
+  story: damaged line not skipped: exit 1, failed 1: test_a_damaged_line_costs_only_itself
+  agent text: plain characters not required: exit 1, failed 1: test_the_page_shows_only_plain_sentences
+  agent text: words the rules publish count as private: exit 1, failed 1: test_ordinary_words_are_not_private
+  agent ideas: a damaged line is not skipped: exit 1, failed 1: test_a_damaged_idea_is_skipped_and_reported
+  agent ideas: stored text not checked again: exit 1, failed 1: test_stored_text_is_checked_again
+  agent: numbers of the model not checked: exit 1, failed 1: test_numbers_from_the_model_are_checked
+  route: closeness of 0 or less accepted: exit 1, failed 1: test_only_known_orders_are_read
+  route: any float accepted: exit 1, failed 1: test_only_known_orders_are_read
+  lab: a damaged order ends the lab: exit 1, failed 1: test_a_damaged_order_gets_an_answer
+  lab: an attempt without versions: exit 1, failed 1: test_an_attempt_is_recorded_with_its_time_and_versions
+  check: addresses read in the wrong byte order: exit 1, failed 1: test_the_check_sees_where_a_process_listens
+  restored tree: 25 tests, exit 0, failed 0
+
+== 3. The page server on this server (counts only) ==
+  python3 runs/AP-18/evidence/page_check.py <repo> <scratch>
+Before the service was restarted (old serve.py in memory):
+  --- the live page server: exit 0
+  listening sockets of the page server: 1, on 127.0.0.1: 1, elsewhere: 0
+  other addresses of this computer tried: 18, answered: 0
+  public names set for the process: 1; the known paths answered under 2 local names and those
+  the picture: answers
+  requests under an unknown host name: 4, refused with 403: 4
+  other paths tried: 6, answered 404: 6
+  PASS
+  --- broken: a process that listens on every address (it serves nothing): exit 1
+  listening sockets of the page server: 1, on 127.0.0.1: 0, elsewhere: 1
+  other addresses of this computer tried: 18, answered: 16
+  FAIL: it must listen on exactly one port, on 127.0.0.1 only; the port answers on an address that is not loopback
+  --- unchanged copy (control): exit 0
+  listening sockets of the page server: 1, on 127.0.0.1: 1, elsewhere: 0
+  other addresses of this computer tried: 18, answered: 0
+  public names set for the process: 1; the known paths answered under 2 local names and those
+  the picture: answers
+  requests under an unknown host name: 4, refused with 403: 4
+  other paths tried: 6, answered 404: 6
+  PASS
+  --- broken: the host check removed: exit 1
+  listening sockets of the page server: 1, on 127.0.0.1: 1, elsewhere: 0
+  other addresses of this computer tried: 18, answered: 0
+  public names set for the process: 1; the known paths answered under 2 local names and those
+  the picture: answers
+  requests under an unknown host name: 4, refused with 403: 0
+  other paths tried: 6, answered 404: 6
+  FAIL: an unknown host name gets in
+  --- broken: a fifth route, any file of the results: exit 1
+  listening sockets of the page server: 1, on 127.0.0.1: 1, elsewhere: 0
+  other addresses of this computer tried: 18, answered: 0
+  public names set for the process: 1; the known paths answered under 2 local names and those
+  the picture: answers
+  requests under an unknown host name: 4, refused with 403: 4
+  other paths tried: 6, answered 404: 0
+  FAIL: a path other than the four known ones answers
+
+== 4. A time by the rule of ADR-003, through the lab, no model ==
+  docker build --quiet --tag agent-percent-lab-ap18-proof services/runner/lab
+  docker run --detach --name agent-percent-lab-ap18-proof --hostname lab --network none --cap-drop ALL \
+      --security-opt no-new-privileges --memory 1g --cpus 1 --pids-limit 400 --read-only --tmpfs /tmp \
+      --volume "<scratch>/ap18-lab-proof:/results" agent-percent-lab-ap18-proof
+  order <scratch>/ap18-lab-proof/in/1.json: {"id": 1, "do": "try", "route": <services/runner/lab/routes/e1m1.txt>}
+  answer out/1.json: id 1, time 18.89, end "the level is finished", level 1, reached [["exit", 18.89]],
+      length 18.89 s, done 18 of 18 orders, route_version 9811051ca4eb,
+      versions ["dsda-doom 0.29.0+dfsg-1", "freedoom 0.13.0-2"]
+  story.jsonl, event "attempt": time 18.89, route_version 9811051ca4eb, the same versions, level 1
+  level.json versions: ["dsda-doom 0.29.0+dfsg-1", "freedoom 0.13.0-2"]
+  second order, same route: time 18.89, route_version 9811051ca4eb
+  route version computed outside the container from route_text(read_route(file)): 9811051ca4eb
+  load during the attempt and its film, one core allowed: processor 37.81 %, memory 110.5 MiB of 1 GiB
+  docker rm --force agent-percent-lab-ap18-proof; docker rmi agent-percent-lab-ap18-proof: removed, 0 left running
+Before, the pilot alone in the same image (one core, 1 GB, no network): the AP-1 points stopped at order 11 at a
+corner; three corners from the lab's map reader (Level(...).walker().way) were added, then 18.89 s.
+No idea of the agent has left E1M2 yet; no model was called in this build.
+
+== 5. What CI runs (.github/workflows/ci.yml), on this server ==
+  board self-test:
+  OK
+  usage guard tests:
+  OK
+  show tests:
+  Ran 25 tests in 10.969s
+  OK
+  board validate:
+  board is valid: 26 tickets
+  board export:
+  exit 0
+  private self-test:
+  ERROR: test_the_data_hook_denies_when_it_takes_too_long (test_check_private.PrivateTest.test_the_data_hook_denies_when_it_takes_too_long)
+  Ran 29 tests in 68.567s
+  FAILED (errors=1)
+  private files:
+  exit 0
+  The error is the fixed 10 s timeout of a test of tools/check_private.py under a loaded shared server (load
+  average about 8 on 2 processors); the same error is recorded in 06-build.md. This branch does not touch that file.
+
+== 6. After the one restart of the show service (systemctl --user restart agent-percent-show) ==
+  systemctl --user is-active agent-percent-show: active; page process alive, started 98 s before; lab container up
+  python3 services/web/live/check.py
+  listening sockets of the page server: 1, on 127.0.0.1: 1, elsewhere: 0
+  other addresses of this computer tried: 18, answered: 0
+  public names set for the process: 1; the known paths answered under 2 local names and those
+  the picture: answers
+  requests under an unknown host name: 4, refused with 403: 4
+  other paths tried: 6, answered 404: 6
+  PASS
+  /story under 127.0.0.1: 385 events, "damaged": 0 (the field is new: the new serve.py is the one running)
