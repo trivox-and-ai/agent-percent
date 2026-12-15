@@ -39,3 +39,8 @@ last_updated: 2026-12-15
 - **Waiting for the maintainer:** accepting the release model of AP-35 once it is proposed.
 - **Rule changed:** `docs/workflow.md`, "Choosing the next ticket": a regression is always a P1 Bug and is taken first.
   The maintainer's words: "Regression bugs should be treated as high prio bugs", and simple parts may go in right away.
+- **Opened:** AP-39, the operational agent draws ideas from published guides, route write-ups, demo files and videos of
+  runs; the terms of each source are read before use, outside text stays data, reading is by script, and the viewer sees
+  the source of an idea. The maintainer's words: "where to get ideas? I think agent may want to analyse 3rd barty guides
+  and/or speedruns to try to repeat them". P3 and last in the backlog until AP-29 and AP-30 score it ("prio to be
+  estimated"). Comments on AP-20 and AP-29. Record: `runs/AP-39/01-pm.md`.
