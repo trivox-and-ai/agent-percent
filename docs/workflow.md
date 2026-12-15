@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-14
+last_updated: 2026-12-15
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -70,6 +70,9 @@ build at a time until there is a reason for more.
 Two rules go before the rank (`docs/decisions/2026-12-14-half-product-half-support.md`). An obvious bug, where the actual
 behaviour differs from the expected one, is taken first. Otherwise product and support share the finished tickets 50:50:
 the side with fewer of them behind it goes next. Until the first prototype (AP-18) works, product goes first.
+
+A regression, something that worked before and fails now, is always a Bug of priority P1 and is taken first like any
+obvious bug (admin session 2026-12-15, `admin/sessions/2026-12-15-lab-screens.md`).
 
 ### When the maintainer gives feedback
 

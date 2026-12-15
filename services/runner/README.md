@@ -8,3 +8,15 @@ and replays the kept frames only while a page is open (AP-22); `measure` reads w
 A first start, or one after `show forget`, serves the page only once the first film is stored (a few minutes).
 
 The speedrun lab: starts and drives the game from code, times attempts by the category's rule, runs batches of route experiments, and keeps the ledger of attempts and records that the overlay, the studio and the website read. Models plan experiments and read summaries; attempts themselves never go through a model.
+
+**Where the public show runs from (AP-41).** The public show (page port 8018, lab container `agent-percent-lab`) runs only
+from the show's own checkout of `main` (`infra/prod-server/README.md`). `guard` refuses `show start` and `show think`
+anywhere else, in plain words: from a development checkout or a worktree, with a local change (ignored files such as
+`results/` do not count), or at a commit that is not on `origin/main` (an older one is allowed, for a rollback).
+`show check` prints the verdict and starts nothing. `show stop` and `show forget` always stop what their own checkout
+started, but remove the public lab only from the show's checkout; elsewhere they leave it running and say so. A test
+show beside the public one runs from any checkout when both `AGENT_PERCENT_PORT` (not 8018) and `LAB_NAME` (not
+`agent-percent-lab`) are set; with only one of them it is refused, since it could take the public page or remove the
+public lab. Each is taken in one strict form only, and any other spelling is refused: the port as digits
+without a leading zero (`serve.py` reads it the same way), the lab as `agent-percent-lab-` and lowercase letters, digits
+and dashes.

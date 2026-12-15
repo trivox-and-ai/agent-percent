@@ -15,7 +15,20 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "runner" / "results"
-ADDRESS, PORT = "127.0.0.1", int(os.environ.get("AGENT_PERCENT_PORT", "8018"))
+
+
+def page_port(text):
+    """The page's port from AGENT_PERCENT_PORT, read as strictly as services/runner/guard reads it: not set or empty is
+    8018, else digits only, no leading zero, 1 to 65535. Any other spelling stops the page, so that it never binds a port
+    in a form the guard did not compare (int() would read 08018, " 8018" or "8_018" as 8018)."""
+    if not text:
+        return 8018
+    if text.isascii() and text.isdigit() and not text.startswith("0") and int(text) <= 65535:
+        return int(text)
+    raise SystemExit("AGENT_PERCENT_PORT must be a plain port number such as 8028")
+
+
+ADDRESS, PORT = "127.0.0.1", page_port(os.environ.get("AGENT_PERCENT_PORT"))
 OPENING = 400  # events that a page gets when it opens
 # Names the page answers to: this computer, and the public name when it is put on the internet (AGENT_PERCENT_HOST).
 HOSTS = {"127.0.0.1", "localhost", *filter(None, os.environ.get("AGENT_PERCENT_HOST", "").split(","))}

@@ -20,6 +20,10 @@ jobs:
         run: python3 -m unittest discover -s tools/tests -p test_usage_guard.py
       - name: Show tests
         run: python3 services/runner/test_show.py
+      - name: Show checkout tests (its hook and its infra script)
+        run: |
+          python3 -m unittest discover -s tools/tests -p test_show_checkout_hook.py
+          python3 infra/prod-server/test_show_checkout.py
       - name: The board is valid
         run: python3 tools/board.py validate
       - name: The board can be exported

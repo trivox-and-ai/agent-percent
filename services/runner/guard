@@ -1,0 +1,123 @@
+#!/bin/sh
+# Whether this checkout may put the public show on air (ADR-002, AP-41). Called by `show` before it starts anything.
+#
+#   guard start   exit 0 and say why, or exit 2 and say why not: may `show start` and `show think` run from here?
+#   guard lab     exit 0 when `show stop` may remove the lab's container from here, else exit 2 and say why not
+#
+# The public show (page port 8018, lab container agent-percent-lab) runs only from the show's own checkout: a clone
+# that is marked `agent-percent.checkout=show` in its own git configuration, is not a worktree, has no local change
+# (tracked or untracked; ignored files such as results/ do not count) and is at a commit of origin/main (an older one
+# too, for a rollback). infra/prod-server/show-checkout makes that clone and brings it to a newer main.
+#
+# A test show (AP-36) may run from any checkout, but only with both AGENT_PERCENT_PORT set to another port than 8018
+# and LAB_NAME to another name than agent-percent-lab: it can then neither take the public page nor remove the lab.
+#
+# Each value is compared in one strict form only, and any other spelling is refused, because the programs that use it
+# read more spellings than a comparison of text sees: serve.py reads the port as a number (08018 is 8018), and Docker
+# takes /agent-percent-lab or a prefix of the container's id for the public lab. The port is digits only, without a
+# leading zero, 1 to 65535 (serve.py reads it the same way); the lab is agent-percent-lab or agent-percent-lab-<suffix>
+# of lowercase letters, digits and dashes. An empty setting counts as not set, in show and serve.py alike.
+#
+# What this does not stop: the same Unix user changing files in the show's clone with a shell command, setting the mark
+# in a development checkout, or moving origin/main by hand; a file changed under a show that is already running; a
+# commit of main that is broken. A change in the clone is refused at the next start and by show-checkout; edits by a
+# tool are refused by .claude/hooks/show_checkout.py; the real wall is a separate operational user (AP-23); a broken
+# main is for review, test and the deploy's health check (AP-24). `show status` only reads and is not guarded; `show
+# stop` and `show forget` always stop what this checkout started, and leave the public lab alone unless allowed here.
+# GIT_* settings in the environment are dropped (below), so they cannot point the guard at another checkout.
+set -eu
+# Git takes the repository, the work tree and extra settings from GIT_* variables of the environment. None of them may
+# point this script at another checkout, so all are dropped, and only the checkout's own configuration is read.
+for variable in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    unset "$variable"
+done
+GIT_CONFIG_NOSYSTEM=1
+GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
+here=$(cd "$(dirname "$0")" && pwd)
+public_port=8018
+public_name=agent-percent-lab
+port="${AGENT_PERCENT_PORT:-8018}"
+name="${LAB_NAME:-agent-percent-lab}"
+
+refuse() {
+    echo "refused: $1" >&2
+    exit 2
+}
+
+home_relative() {  # a path under the home folder is shown from ~, so that a refusal names no user
+    case "$1" in
+    "${HOME:-/nonexistent}"/*) echo "~${1#"$HOME"}" ;;
+    *) echo "$1" ;;
+    esac
+}
+
+strict_forms() {  # refuses a port or a lab name that is not in the one form compared below
+    case "$port" in
+    0* | *[!0-9]* | ??????*) refuse "AGENT_PERCENT_PORT must be a plain port number such as 8028: digits only, no leading zero, sign or space" ;;
+    esac
+    [ "$port" -le 65535 ] || refuse "AGENT_PERCENT_PORT must be at most 65535"
+    case "$name" in
+    "$public_name") ;;
+    "$public_name"-*)
+        case "${name#"$public_name"-}" in
+        '' | -* | *[!a-z0-9-]*) refuse "LAB_NAME must be $public_name-<lowercase letters, digits and dashes>, such as $public_name-test" ;;
+        esac
+        [ "${#name}" -le 63 ] || refuse "LAB_NAME must be at most 63 characters"
+        ;;
+    *) refuse "LAB_NAME must be $public_name-<lowercase letters, digits and dashes>, such as $public_name-test" ;;
+    esac
+}
+
+own_checkout() {  # refuses unless this is the show's own clone, and not a worktree of it
+    top=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null) \
+        || refuse "this is not a git checkout: the public show runs only from the show's own checkout (infra/prod-server/show-checkout)"
+    mark=$(git -C "$top" config --local --get agent-percent.checkout 2>/dev/null || true)
+    [ "$mark" = show ] \
+        || refuse "this is a development checkout: the public show runs only from the show's own checkout (infra/prod-server/show-checkout)"
+    own=$(cd "$top" && git rev-parse --path-format=absolute --git-dir)
+    common=$(cd "$top" && git rev-parse --path-format=absolute --git-common-dir)
+    [ "$own" = "$common" ] \
+        || refuse "this is a development checkout (a worktree of the show's clone): the public show runs only from the show's own checkout (infra/prod-server/show-checkout)"
+}
+
+public() {  # the public port or the public lab: both are the show's
+    [ "$port" = "$public_port" ] || [ "$name" = "$public_name" ]
+}
+
+test_show() {  # neither the public port nor the public lab: a test show beside the public one
+    ! public
+}
+
+case "${1:-}" in
+start)
+    strict_forms
+    if test_show; then
+        echo "allowed: a test show on port $port with the lab $name, beside the public one"
+        exit 0
+    fi
+    if [ "$port" != "$public_port" ] || [ "$name" != "$public_name" ]; then
+        refuse "a test show needs both AGENT_PERCENT_PORT (not $public_port) and LAB_NAME (not $public_name); with only one, it would take the public page or remove the public lab"
+    fi
+    own_checkout
+    [ -z "$(git -C "$top" status --porcelain 2>/dev/null)" ] \
+        || refuse "the show's checkout has local changes: it runs only what is committed on main (git -C $(home_relative "$top") status)"
+    git -C "$top" rev-parse --verify --quiet origin/main >/dev/null \
+        || refuse "the show's checkout has no origin/main to compare with (infra/prod-server/show-checkout fetches it)"
+    commit=$(git -C "$top" rev-parse --short HEAD)
+    git -C "$top" merge-base --is-ancestor HEAD origin/main \
+        || refuse "the show's checkout is on a commit that is not on main: $commit (infra/prod-server/show-checkout brings it to main)"
+    echo "allowed: the show's own checkout, at $commit on main"
+    ;;
+lab)
+    strict_forms
+    if [ "$name" != "$public_name" ]; then
+        exit 0
+    fi
+    own_checkout
+    ;;
+*)
+    sed -n '2,6s/^# \{0,1\}//p' "$0"
+    exit 1
+    ;;
+esac

@@ -34,3 +34,6 @@ reaching the maintainer's other machines, which hold private data.
 AP-22 (a resting show must not load the shared server), AP-23 (set the server up by script), AP-24 (deploy from `main`),
 AP-25 (the development system's state on the page), AP-26 (many viewers). AP-4 keeps the decisions on the stack, the
 stream and a separate server.
+
+**Superseded in part** by [the README links the live page](2026-12-15-the-readme-links-the-live-page.md) (2026-12-15):
+the README links the page; announcing it elsewhere still waits for AP-21.
