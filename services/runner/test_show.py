@@ -695,5 +695,142 @@ class Limits(unittest.TestCase):
             self.assertEqual(serve.viewers(text), 40, text)
 
 
+class Guard(unittest.TestCase):
+    """The public show goes on air only from the show's own checkout at a commit of main (AP-41).
+
+    Each case runs `show` and `guard` in a throw-away clone of a throw-away repository in a temporary directory, with
+    `docker` replaced by a stub that only writes down how it was called, and with no git settings of the user.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = Path(folder.name)
+        (cls.folder / "gitconfig").write_text("")
+        stubs = cls.folder / "bin"
+        stubs.mkdir()
+        (stubs / "docker").write_text('#!/bin/sh\necho "$*" >> "$DOCKER_CALLS"\n')
+        (stubs / "docker").chmod(0o755)
+        cls.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR")}
+        cls.env.update(PATH=f"{stubs}:{os.environ['PATH']}", GIT_CONFIG_GLOBAL=str(cls.folder / "gitconfig"),
+                       GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.org",
+                       GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.org")
+        work = cls.folder / "work"
+        cls.git("init", "--quiet", "--initial-branch=main", str(work))
+        runner = work / "services" / "runner"
+        runner.mkdir(parents=True)
+        for script in ("show", "guard"):
+            shutil.copy2(HERE / script, runner / script)
+        (work / ".gitignore").write_text("services/runner/results*/\n")
+        cls.git("-C", str(work), "add", ".")
+        cls.git("-C", str(work), "commit", "--quiet", "-m", "first")
+        cls.older = cls.git("-C", str(work), "rev-parse", "HEAD").strip()
+        (work / "README").write_text("second\n")
+        cls.git("-C", str(work), "add", "README")
+        cls.git("-C", str(work), "commit", "--quiet", "-m", "second")
+        cls.origin = cls.folder / "origin.git"
+        cls.git("clone", "--quiet", "--bare", str(work), str(cls.origin))
+
+    @classmethod
+    def git(cls, *args):
+        return subprocess.run(["git", *args], env=cls.env, check=True, capture_output=True, text=True).stdout
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(dir=self.folder)
+        self.addCleanup(folder.cleanup)
+        self.calls = Path(folder.name) / "docker-calls"
+        self.clone = Path(folder.name) / "clone"
+        self.git("clone", "--quiet", str(self.origin), str(self.clone))
+
+    def mark(self):
+        self.git("-C", str(self.clone), "config", "agent-percent.checkout", "show")
+
+    def show(self, *args, where=None, **settings):
+        env = dict(self.env, DOCKER_CALLS=str(self.calls), **settings)
+        return subprocess.run(["sh", str((where or self.clone) / "services" / "runner" / "show"), *args], env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def docker(self):
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def assertAllowed(self, done):
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("allowed", done.stdout)
+
+    def assertRefused(self, done, reason):
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn(reason, done.stderr)
+
+    def test_the_shows_own_checkout_at_main_is_allowed(self):
+        self.mark()
+        self.assertAllowed(self.show("check"))
+
+    def test_an_older_commit_of_main_is_allowed_for_a_rollback(self):
+        self.mark()
+        self.git("-C", str(self.clone), "checkout", "--quiet", "--detach", self.older)
+        self.assertAllowed(self.show("check"))
+
+    def test_results_and_other_ignored_files_are_not_local_changes(self):
+        self.mark()
+        (self.clone / "services" / "runner" / "results").mkdir()
+        (self.clone / "services" / "runner" / "results" / "best.json").write_text("{}")
+        self.assertAllowed(self.show("check"))
+
+    def test_a_development_checkout_is_refused(self):
+        self.assertRefused(self.show("check"), "this is a development checkout")
+
+    def test_a_worktree_of_the_shows_checkout_is_refused(self):
+        self.mark()
+        tree = self.clone.parent / "tree"
+        self.git("-C", str(self.clone), "worktree", "add", "--quiet", "--detach", str(tree))
+        self.assertRefused(self.show("check", where=tree), "a worktree of the show's clone")
+
+    def test_a_changed_file_is_refused(self):
+        self.mark()
+        with open(self.clone / "README", "a") as file:
+            file.write("changed\n")
+        self.assertRefused(self.show("check"), "has local changes")
+
+    def test_an_untracked_file_is_refused(self):
+        self.mark()
+        (self.clone / "services" / "runner" / "new.py").write_text("")
+        self.assertRefused(self.show("check"), "has local changes")
+
+    def test_a_commit_not_on_main_is_refused(self):
+        self.mark()
+        (self.clone / "README").write_text("not merged\n")
+        self.git("-C", str(self.clone), "commit", "--quiet", "-am", "not merged")
+        self.assertRefused(self.show("check"), "is on a commit that is not on main")
+
+    def test_start_and_think_are_refused_before_anything_runs(self):
+        for command in ("start", "think"):
+            self.assertRefused(self.show(command), "this is a development checkout")
+        self.assertEqual(self.docker(), [])
+        self.assertFalse((self.clone / "services" / "runner" / "results").exists())
+
+    def test_a_test_show_needs_its_own_port_and_its_own_lab(self):
+        self.assertAllowed(self.show("check", AGENT_PERCENT_PORT="8028", LAB_NAME="agent-percent-lab-test"))
+        for settings in ({"AGENT_PERCENT_PORT": "8028"}, {"LAB_NAME": "agent-percent-lab-test"},
+                         {"AGENT_PERCENT_PORT": "8028", "LAB_NAME": "agent-percent-lab"},
+                         {"AGENT_PERCENT_PORT": "8018", "LAB_NAME": "agent-percent-lab-test"}):
+            self.assertRefused(self.show("check", **settings), "a test show needs both")
+
+    def test_the_public_lab_is_not_removed_from_a_development_checkout(self):
+        for command in ("stop", "forget"):
+            done = self.show(command)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("the lab agent-percent-lab is left running", done.stderr)
+        self.assertNotIn("rm --force agent-percent-lab", self.docker())
+
+    def test_the_shows_own_checkout_and_a_test_show_stop_their_own_lab(self):
+        self.mark()
+        self.assertEqual(self.show("stop").returncode, 0)
+        development = self.clone.parent / "development"
+        self.git("clone", "--quiet", str(self.origin), str(development))
+        self.assertEqual(self.show("stop", where=development, LAB_NAME="agent-percent-lab-test").returncode, 0)
+        self.assertEqual(self.docker(), ["rm --force agent-percent-lab", "rm --force agent-percent-lab-test"])
+
+
 if __name__ == "__main__":
     unittest.main()

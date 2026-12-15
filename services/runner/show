@@ -8,14 +8,16 @@
 #   show stop            stop everything that start began; results stay
 #   show forget          stop, and put the results away, so that the agent begins from nothing
 #   show limits          the limits of the lab: one processor and 1 GB, or lower ones from LAB_CPUS and LAB_MEMORY
+#   show check           whether this checkout may put the public show on air (services/runner/guard says why)
 #
 # The agent thinks on the login of the person in the terminal, and only while that person is connected.
 # Higher limits for the lab only with LAB_RAISE=yes beside them; whoever starts the show without settings gets safe ones.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 results="$here/results"
-page="http://127.0.0.1:8018"
-name=agent-percent-lab
+port="${AGENT_PERCENT_PORT:-8018}"
+page="http://127.0.0.1:$port"
+name="${LAB_NAME:-agent-percent-lab}"
 
 address() {  # the public name the page answers to (the first in AGENT_PERCENT_HOST), else this computer's address
     # The VPN's public-address service serves https only and forwards to the local address.
@@ -73,12 +75,18 @@ stop_process() {  # the number of the process is kept in a file, with the progra
 stop() {
     stop_process agent agent/agent.py
     stop_process page live/serve.py
-    docker rm --force "$name" >/dev/null 2>&1 || true
+    # The public lab is removed only from the show's own checkout (AP-41); a test show removes its own.
+    if refused=$("$here/guard" lab 2>&1); then
+        docker rm --force "$name" >/dev/null 2>&1 || true
+    else
+        echo "the lab $name is left running: ${refused#refused: }" >&2
+    fi
     rm -f "$results"/in/* "$results/level.json" "$results/live.jpg" "$results/beat.json"
 }
 
 case "${1:-}" in
 start)
+    "$here/guard" start >/dev/null
     mkdir -p "$results"
     stop
     lab=$(limits) || exit 2
@@ -110,6 +118,7 @@ start)
     echo "The show is on: $(address)"
     ;;
 think)
+    "$here/guard" start >/dev/null
     [ -f "$results/level.json" ] || { echo "the show is not on: show start"; exit 1; }
     stop_process agent agent/agent.py
     echo $$ > "$results/agent.pid"
@@ -137,6 +146,9 @@ status)
 limits)
     limits
     ;;
+check)
+    exec "$here/guard" start
+    ;;
 stop)
     stop
     echo "stopped"
@@ -149,7 +161,7 @@ forget)
     echo "stopped, and the results are put away"
     ;;
 *)
-    sed -n '2,15s/^# \{0,1\}//p' "$0"
+    sed -n '2,/^set /s/^# \{0,1\}//p' "$0"
     exit 1
     ;;
 esac

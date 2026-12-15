@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "runner" / "results"
-ADDRESS, PORT = "127.0.0.1", 8018
+ADDRESS, PORT = "127.0.0.1", int(os.environ.get("AGENT_PERCENT_PORT", "8018"))
 OPENING = 400  # events that a page gets when it opens
 # Names the page answers to: this computer, and the public name when it is put on the internet (AGENT_PERCENT_HOST).
 HOSTS = {"127.0.0.1", "localhost", *filter(None, os.environ.get("AGENT_PERCENT_HOST", "").split(","))}
