@@ -267,6 +267,87 @@ the results; the page's best (from `/story`) compared with `best.json`; the old 
 there too. The cutover section further down in this record is kept as written in round 1. The README is the version
 to run.
 
+## Round 3: the cutover and the rollback no longer go through the development checkout
+
+**The failures, and their kind** (`runs/AP-41/11-test.md`, FAIL-1 and FAIL-2). The round-2 cutover stopped the old
+show through the old unit, and its rollback started the old unit again. That unit's `ExecStart` and `ExecStop` run
+`show` from the development checkout. Once that checkout holds the guard, its `show stop` leaves the public lab running,
+so step 4 copied results that a live lab was still writing. Its `show start` is refused, so the rollback left the show
+down, and `show-checkout` refused every commit from before AP-41. The kind: **a step of the cutover or the rollback
+depends on the development checkout running the show.** That checkout's commit is not under the cutover's control (it
+is at the `main` from before the guard today, and may be pulled to a `main` with the guard at any time).
+
+**Why it was possible.** None of my dry runs had the old unit with a guarded development checkout behind it.
+`systemctl` was a stub that only logged, so no `ExecStop` or `ExecStart` of the old unit ever ran. I wrote the
+cutover from what the old code did when I read it (pre-guard: `show stop` removes the lab), not from what it does on
+the day of the cutover. My round-1 workflow note named the same blind spot ("which unit stops the running process")
+without testing its other half.
+
+**The fix closes the kind, not the two cases:**
+
+- `show-checkout --move-from <old checkout>` stops the service, then ends whatever is left of the old show **without
+  running any code of the old checkout**: its page and agent by their pid files (only when `/proc` shows that program),
+  the lab by its name. It waits until no lab, no old page or agent and nothing on port 8018 is left, and refuses to copy
+  or start otherwise. Then it copies the results with `cp -a` (the old folder is kept), installs the unit and starts the
+  show from its own checkout. Before stopping anything it checks that the old results exist and that the clone has none
+  yet, so the move is done once.
+- A rollback to a commit from before AP-41 (no unit file there) keeps the unit of the clone's present commit. The old
+  show comes back from `~/show/agent-percent`, never through the old unit. The `.before-AP-41` copy is kept only as a
+  record, and the README says it is not a way back.
+- The first run and the rollback pipe `show-checkout` from `origin/main` (`git show ... | sh -s`). The development
+  checkout is only asked for `main`'s copy of the script. Its working tree and commit play no part.
+
+**Other members of the kind that were tried**, each in a simulator. The simulator is a `systemctl` stub that really
+runs the installed unit's `ExecStart`/`ExecStop` with `%h` expanded to a fake home; a `docker` stub that keeps the lab's
+state and writes `level.json` into the mounted results; a `python3` stub whose page sleeps instead of binding a port.
+Nothing touched the live service, port 8018 or the real `~/show`.
+
+| member | round-2 procedure | round-3 procedure |
+|---|---|---|
+| stop through the old unit, dev checkout pulled to `main` with the guard | lab still running and writing to the old results after step 3 (FAIL-1 reproduced) | lab, page and agent ended by `--move-from` before the copy; show active from `~/show` |
+| rollback through the old unit | `refused: this is a development checkout`, service inactive, old lab still running (FAIL-2 reproduced) | `show-checkout 31feace` from the clone: service active, page from `~/show/agent-percent` at 31feace |
+| dev checkout left at the pre-guard `main` (31feace) | works, but has no `show-checkout` for step 1 | works the same; step 1 pipes the script from `origin/main` |
+| a restart or reboot between merge and cutover after `main` was pulled into the dev checkout | the start is refused, the page is down and the old lab stays up; the round-2 cutover then also left the lab | `--move-from` handles this state: ends the lab, copies, starts from `~/show` |
+| any other stop/start of the old unit in the cutover | step 3 only | only the first stop, inside `--move-from`, and nothing relies on what it does |
+| `systemctl stop` failing (N-4) | exit 1, no message | `the service agent-percent-show did not stop (...); nothing else was changed`, exit 1 |
+
+**Decided for the window between merge and cutover:** a note rather than a step. A self-restart after a pull fails
+closed (nothing unmerged goes on air), and the cutover works from that state. The README says to run AP-42 right after
+the merge, not to pull `main` into `~/work/agent-percent` before it, and to run the cutover rather than the old unit if
+the page is found down. The ROLLBACK commit is computed in step 1 as the first parent of the commit on `main` that last
+touched `services/runner/guard`. On a scratch `main` where this branch arrives by a `--no-ff` merge followed by a later
+commit, the formula gave `31feace`, which has no guard.
+
+**The test's notes, same family (failing open):**
+
+- N-1: the guard and `show-checkout` drop every `GIT_*` variable from the environment and read only the checkout's own
+  configuration (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`). Tried: `GIT_DIR` with `GIT_WORK_TREE`,
+  `GIT_DIR` alone, `GIT_COMMON_DIR` aimed at the show's clone, and the mark injected by
+  `GIT_CONFIG_COUNT/KEY/VALUE` and by `GIT_CONFIG_PARAMETERS`. Each is refused from a development checkout. For the
+  script, `GIT_DIR`/`GIT_WORK_TREE` aimed at a marked decoy clone no longer redirect it.
+- N-3: the hook denies (exit 2, no traceback) a NUL byte in the path, a path that is a number, list, object or boolean,
+  an empty path, `tool_input` that is not an object, stdin that is not JSON or not UTF-8. A call with no path key is
+  still allowed.
+- N-4: above.
+- N-2 (two first runs in parallel) is left as it is: it fails loudly and leaves no clone and nothing installed.
+
+**Seen to fail.** Run against the round-2 code (the scripts as committed in `0f0a84b`), the new
+tests failed:
+
+- Guard: `test_git_settings_in_the_environment_do_not_point_the_guard_at_another_checkout` (`allowed: the show's own
+  checkout`).
+- Hook: `test_a_path_that_cannot_be_read_is_denied_without_a_traceback` and `test_an_event_that_cannot_be_read_is_denied`.
+- `show-checkout`: 8 of the 9 new tests. These are the failing stop, the rollback keeping the unit, the git settings, the
+  page still answering, ending the old show before the copy, refusing before anything, needing the clone first, and the
+  old show already down. The ninth, `test_a_commit_without_a_unit_is_refused_when_the_checkout_has_none_either`, held
+  before too, since round 2 refused every such commit.
+
+The simulator's round-2 runs above are the seen-to-fail of the cutover itself.
+
+**After the fix** (`82bf43b`, `8fef0b7`): `test_show.py` 70 tests OK, the hook 10 OK, `show-checkout` 19 OK, and the
+private-data scan finds nothing. The simulator ran the round-3 README for pulled, unpulled and failed: move exit 0,
+rollback exit 0, and afterwards nothing of the simulation was left running.
+
 ## Decisions and open points
 
 - If AP-22 merges first, its `Start` test helper needs `guard` and the two test-show variables when this branch is
