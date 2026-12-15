@@ -11,6 +11,7 @@ from pathlib import Path
 REPO, WORK = Path(sys.argv[1]), Path(sys.argv[2])
 AGENT, SERVE = "services/runner/agent/agent.py", "services/web/live/serve.py"
 FILM, PILOT, LAB = "services/runner/lab/film.py", "services/runner/lab/pilot.py", "services/runner/lab/lab.py"
+SHOW, PAGE = "services/runner/show", "services/web/live/index.html"
 
 MUTATIONS = [
     ("usage guard not asked in think", AGENT, "    usage_left()\n    with tempfile", "    pass\n    with tempfile"),
@@ -42,9 +43,61 @@ MUTATIONS = [
     ("route: closeness of 0 or less accepted", PILOT, "if not 0 < order[3] <= 1024:", "if False:"),
     ("route: any float accepted", PILOT, "NUMBER.fullmatch(value) and ", ""),
     ("lab: a damaged order ends the lab", LAB, "    except (ValueError, KeyError,", "    except (KeyError,"),
-    ("lab: an attempt without versions", LAB, ', "versions": self.versions}', "}"),
+    ("lab: an attempt without versions", LAB, '"versions": self.versions, "withdrawn": gone}', '"withdrawn": gone}'),
     ("check: addresses read in the wrong byte order", "services/web/live/check.py",
      '            data = b"".join(data[i:i + 4][::-1] for i in range(0, size, 4))', "            pass"),
+    # Round 3 (15-build.md): waiting by the lab's own bounds, ideas recorded however they end, safe limits by default.
+    ("agent: a silent lab is waited for", AGENT, 'if now - max(began, beat["at"] if beat else 0) > STALL:', "if False:"),
+    ("agent: an attempt without progress is waited for", AGENT,
+     'if now - moved > STALL or beat.get("runs", 0) > beat.get("most", math.inf):',
+     'if beat.get("runs", 0) > beat.get("most", math.inf):'),
+    ("agent: an attempt past its own bound is waited for", AGENT,
+     'if now - moved > STALL or beat.get("runs", 0) > beat.get("most", math.inf):', "if now - moved > STALL:"),
+    ("agent: a search past its end is waited for", AGENT, 'if now > beat.get("until", 0) + STALL:', "if False:"),
+    ("agent: an order given up is not withdrawn", AGENT, '(self.results / "in" / f"{number}.withdrawn").touch()', "pass"),
+    ("agent: numbers told in the story are not recovered", AGENT, 'and event["number"] not in kept}', "and False}"),
+    ("agent: an idea is not saved when it ends", AGENT, "            finally:\n                self.save()\n",
+     "            finally:\n                pass\n"),
+    ("agent: tokens of a failed thought are lost", AGENT,
+     '            if stop.tokens is None:\n                idea["uncounted"] += 1\n            else:\n'
+     '                idea["tokens"] += stop.tokens\n', "            pass\n"),
+    ("agent: a thought that failed does not report its tokens", AGENT,
+     'raise Stop("The agent stops: it got no answer to its thought.", tokens=tokens)',
+     'raise Stop("The agent stops: it got no answer to its thought.")'),
+    ("agent: the lesson goes to the last line of the notes", AGENT,
+     '            self.tried["lesson"] = shown(answer["lesson"])', '            self.ideas[-1]["lesson"] = shown(answer["lesson"])'),
+    ("agent: an idea left open stays open", AGENT,
+     '            idea |= {"end": "abandoned", "why": "Cut off: the agent ended before it could close this idea."}',
+     "            pass"),
+    ("lab: better than whatever the lab tried last", LAB,
+     'better = not gone and (order.get("against") is None or score > order["against"])',
+     'better = not gone and (getattr(self, "seen", None) is None or score > self.seen)\n        self.seen = score'),
+    ("lab: a withdrawn order is begun", LAB, '    if path.with_suffix(".withdrawn").exists():\n        return',
+     "    if False:\n        return"),
+    ("lab: a withdrawn attempt is judged", LAB, "if withdrawn.exists() or attempt.reason == HALTED:  # nobody",
+     "if False:  # nobody"),
+    ("lab: search workers from the computer, not the container", LAB,
+     "        return max(1, int(int(quota) / int(period)))", "        return max(1, (count or 2) - 2)"),
+    ("pilot: the halt is not asked", PILOT, "        if halt():\n            raise Halted", "        if False:\n            raise Halted"),
+    ("film: a story that cannot be written ends the projector", FILM,
+     '            self.tell("stopped", why=why)\n        except Exception as error:',
+     '            self.tell("stopped", why=why)\n        except KeyError as error:'),
+    ("film: the screen is waited for 50 times", FILM, "    while time.time() < end and screen.poll() is None:",
+     "    for _ in range(50):"),
+    ("page: the lab's answer is the idea's result", PAGE, "    if (e.withdrawn) return;",
+     '    if (ideas.length && !ideas[ideas.length - 1].outcome) ideas[ideas.length - 1].outcome = "Further than ever.";\n'
+     "    if (e.withdrawn) return;"),
+    ("page: a withdrawn attempt counts", PAGE, "    if (e.withdrawn) return;", "    if (false) return;"),
+    ("page: a death further on is not called a death", PAGE, '"Got further than ever, then died."', '"Further than ever."'),
+    ("page: the count is the length of the list", PAGE, "  at(\"count\").textContent = count;",
+     "  at(\"count\").textContent = ideas.length;"),
+    ("show: any number of processors", SHOW,
+     "    awk -v c=\"$cpus\" -v r=\"$raise\" 'BEGIN { exit !(c <= 1 || r == \"yes\") }' \\\n"
+     "        || refuse \"LAB_CPUS above 1 only with LAB_RAISE=yes\"", "    true"),
+    ("show: any memory", SHOW, '    [ "$mib" -le 1024 ] || [ "$raise" = yes ] || refuse "LAB_MEMORY above 1g only with LAB_RAISE=yes"',
+     "    true"),
+    ("show: 4 GB when nothing is set", SHOW, "memory=${LAB_MEMORY-1g}", "memory=${LAB_MEMORY-4g}"),
+    ("page server: any number of viewers", SERVE, "1 <= int(text) <= MOST_VIEWERS", "1 <= int(text)"),
 ]
 
 
@@ -74,7 +127,8 @@ for name, file, old, new in MUTATIONS:
     text = path.read_text()
     assert text.count(old) == 1, f"{name}: the place to break is not found once"
     path.write_text(text.replace(old, new))
-    compile(path.read_text(), str(path), "exec")  # the broken check must still be a program
+    if path.suffix == ".py":
+        compile(path.read_text(), str(path), "exec")  # the broken check must still be a program
     code, total, failed = run(target)
     print(f"{name}: exit {code}, failed {len(failed)}: {', '.join(failed) or 'NONE - the check did not fail'}")
 shutil.rmtree(target)
