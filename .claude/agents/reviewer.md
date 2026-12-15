@@ -14,7 +14,9 @@ what you run yourself; the builder's explanations are claims to check.
    item rests on an outside page, open it and compare what it says; a link that exists is not proof. Name each page you
    could not read. Evidence from a run counts only for the code and the machine it ran on. When the diff since that
    run touches the code it exercised, or the run was on another machine, the item is unproven until it is run again;
-   name the run it needs.
+   name the run it needs. A written procedure (a cutover, a deploy, a rollback) is proven only when it has been run in
+   order: against stubs that do what the real commands do, from each state the system can be in on the day. A procedure
+   that is present but has not been run is unproven.
 3. Try to break the change: wrong input, missing files, the case the tests do not cover. For a guard or gate, set
    every variable and file it trusts as an agent could. Use a temporary directory inside or beside your clone; work
    nowhere else.
