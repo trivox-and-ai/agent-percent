@@ -57,3 +57,7 @@ last_updated: 2026-12-15
   (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); AP-40 wires it.
 - **Amended:** the ntfy topic may be public; alarms must disclose nothing that helps an attack (the maintainer: "I'm fine
   with public notifications unless it disclose anything that allows to hack the system").
+- **Decided:** the CV screen shows no phone number and, for now, no pictures; it lives at this page's address, has no
+  analytics and is in English (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`, superseding the phone part of the
+  contact decision). The maintainer: "Skip images for now for digital CV and portfolio. Maybe I add them later". AP-33's
+  DoD follows.

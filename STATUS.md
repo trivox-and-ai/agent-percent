@@ -32,9 +32,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
 - [ ] The list of private values is empty, so names and streets are not checked:
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
-      go into it (`docs/decisions/2026-12-15-cv-contact-details.md`).
-- [ ] The open questions of the CV specification, kept on the server with it, not in the repository
-      (`docs/decisions/2026-12-15-cv-content-stays-local.md`, AP-33).
+      go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
+      there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
 - [ ] What a release is, when its candidate is cut and what a regression found in it does: a proposal for the
       maintainer to accept (AP-35); then the regression suite (AP-36), the board tool (AP-37) and releases on the

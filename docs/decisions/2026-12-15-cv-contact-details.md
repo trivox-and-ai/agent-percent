@@ -1,11 +1,14 @@
 ---
 title: The CV screen may show the maintainer's email address, phone number and LinkedIn link
-status: decided
+status: superseded
 owner: the maintainer
 last_updated: 2026-12-15
 ---
 
 # The CV screen may show the maintainer's email address, phone number and LinkedIn link
+
+**Superseded in part** by [no phone number and, for now, no pictures](2026-12-15-cv-no-phone-no-images.md): the phone
+number is not shown.
 
 **Decided by:** the maintainer, admin session 2026-12-15 (`admin/sessions/2026-12-15-lab-screens.md`).
 
