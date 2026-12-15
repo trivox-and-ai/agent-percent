@@ -37,3 +37,5 @@ last_updated: 2026-12-15
   (releases in the board tool), AP-38 (releases on the backlog list and the matrix). Comments on AP-8, AP-12, AP-16,
   AP-23, AP-24, AP-28, AP-29, AP-31, AP-32. Record: `runs/AP-35/01-pm.md`.
 - **Waiting for the maintainer:** accepting the release model of AP-35 once it is proposed.
+- **Rule changed:** `docs/workflow.md`, "Choosing the next ticket": a regression is always a P1 Bug and is taken first.
+  The maintainer's words: "Regression bugs should be treated as high prio bugs", and simple parts may go in right away.
