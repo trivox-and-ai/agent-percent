@@ -1,11 +1,11 @@
 ---
 title: Choose how an alarm of the server reaches your own devices
-status: open
+status: answered
 kind: account
 raised_by: pm, AP-40
 blocks: nothing; AP-40 goes on with the channels that need no account
 created: 2026-12-15
-answered:
+answered: 2026-12-15
 ---
 
 ## What is needed
@@ -34,3 +34,5 @@ writing large things and cleans up its own files by itself.
 ## Answer
 
 (written in the admin dialogue; never by the agent that raised the request)
+
+2026-12-15, admin session: ntfy.sh (`docs/decisions/2026-12-15-alarms-through-ntfy.md`). Wired by AP-40.

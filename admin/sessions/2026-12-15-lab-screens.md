@@ -53,3 +53,5 @@ last_updated: 2026-12-15
   78 % to 84 % used in one day. Comments on AP-4, AP-22, AP-23, AP-24, AP-25, AP-26, AP-32. Record: `runs/AP-40/01-pm.md`.
 - **Waiting for the maintainer:** whether alarms are also pushed to their devices, and by which channel,
   `admin/requests/2026-12-15-alarm-push-channel.md`.
+- **Decided:** alarms are also pushed through ntfy.sh, with a secret topic name kept outside the repository
+  (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); AP-40 wires it.
