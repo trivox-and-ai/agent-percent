@@ -7,13 +7,42 @@
 #   show status          what is running, and the load of the lab
 #   show stop            stop everything that start began; results stay
 #   show forget          stop, and put the results away, so that the agent begins from nothing
+#   show limits          the limits of the lab: one processor and 1 GB, or lower ones from LAB_CPUS and LAB_MEMORY
 #
 # The agent thinks on the login of the person in the terminal, and only while that person is connected.
+# Higher limits for the lab only with LAB_RAISE=yes beside them; whoever starts the show without settings gets safe ones.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 results="$here/results"
 page="http://127.0.0.1:8018"
 name=agent-percent-lab
+
+refuse() {
+    echo "$1" >&2
+    exit 2
+}
+
+limits() {  # the limits of the lab's container, safe unless set lower; nothing that is not a plain number gets through
+    cpus=${LAB_CPUS-1} memory=${LAB_MEMORY-1g} raise=${LAB_RAISE:-no}
+    case "$cpus" in
+    '' | *[!0-9.]* | *.*.* | .* | *.) refuse "LAB_CPUS must be a number of processors, such as 0.5" ;;
+    esac
+    awk -v c="$cpus" 'BEGIN { exit !(c > 0) }' || refuse "LAB_CPUS must be above 0: 0 means no limit at all"
+    awk -v c="$cpus" -v r="$raise" 'BEGIN { exit !(c <= 1 || r == "yes") }' \
+        || refuse "LAB_CPUS above 1 only with LAB_RAISE=yes"
+    number=${memory%?}
+    case "$number" in
+    '' | 0* | *[!0-9]* | ???????*) refuse "LAB_MEMORY must be a size in m or g, such as 512m" ;;
+    esac
+    case "$memory" in
+    *[mM]) mib=$number ;;
+    *[gG]) mib=$((number * 1024)) ;;
+    *) refuse "LAB_MEMORY must be a size in m or g, such as 512m" ;;
+    esac
+    [ "$mib" -ge 64 ] || refuse "LAB_MEMORY must be at least 64m"
+    [ "$mib" -le 1024 ] || [ "$raise" = yes ] || refuse "LAB_MEMORY above 1g only with LAB_RAISE=yes"
+    echo "--cpus $cpus --memory $memory"
+}
 
 stop_process() {  # the number of the process is kept in a file, with the program it belongs to
     file="$results/$1.pid"
@@ -30,29 +59,36 @@ stop() {
     stop_process agent agent/agent.py
     stop_process page live/serve.py
     docker rm --force "$name" >/dev/null 2>&1 || true
-    rm -f "$results"/in/* "$results/level.json" "$results/live.jpg"
+    rm -f "$results"/in/* "$results/level.json" "$results/live.jpg" "$results/beat.json"
 }
 
 case "${1:-}" in
 start)
     mkdir -p "$results"
     stop
+    lab=$(limits) || exit 2
     docker build --quiet --tag "$name" "$here/lab" >/dev/null
     # Rootless Docker maps root in the container to the user who runs it; ordinary Docker needs the user named.
     case "$(docker info --format '{{.SecurityOptions}}')" in
     *rootless*) who= ;;
     *) who="--user=$(id -u):$(id -g)" ;;
     esac
+    # $lab is "--cpus N --memory M", each checked by limits, and is split on purpose
     # shellcheck disable=SC2086
     docker run --detach --name "$name" --hostname lab --network none --cap-drop ALL \
-        --security-opt no-new-privileges --memory "${LAB_MEMORY:-4g}" --cpus "${LAB_CPUS:-0}" --pids-limit 400 \
+        --security-opt no-new-privileges $lab --pids-limit 400 \
         --read-only --tmpfs /tmp $who --volume "$results:/results" "$name" >/dev/null
     setsid nohup python3 "$here/../web/live/serve.py" >/dev/null 2>"$results/page.log" &
     echo $! > "$results/page.pid"
+    # Waited for while the lab's container runs, up to the lab's own bound for its screen (300 s) and a margin: on a
+    # loaded computer the lab starts more slowly than on an idle one.
     tries=0
     until [ -f "$results/level.json" ]; do
         tries=$((tries + 1))
-        [ "$tries" -lt 60 ] || { echo "the lab does not start"; exit 1; }
+        if [ "$tries" -gt 420 ] || [ "$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null)" != true ]; then
+            echo "the lab does not start"
+            exit 1
+        fi
         sleep 1
     done
     python3 "$here/agent/agent.py" --ideas 0 >"$results/agent.log" 2>&1
@@ -79,6 +115,9 @@ status)
     docker stats --no-stream --format 'lab: running, processor {{.CPUPerc}}, memory {{.MemUsage}}' "$name" 2>/dev/null \
         || echo "lab: not running"
     ;;
+limits)
+    limits
+    ;;
 stop)
     stop
     echo "stopped"
@@ -91,7 +130,7 @@ forget)
     echo "stopped, and the results are put away"
     ;;
 *)
-    sed -n '2,12s/^# \{0,1\}//p' "$0"
+    sed -n '2,15s/^# \{0,1\}//p' "$0"
     exit 1
     ;;
 esac

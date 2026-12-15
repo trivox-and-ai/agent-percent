@@ -19,7 +19,15 @@ ADDRESS, PORT = "127.0.0.1", 8018
 OPENING = 400  # events that a page gets when it opens
 # Names the page answers to: this computer, and the public name when it is put on the internet (AGENT_PERCENT_HOST).
 HOSTS = {"127.0.0.1", "localhost", *filter(None, os.environ.get("AGENT_PERCENT_HOST", "").split(","))}
-VIEWERS = threading.BoundedSemaphore(int(os.environ.get("AGENT_PERCENT_VIEWERS", "40")))  # pictures sent at once
+MOST_VIEWERS = 40  # pictures sent at once: each holds a thread; a setting may lower it, never raise it
+
+
+def viewers(text):
+    """The number of pictures sent at once, from the setting AGENT_PERCENT_VIEWERS: 1 to MOST_VIEWERS, else the most."""
+    return int(text) if text and text.isascii() and text.isdigit() and 1 <= int(text) <= MOST_VIEWERS else MOST_VIEWERS
+
+
+VIEWERS = threading.BoundedSemaphore(viewers(os.environ.get("AGENT_PERCENT_VIEWERS")))
 
 
 def events(path, after):

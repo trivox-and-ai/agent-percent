@@ -3,7 +3,9 @@ import http.client
 import ipaddress
 import json
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -167,8 +169,9 @@ class Timing(unittest.TestCase):
         finished = Attempt(steps, 12.37, "", [(433, 0, (0, 0, 0))])
         story, projector = mock.Mock(), mock.Mock()
         laboratory = lab.Lab.__new__(lab.Lab)
-        laboratory.story, laboratory.projector, laboratory.known, laboratory.best = story, projector, {}, None
+        laboratory.story, laboratory.projector, laboratory.known = story, projector, {}
         laboratory.versions = ["dsda-doom 0.29.0+dfsg-1", "freedoom 0.13.0-2"]
+        laboratory.beat, laboratory.inbox = mock.Mock(), Path(tempfile.gettempdir(), "no-such-inbox")
         route = "level 1\nstart -416 256 0\ngo 128 256\n"
         with mock.patch("lab.fly", return_value=finished), mock.patch("lab.play", return_value=([(0, 0, 0)] * 433, 12.37)):
             facts = laboratory.try_route({"id": 7, "route": route})
@@ -288,6 +291,387 @@ class Server(unittest.TestCase):
         story = json.loads(self.get("/story")[1])
         self.assertEqual([event["kind"] for event in story["events"]], ["start"])
         self.assertEqual(json.loads(self.get(f"/story?after={story['next']}")[1])["events"], [])
+
+
+class Clock:
+    """Time that passes only when the agent sleeps; `lab(now)` plays the lab at each moment. Only the agent's clock is
+    replaced, not the time of other threads; a wait that would never end fails after an hour of this time."""
+
+    def __init__(self, lab):
+        self.now, self.lab = 1000.0, lab
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += max(seconds, 0.1)
+        if self.now > 1000 + 3600:
+            raise AssertionError("the agent would wait for ever")
+        self.lab(self.now)
+
+    def __enter__(self):
+        self.patch = mock.patch.object(agent, "time", self)
+        self.patch.start()
+        return self
+
+    def __exit__(self, *_):
+        self.patch.stop()
+
+
+class Waiting(unittest.TestCase):
+    """The agent waits as long as the lab works by its own bounds, not for a number of seconds."""
+
+    def results(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name)
+        for name in ("in", "out"):
+            (path / name).mkdir()
+        (path / "level.json").write_text('{"switches": [], "versions": ["freedoom 0.13.0-2"]}')
+        return path
+
+    def play(self, results, beat, answer_at=None):
+        """The lab: beats with `beat(seconds since the order)` (None: silent), answers at `answer_at`."""
+        began = []
+
+        def lab(now):
+            began[:] = began or [now]
+            since = now - began[0]
+            facts = beat(since)
+            if facts is not None:
+                (results / "beat.json").write_text(json.dumps({"at": now, **facts}))
+            if answer_at is not None and since >= answer_at:
+                (results / "out" / "1.json").write_text('{"found": ["done"]}')
+        return lab
+
+    def wait(self, beat, answer_at=None):
+        results = self.results()
+        found = agent.Agent(results)
+        with Clock(self.play(results, beat, answer_at)) as clock:
+            start = clock.now
+            try:
+                return found.lab(do="look", what="objects", at=[0, 0]), clock.now - start, results
+            except agent.Stop as stop:
+                return stop, clock.now - start, results
+
+    def test_a_slow_lab_that_works_is_waited_for(self):
+        # The live run: the lab answered after about 700 s on a loaded computer; the agent had left at 400 s.
+        answer, _, _ = self.wait(lambda s: {"id": 1, "phase": "attempt", "runs": int(s // 5), "most": 10 ** 6}, 700)
+        self.assertEqual(answer, {"found": ["done"]})
+
+    def test_a_silent_lab_is_not_waited_for(self):
+        stop, waited, _ = self.wait(lambda s: {"id": 1, "phase": "attempt", "runs": int(s), "most": 10 ** 6} if s < 30 else None)
+        self.assertIsInstance(stop, agent.Stop)
+        self.assertLessEqual(waited, 30 + agent.STALL + 1)
+
+    def test_an_attempt_that_makes_no_progress_is_not_waited_for(self):
+        stop, waited, _ = self.wait(lambda s: {"id": 1, "phase": "attempt", "runs": 7, "most": 10 ** 6})
+        self.assertIsInstance(stop, agent.Stop)
+        self.assertLessEqual(waited, agent.STALL + 1)
+
+    def test_an_attempt_past_its_own_bound_is_not_waited_for(self):
+        stop, waited, _ = self.wait(lambda s: {"id": 1, "phase": "attempt", "runs": 100 + int(s), "most": 120})
+        self.assertIsInstance(stop, agent.Stop)
+        self.assertLessEqual(waited, 22)
+
+    def test_a_search_is_waited_for_until_its_own_end(self):
+        search = lambda s: {"id": 1, "phase": "search", "runs": 0, "until": 1000 + 60}  # noqa: E731
+        self.assertEqual(self.wait(search, 140)[0], {"found": ["done"]})
+        stop, waited, _ = self.wait(search)
+        self.assertIsInstance(stop, agent.Stop)
+        self.assertLessEqual(waited, 60 + agent.STALL + 1)
+
+    def test_an_order_given_up_is_withdrawn(self):
+        stop, _, results = self.wait(lambda s: None)
+        self.assertIsInstance(stop, agent.Stop)
+        self.assertTrue((results / "in" / "1.withdrawn").exists())
+
+
+class Lab(unittest.TestCase):
+    """The lab keeps to its own bounds, and an order that nobody waits for any more is not shown as a result."""
+
+    def laboratory(self, folder):
+        found = lab.Lab.__new__(lab.Lab)
+        found.story, found.projector, found.known = mock.Mock(), mock.Mock(), {}
+        found.versions, found.inbox, found.beat = ["freedoom 0.13.0-2"], Path(folder), lab.Beat(Path(folder, "beat.json"))
+        return found
+
+    def attempt(self, laboratory, order, halted=False):
+        steps = [bytes(4)] * 70
+        died = Attempt(steps, None, lab.HALTED if halted else "died at order 1 (go), (0, 0, 0)", [(70, 0, (0, 0, 0))])
+        judged = ([["blue key", 1.0]], 500)
+        with mock.patch("lab.fly", return_value=died), mock.patch("lab.play", return_value=([(0, 0, 0)] * 70, None)), \
+                mock.patch.object(laboratory, "judge", return_value=judged) as self.judged:
+            return laboratory.try_route({"route": "level 2\nstart 608 48 270\ngo 608 -300\n", **order})
+
+    def test_better_means_better_than_the_agents_best(self):
+        # Not better than whatever the lab tried last, which may be an order that the agent gave up.
+        with tempfile.TemporaryDirectory() as folder:
+            laboratory = self.laboratory(folder)
+            self.assertTrue(self.attempt(laboratory, {"id": 1})["better"])
+            self.assertTrue(self.attempt(laboratory, {"id": 2})["better"])
+            self.assertFalse(self.attempt(laboratory, {"id": 3, "against": [2, -100]})["better"])
+            self.assertTrue(self.attempt(laboratory, {"id": 4, "against": [1, -900]})["better"])
+
+    def test_a_withdrawn_order_is_not_begun(self):
+        with tempfile.TemporaryDirectory() as folder:
+            order = Path(folder, "5.json")
+            order.write_text('{"id": 5, "do": "try", "route": "level 2"}')
+            Path(folder, "5.withdrawn").touch()
+            laboratory = mock.Mock()
+            self.assertIn("withdrawn", lab.answer(laboratory, order)["error"])
+            laboratory.try_route.assert_not_called()
+
+    def test_an_attempt_withdrawn_while_it_runs_is_recorded_as_such(self):
+        with tempfile.TemporaryDirectory() as folder:
+            laboratory = self.laboratory(folder)
+            Path(folder, "6.withdrawn").touch()
+            facts = self.attempt(laboratory, {"id": 6}, halted=True)
+            told = laboratory.story.tell.call_args
+            self.assertEqual((told.args[0], told.kwargs["withdrawn"], told.kwargs["better"]), ("attempt", True, False))
+            self.assertTrue(facts["withdrawn"])
+            laboratory.projector.show.assert_not_called()
+            self.judged.assert_not_called()  # no work for an answer that nobody reads
+
+    def test_a_flight_stops_when_it_is_told(self):
+        route = read_route("level 2\nstart 0 0 0\ngo 5000 0\n")
+        asked = []
+
+        def halt():
+            asked.append(1)
+            return len(asked) > 3
+        with mock.patch("pilot.play", return_value=((0, 0, 0), True, None)):
+            from pilot import HALTED, fly
+            attempt = fly(route, halt=halt)
+        self.assertEqual(attempt.reason, HALTED)
+        self.assertEqual(len(asked), 4)
+
+    def test_the_lab_beats_with_what_it_does(self):
+        with tempfile.TemporaryDirectory() as folder:
+            beat = lab.Beat(Path(folder, "beat.json"))
+            beat.now(id=3, phase="search", until=1234.0)
+            beat.write()
+            written = json.loads(Path(folder, "beat.json").read_text())
+            self.assertEqual((written["id"], written["phase"], written["until"]), (3, "search", 1234.0))
+            self.assertIn("at", written)
+
+    def test_workers_follow_the_cpu_limit_of_the_container(self):
+        self.assertEqual(lab.workers("100000 100000\n", 8), 1)
+        self.assertEqual(lab.workers("250000 100000\n", 8), 2)
+        self.assertEqual(lab.workers("max 100000\n", 8), 6)
+        self.assertEqual(lab.workers(None, 2), 1)
+
+    def test_a_film_that_fails_never_stops_the_projector(self):
+        played, done = [], threading.Event()
+
+        def play(film, number, again):
+            played.append(number)
+            if number == 1:
+                raise RuntimeError("the camera")
+            done.set()
+            threading.Event().wait()  # the second film plays on; the projector stays here until the tests end
+
+        def tell(*_, **__):
+            raise OSError("the disk is full")
+        with tempfile.TemporaryDirectory() as folder, mock.patch("film.time.sleep"):
+            projector = film.Projector(folder, tell)
+            with mock.patch.object(projector, "play", side_effect=play):
+                projector.start()
+                projector.show({"id": 1})
+                for _ in range(100):
+                    if played:
+                        break
+                    threading.Event().wait(0.01)
+                projector.show({"id": 2})
+                self.assertTrue(done.wait(2), played)
+
+    def test_the_screen_is_waited_for_while_it_starts(self):
+        screen = mock.Mock()
+        screen.poll.return_value = None
+        answers = [mock.Mock(returncode=1)] * 80 + [mock.Mock(returncode=0)]
+        with mock.patch("film.subprocess.Popen", return_value=screen), \
+                mock.patch("film.subprocess.run", side_effect=answers), mock.patch("film.time.sleep"):
+            self.assertIs(film.start_screen(), screen)
+        screen.poll.return_value = 1
+        with mock.patch("film.subprocess.Popen", return_value=screen), \
+                mock.patch("film.subprocess.run", return_value=mock.Mock(returncode=1)) as run, \
+                mock.patch("film.time.sleep"), self.assertRaises(RuntimeError):
+            film.start_screen()
+        self.assertLessEqual(run.call_count, 1)
+
+
+class Ideas(unittest.TestCase):
+    """Every idea, however it ends, has its own number, its tokens and an end."""
+
+    def results(self, ideas="", story=""):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name)
+        for name in ("in", "out"):
+            (path / name).mkdir()
+        (path / "level.json").write_text('{"switches": [], "versions": ["freedoom 0.13.0-2"]}')
+        (path / "ideas.jsonl").write_text(ideas)
+        (path / "story.jsonl").write_text(story)
+        return path
+
+    def history(self):
+        old = "".join(json.dumps({"idea": f"Idea {n}.", "result": "Not better."}) + "\n" for n in (1, 2))
+        told = "".join(json.dumps({"kind": "idea", "number": n, "text": f"Idea {n}.", "reason": ""}) + "\n" for n in (1, 2, 3, 3))
+        return self.results(old, told + '{"kind": "film"}\n')
+
+    def test_numbers_are_never_used_twice(self):
+        # Two ideas were saved; a third was named twice and never saved (earlier versions).
+        found = agent.Agent(self.history())
+        self.assertEqual([idea["number"] for idea in found.ideas], [1, 2, 3])
+        self.assertEqual(found.ideas[2]["end"], "abandoned")
+        self.assertEqual(found.ideas[0]["end"], "done")
+
+    def test_an_idea_left_open_is_closed_as_cut_off(self):
+        # The agent was killed, or the power went, while it worked on idea 3.
+        results = self.results(json.dumps({"number": 3, "end": "open", "tokens": 40, "uncounted": 1}) + "\n")
+        idea = agent.Agent(results).ideas[0]
+        self.assertEqual((idea["number"], idea["end"], idea["tokens"]), (3, "abandoned", 40))
+        self.assertEqual(agent.lines(results / "ideas.jsonl")[0][0]["end"], "abandoned")
+
+    RESULT = {"route": "level 2\nstart 608 48 270\ngo 608 -300\n", "done": 0, "orders": 1, "length": 3.0,
+              "place": [608, 0, 0], "end": "died at order 1 (go), (608, 0, 0)", "reached": [], "left": 900, "times": [],
+              "better": True, "died": True, "time": None, "tried": 1, "film_seconds": 0, "score": [0, -900]}
+    WONDER = {"lesson": "", "question": "Where does the lift go?", "look": []}
+    IDEA = {"idea": "I take the lift.", "reason": "It is shorter.", "base": "best", "replace_from": 2, "replace_to": 2,
+            "orders": ["go 608 -400"], "search_seconds": 0, "x": 608, "y": -400}
+
+    def run_agent(self, results, thoughts, flights, limit):
+        found = agent.Agent(results)
+        with mock.patch("agent.think", side_effect=thoughts), mock.patch.object(found, "lab", side_effect=flights), \
+                mock.patch.object(agent, "time", mock.Mock(time=time.time)):
+            try:
+                found.run(limit)
+            except agent.Stop as stop:
+                return found, stop
+
+    def test_an_idea_given_up_is_kept_with_its_tokens(self):
+        results = self.history()
+        gone = agent.Stop("The agent stops: the game does not answer.")
+        found, stop = self.run_agent(results, [(self.WONDER, 100), (self.IDEA, 50)], [dict(self.RESULT), gone], 1)
+        self.assertIs(stop, gone)
+        kept, _ = agent.lines(results / "ideas.jsonl")
+        self.assertEqual([idea["number"] for idea in kept], [1, 2, 3, 4])
+        self.assertEqual((kept[3]["end"], kept[3]["tokens"], kept[3]["why"]), ("abandoned", 150, str(gone)))
+        told = [json.loads(line) for line in (results / "story.jsonl").read_text().splitlines()]
+        ended = [event for event in told if event.get("kind") == "result"]
+        self.assertEqual((ended[-1]["number"], ended[-1]["end"]), (4, "abandoned"))
+        self.assertEqual(agent.Agent(results).next_number(), 5)
+
+    def test_tokens_of_a_thought_that_failed_are_counted(self):
+        results = self.history()
+        failed = agent.Stop("The agent stops: it got no answer to its thought.")
+        failed.tokens = 30
+        found, stop = self.run_agent(results, [(self.WONDER, 100), failed], [dict(self.RESULT)], 1)
+        kept, _ = agent.lines(results / "ideas.jsonl")
+        self.assertEqual((kept[-1]["number"], kept[-1]["tokens"], kept[-1]["end"]), (4, 130, "abandoned"))
+
+    def test_a_thought_without_an_answer_reports_its_tokens(self):
+        answer = mock.Mock(returncode=0, stdout=json.dumps({"usage": {"input_tokens": 7, "output_tokens": 2}}))
+        with mock.patch("agent.subprocess.run", side_effect=[mock.Mock(returncode=0), answer]), \
+                self.assertRaises(agent.Stop) as stop:
+            agent.think("the lift", {})
+        self.assertEqual(stop.exception.tokens, 9)
+
+    def test_the_lesson_goes_to_the_idea_that_was_tried(self):
+        results = self.history()
+        lesson = dict(self.WONDER, lesson="The lift was too slow.")
+        gone = agent.Stop("The agent stops: the game does not answer.")
+        found, _ = self.run_agent(results, [(self.WONDER, 1), (self.IDEA, 1), (lesson, 1), (self.IDEA, 1)],
+                                  [dict(self.RESULT), dict(self.RESULT, better=False), gone], 2)
+        kept, _ = agent.lines(results / "ideas.jsonl")
+        self.assertEqual([(idea["number"], idea.get("lesson"), idea["end"]) for idea in kept[3:]],
+                         [(4, "The lift was too slow.", "done"), (5, None, "abandoned")])
+
+
+PAGE = r"""
+const vm = require("vm"), fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8"), code = html.split("<script>")[1].split("</script>")[0];
+const make = () => { const e = { textContent: "", hidden: false, style: {}, className: "", children: [], clientWidth: 0,
+  clientHeight: 0, classList: { toggle() {} }, replaceChildren(...c) { e.children = c; }, append(...c) { e.children.push(...c); },
+  getContext: () => new Proxy({}, { get: () => () => {} }) }; return e; };
+const elements = {}, mind = make(); mind.children = [make(), make(), make()]; elements.mind = mind;
+const context = { document: { getElementById: id => elements[id] ||= make(), createElement: make, documentElement: {} },
+  getComputedStyle: () => ({ getPropertyValue: () => "" }), requestAnimationFrame: () => 0, setTimeout: () => 0,
+  fetch: () => new Promise(() => {}), devicePixelRatio: 1, location: {} };
+vm.createContext(context);
+vm.runInContext(code + "\nglobalThis.feed = take; globalThis.look = () => ({ ideas, best, count: at('count').textContent, label: at('label').textContent });", context);
+console.log(JSON.stringify(JSON.parse(fs.readFileSync(0, "utf8")).map(e => { context.feed(e); return JSON.parse(JSON.stringify(context.look())); })));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "the page's own checks need node")
+class Page(unittest.TestCase):
+    """What the page says about an idea comes from the agent, which read the result; a late answer is not its result."""
+
+    def feed(self, events):
+        page = HERE.parent / "web" / "live" / "index.html"
+        done = subprocess.run(["node", "-e", PAGE, str(page)], input=json.dumps(events), capture_output=True, text=True,
+                              timeout=60, check=True)
+        return json.loads(done.stdout)
+
+    def test_an_idea_shows_only_what_the_agent_made_of_it(self):
+        film_of = lambda n: {"kind": "film", "id": n, "again": False, "path": [[0, 0]], "began": 0, "first": 0, "total": 1}  # noqa: E731
+        seen = self.feed([
+            {"kind": "start", "ideas": 15, "thinking": True},
+            {"kind": "idea", "number": 16, "text": "I take the lift.", "reason": "It is shorter."},
+            {"kind": "attempt", "id": 5, "better": True, "died": True, "time": None, "end": "died at order 3", "reached": []},
+            {"kind": "result", "number": 16, "end": "done", "better": True, "died": True, "time": None},
+            {"kind": "idea", "number": 17, "text": "I run past the imps.", "reason": "They are slow."},
+            film_of(6),
+            {"kind": "result", "number": 17, "end": "abandoned", "why": "The agent stops: the game does not answer."},
+            {"kind": "rest", "why": "fault", "text": "The agent stops: the game does not answer."},
+            {"kind": "attempt", "id": 7, "better": True, "withdrawn": True, "died": True, "time": None, "end": "died",
+             "reached": [["blue key", 3.0]]},
+            film_of(8),
+            {"kind": "result", "number": 18, "end": "abandoned", "why": "The maintainer left."},
+        ])
+        outcome = lambda step, number: next(i.get("outcome") for i in seen[step]["ideas"] if i["number"] == number)  # noqa: E731
+        self.assertIsNone(outcome(2, 16))  # the lab's answer alone is not the idea's result
+        self.assertEqual(outcome(3, 16), "Got further than ever, then died.")
+        self.assertEqual(seen[5]["label"], "Trying idea 17")
+        self.assertEqual(outcome(8, 17), "Given up: The agent stops: the game does not answer.")
+        self.assertEqual(seen[8]["best"]["id"], 5)  # the late answer is not the best
+        self.assertEqual(seen[9]["label"], "Best attempt so far")
+        self.assertEqual([i["number"] for i in seen[10]["ideas"]], [16, 17, 18])
+        self.assertEqual(str(seen[10]["count"]), "18")
+
+
+class Limits(unittest.TestCase):
+    """The lab's limits are safe when nobody sets them; only a lower one, or a higher one asked for in so many words."""
+
+    def limits(self, **settings):
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("LAB_")} | settings
+        done = subprocess.run(["sh", str(HERE / "show"), "limits"], env=environment, capture_output=True, text=True,
+                              timeout=30)
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    def test_one_core_and_one_gigabyte_by_default(self):
+        self.assertEqual(self.limits(), "--cpus 1 --memory 1g")
+
+    def test_lower_limits_are_taken(self):
+        self.assertEqual(self.limits(LAB_CPUS="0.5", LAB_MEMORY="512m"), "--cpus 0.5 --memory 512m")
+        self.assertEqual(self.limits(LAB_CPUS="1.0", LAB_MEMORY="1024M"), "--cpus 1.0 --memory 1024M")
+
+    def test_higher_or_unknown_limits_are_refused(self):
+        for settings in ({"LAB_CPUS": "0"}, {"LAB_CPUS": "2"}, {"LAB_CPUS": ""}, {"LAB_CPUS": "1;id"}, {"LAB_CPUS": ".5."},
+                         {"LAB_MEMORY": "4g"}, {"LAB_MEMORY": "2000m"}, {"LAB_MEMORY": "abc"}, {"LAB_MEMORY": "0m"},
+                         {"LAB_MEMORY": "1t"}):
+            self.assertIsNone(self.limits(**settings), settings)
+
+    def test_higher_limits_only_when_asked_for(self):
+        self.assertEqual(self.limits(LAB_CPUS="2", LAB_MEMORY="4g", LAB_RAISE="yes"), "--cpus 2 --memory 4g")
+        self.assertIsNone(self.limits(LAB_CPUS="0", LAB_RAISE="yes"))  # 0 is no limit at all
+
+    def test_the_page_takes_no_more_viewers_than_its_own_limit(self):
+        self.assertEqual(serve.viewers(None), 40)
+        self.assertEqual(serve.viewers("10"), 10)
+        for text in ("1000", "-1", "0", "many"):
+            self.assertEqual(serve.viewers(text), 40, text)
 
 
 if __name__ == "__main__":
