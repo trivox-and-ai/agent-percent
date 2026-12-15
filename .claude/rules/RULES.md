@@ -8,7 +8,8 @@ here is paid for in every session. Detail lives in `docs/workflow.md` and is rea
 - This repository is public, and the production desktop is broadcast live. **Anything written to a file here or
   shown in a window there is published.** No secrets, tokens, private addresses or personal data in files,
   commit messages, terminal output or logs. Secrets live in `credentials/` (gitignored) or the server's secret
-  store and are passed by environment, never echoed.
+  store and are passed by environment, never echoed. One exception: the CV screen shows the maintainer's email,
+  phone and LinkedIn link, drawn from server configuration (`docs/decisions/2026-12-15-cv-contact-details.md`).
 - Only content we may publish goes on stream or into a video: games, assets and music with a licence that
   allows streaming and redistribution. No commercial ROMs. A licence doubt is a blocker, not a judgement call.
 
