@@ -430,23 +430,37 @@ class PrivateTest(unittest.TestCase):
         self.assertEqual(self.data_hook("gh gist create large.bin"), 2)
         self.assertLess(time.monotonic() - start, 5)
 
+    @staticmethod
+    def data_hook_timing():
+        """The hook's timeout in .claude/settings.json and the hook's own TIME_LIMIT (None when it has none)."""
+        hooks = json.loads((TOOLS.parent / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
+        timeout = next(item["hooks"][0].get("timeout", 0) for item in hooks if "private_data" in item["hooks"][0]["command"])
+        limit = re.search(r"^TIME_LIMIT = (\d+)", DATA_HOOK.read_text(), re.M)
+        return timeout, int(limit[1]) if limit else None
+
     def test_the_data_hook_denies_when_it_takes_too_long(self):
+        # The hook runs past its TIME_LIMIT before it denies, by many seconds on a loaded machine (16 s at a load of 8.6
+        # on 2 processors, AP-34 retro). What matters is that the overrun stays inside the margin the settings give:
+        # the hook's timeout minus TIME_LIMIT. So the hook gets a limit of one second, and one second plus that margin.
+        timeout, limit = self.data_hook_timing()
+        self.assertTrue(limit, "the hook has no time limit")
         (self.repo / "slow.txt").write_text("eyJ-" * 500_000)  # one pattern needs minutes for this
         code = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('hook', sys.argv[1]); "
                 "hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook); "
                 "hook.TIME_LIMIT = 1; sys.exit(hook.main())")
         call = {"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "gh gist create slow.txt"}}
-        result = subprocess.run([sys.executable, "-c", code, str(DATA_HOOK)], capture_output=True, text=True, env=self.env,
-                                input=json.dumps(call), timeout=10)
+        try:
+            result = subprocess.run([sys.executable, "-c", code, str(DATA_HOOK)], capture_output=True, text=True,
+                                    env=self.env, input=json.dumps(call), timeout=1 + timeout - limit)
+        except subprocess.TimeoutExpired:
+            self.fail(f"the hook did not deny within its limit plus the margin of {timeout - limit} seconds")
         self.assertEqual(result.returncode, 2)
         self.assertIn("TimeoutError", result.stderr, "the denial gives another reason")
 
     def test_the_time_limit_is_below_the_timeout_of_the_hook(self):
-        hooks = json.loads((TOOLS.parent / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
-        timeout = next(item["hooks"][0].get("timeout", 0) for item in hooks if "private_data" in item["hooks"][0]["command"])
-        limit = re.search(r"^TIME_LIMIT = (\d+)", DATA_HOOK.read_text(), re.M)
+        timeout, limit = self.data_hook_timing()
         self.assertTrue(limit, "the hook has no time limit")
-        self.assertLessEqual(int(limit[1]) + 10, timeout)
+        self.assertLessEqual(limit + 10, timeout)
 
     def test_the_data_hook_is_installed(self):
         hooks = json.loads((TOOLS.parent / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]

@@ -6,7 +6,9 @@ description: Finish a built ticket - compliance, review and test by three separa
 # Finish a built ticket
 
 Before the build there is a plan, `runs/<KEY>/NN-plan.md`, and the `compliance` agent has cleared it in
-`NN-compliance-plan.md`, in a clone of its own as in step 2. The board tool does not start a ticket without that.
+`NN-compliance-plan.md`, in a clone of its own as in step 2. Before the first build commit, run
+`python3 tools/board.py move <KEY> in-progress`; the tool refuses it without that clearance, and a build of a ticket
+still in `backlog` or `todo` is the skip this check exists for.
 The plan of a guard or gate says what it must stop, what it does not stop and what covers that instead. It allows what
 is known to be good and denies the rest; a list of what is bad is never complete and needs a reason.
 
