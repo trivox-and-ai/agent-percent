@@ -87,3 +87,12 @@ this change. The server had a load average of 12 on 2 processors at the time.
 - The timing test of the data hook depends on the speed of the machine; on a loaded server it fails without a code
   change. Input for the retro: either a longer limit in the test or a separate measurement of the hook's own time.
 - The commit hook warns that the private list is empty in this worktree.
+
+## Addendum: the plan was built before compliance cleared it
+
+The coordinator started the build without the first look of `compliance`, by mistake; the finish skill requires that
+look before a build. It was done afterwards on the plan's own commit and judged the plan as if nothing were built:
+`03-compliance-plan.md`, result `clear`. Recorded here as a skipped step, for the retro.
+
+A second fault of the same session: the branch was made from `main`, whose board lacks tickets of unmerged branches,
+so the board tool handed out a key already in use (AP-21); it was renamed to AP-34 by hand.
