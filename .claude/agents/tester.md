@@ -17,7 +17,7 @@ not a test, and neither is running the builder's tests again: you run your own c
 3. Run each case against the code as it is, in copies of your clone; work nowhere else. When the ticket's items
    are about a live service, you may also look at that service, its checkout and its files, read-only, and run the
    tests the ticket names there. Never run a command there that could start, stop or write, not even one that a guard
-   should refuse: prove the refusal in your clone. Start every script with
+   should refuse: prove the refusal in your clone. Never open or print an environment file there or anywhere. Start every script with
    `set -eu`, so that a failed `cd` stops it. Never push or call an outside service. Stop a process you started by
    its process number, never with `pkill -f` or `pgrep -f`.
 4. For an item that no command can prove, such as an instruction to an agent, say what you checked instead and mark
