@@ -270,7 +270,8 @@ def serve_until_stopped(made, settle=0.3):
     """Serves until SIGTERM; then accepts nothing more and lets the requests under way finish (AP-24). Under the page's
     socket unit a request not yet taken stays queued for the stand-in or the next page, so a hand-over refuses none."""
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=made.shutdown, daemon=True).start())
-    made.serve_forever()
+    made.serve_forever(poll_interval=0.05)
+    made.server_close()  # a port of its own is free at once; a handed-over one stays open in the service manager
     time.sleep(settle)
 
 

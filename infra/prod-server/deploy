@@ -789,10 +789,11 @@ class Probe(threading.Thread):
 # ----- restarts
 
 
-def retire_old_page():
+def retire_old_page(settings):
     """The page that `show start` started itself before the page had a unit of its own (the cutover) holds the port;
     it is stopped just before the stand-in takes the port, so that the show's restart has the stand-in in front of it.
-    Only a process whose command line is the page's is signalled; nothing is started here."""
+    Only a process whose command line is the page's is signalled; nothing is started here. Returns once the port is
+    free or the process gone, within 5 s."""
     try:
         number = int((RESULTS / "page.pid").read_text()[:20].strip())
         if b"live/serve.py" not in Path(f"/proc/{number}/cmdline").read_bytes():
@@ -806,7 +807,13 @@ def retire_old_page():
             os.kill(number, 0)
         except OSError:
             return
-        time.sleep(0.02)
+        try:
+            socket.create_connection(("127.0.0.1", settings.port), timeout=0.2).close()
+        except ConnectionRefusedError:
+            return
+        except OSError:
+            pass
+        time.sleep(0.01)
 
 
 def restart(settings, group):
@@ -814,7 +821,7 @@ def restart(settings, group):
     page, updating, show = (f"{settings.unit(r)}.service" for r in ("page", "updating", "show"))
     if group == "show":
         systemctl("stop", page)
-        retire_old_page()
+        retire_old_page(settings)
         systemctl("start", updating)
         ok = systemctl("restart", show, seconds=RESTART_SECONDS)
         ok = systemctl("start", page) and ok

@@ -34,7 +34,7 @@ MUTATIONS = [
        '    if False:')],
      "TheDeploy.test_a_page_change_restarts_the_show_while_the_page_has_no_unit_of_its_own"),
     ("cond. 1, F5: the cutover leaves the old page on the port", D,
-     [("        systemctl(\"stop\", page)\n        retire_old_page()\n", "        systemctl(\"stop\", page)\n")],
+     [("        systemctl(\"stop\", page)\n        retire_old_page(settings)\n", "        systemctl(\"stop\", page)\n")],
      "TheDeploy.test_the_cutover_stops_the_page_the_show_started_itself_and_nothing_else"),
     ("cond. 1: the cutover signals any process named in the pid file", D,
      [('        if b"live/serve.py" not in Path(f"/proc/{number}/cmdline").read_bytes():\n            return\n', "")],
