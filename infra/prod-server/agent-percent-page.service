@@ -1,0 +1,12 @@
+# The live page in a unit of its own (AP-24): the show's start restarts it once a film is stored, and the deploy
+# restarts it for a change of the page alone. It conflicts with the stand-in, so that starting one stops the other.
+[Unit]
+Description=Agent%%: the live page (AP-24)
+Conflicts=agent-percent-updating.service
+
+[Service]
+Type=simple
+EnvironmentFile=%h/show.env
+ExecStart=/usr/bin/python3 %h/show/agent-percent/services/web/live/serve.py
+Restart=on-failure
+RestartSec=2

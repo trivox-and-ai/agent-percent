@@ -5,6 +5,7 @@ Viewers from outside come through the VPN's public-address service, which forwar
 """
 import json
 import os
+import re
 import select
 import socket
 import sys
@@ -16,6 +17,30 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "runner" / "results"
+CHECKOUT = HERE.parents[2]
+COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+def head(checkout=CHECKOUT):
+    """The commit the checkout stands at, read from its git folder without running git, or None (AP-24)."""
+    try:
+        git = checkout / ".git"
+        text = (git / "HEAD").read_text()[:200].strip()
+        if text.startswith("ref: refs/"):
+            ref = text[5:]
+            path = git / ref
+            if path.is_file():
+                text = path.read_text()[:200].strip()
+            else:
+                found = [line.split(" ")[0] for line in (git / "packed-refs").read_text().splitlines()
+                         if line.endswith(" " + ref)]
+                text = found[0] if found else ""
+        return text if COMMIT.fullmatch(text) else None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+STARTED = head()  # the commit this page server started from: open pages reload only when it changes
 
 
 def page_port(text):
@@ -151,6 +176,11 @@ class Page(BaseHTTPRequestHandler):
                         "application/json")
         elif address.path == "/picture":
             self.picture()
+        elif address.path == "/version":  # AP-24: the checkout's commit and the one this server started from
+            self.answer(json.dumps({"head": head(), "started": STARTED}).encode(), "application/json")
+        elif address.path == "/deploys":  # AP-24: the deploy's public records, a file of fixed fields
+            path = self.results / "deploys.json"
+            self.answer(path.read_bytes() if path.is_file() else b"[]", "application/json")
         else:
             self.send_error(404)
 
@@ -160,6 +190,7 @@ class Page(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Agent-Percent", "page")  # AP-24: the deploy's health check tells the page from the stand-in
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
         self.end_headers()
         self.wfile.write(data)

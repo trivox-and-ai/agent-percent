@@ -1,0 +1,1567 @@
+"""Checks of the deploy (AP-24) that need neither the real service manager nor the real container daemon.
+
+Each case builds a throw-away world: a bare repository as `origin`, a clone marked `test` as the show's checkout,
+`systemctl` and `docker` replaced on PATH by stubs that write down every call, and a page on a loopback port that
+answers as the real page or as the stand-in, depending on what the stubbed units did. The deploy runs in this process
+with its limits made short. Nothing real is started, stopped, built or pruned. test_deploy_live.py runs the parts
+that need the real manager and the real daemon, with test names only.
+"""
+import contextlib
+import fcntl
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path[:0] = [str(REPO / "tools"), str(REPO / "services" / "web" / "live"), str(REPO / "infra" / "monitor")]
+import check_private  # noqa: E402
+import updating  # noqa: E402
+
+REAL_GIT = shutil.which("git")
+TEST_LAB, TEST_UNITS = "agent-percent-lab-test", "agent-percent-test"
+# Known values of every kind that must never reach an output; in pieces, because this file is scanned like any other.
+SECRET_HOST = "ap24" + "secrethost.example"
+SECRET_HOME = "/ho" + "me/ap24user/secret"
+SECRET_IP = "10.24" + ".77.5"
+SECRET_LOGIN = "ap24user" + "@" + "ap24box"
+SECRET_LINE = "AP24_TOKEN=" + "s3cr3t-ap24-value"
+SECRETS = (SECRET_HOST, SECRET_HOME, SECRET_IP, SECRET_LOGIN, "s3cr3t-ap24-value")
+JPEG = b"\xff\xd8\xff\xe0" + bytes(64) + b"\xff\xd9"
+
+# The files of the real tree a world's commits carry; everything else in it is made up.
+CARRIED = [
+    "infra/prod-server/deploy", "infra/prod-server/downtime", "infra/prod-server/public-check",
+    "infra/prod-server/results-check", "infra/prod-server/agent-percent-show.service",
+    "infra/prod-server/agent-percent-page.service", "infra/prod-server/agent-percent-updating.service",
+    "infra/prod-server/agent-percent-deploy.service", "infra/prod-server/agent-percent-deploy.timer",
+    "infra/monitor/agent-percent-monitor.service", "infra/monitor/agent-percent-monitor.timer",
+    "infra/monitor/monitor.py", "infra/monitor/thresholds.toml", "services/runner/guard",
+    "services/runner/lab/Dockerfile", "services/web/live/serve.py", "services/web/live/updating.py",
+]
+
+SYSTEMCTL = r'''#!/usr/bin/env python3
+"""Stands in for `systemctl --user`: notes each call and plays the units of the page, the stand-in and the show."""
+import json, os, subprocess, sys, time
+from pathlib import Path
+state = Path(os.environ["FAKE_STATE"])
+args = [a for a in sys.argv[1:] if a not in ("--user", "--quiet", "--no-block")]
+with open(state / "systemctl", "a") as calls:
+    calls.write(json.dumps(args) + "\n")
+how = json.loads((state / "how.json").read_text()) if (state / "how.json").exists() else {}
+if how.get("error_text"):
+    print(how["error_text"], file=sys.stderr)
+verb, unit = (args + ["", ""])[:2]
+units = os.environ.get("FAKE_UNITS", "agent-percent-test")
+def head():
+    return subprocess.run(["git", "-C", os.environ["FAKE_CHECKOUT"], "rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout.strip()
+def page(mode):
+    (state / "mode").write_text(mode)
+    if mode == "page":
+        (state / "started").write_text(head())
+if verb == "is-active":
+    state = "inactive" if unit in how.get("inactive", []) else how.get("active", "active")
+    print(state)
+    sys.exit(0 if state == "active" else 3)
+elif verb in ("restart", "start") and unit == units + "-show.service":
+    time.sleep(how.get("show_sleep", 0))
+    # `show start` builds the lab's image with the labels of its own commit (a cache hit) and starts the lab from it
+    tree = subprocess.run(["git", "-C", os.environ["FAKE_CHECKOUT"], "rev-parse", "HEAD:services/runner/lab"],
+                          capture_output=True, text=True).stdout.strip()
+    docker = json.loads((state / "docker.json").read_text())
+    lab = os.environ["FAKE_LAB"]
+    if how.get("show_builds", True):
+        ident = "sha256:%064d" % (len(docker["images"]) + 100)
+        docker["images"][ident] = {"labels": {"agent-percent.project": "1", "agent-percent.lab-tree": tree}, "size": 100}
+        docker["tags"][lab] = ident
+    docker["containers"][lab] = {"image": docker["tags"].get(lab), "running": True}
+    (state / "docker.json").write_text(json.dumps(docker))
+    page("page")
+elif verb in ("restart", "start") and unit == units + "-page.service":
+    page("page")
+elif verb == "start" and unit == units + "-updating.service":
+    page("updating")
+elif verb == "stop" and unit == units + "-page.service":
+    if (state / "mode").exists() and (state / "mode").read_text() == "page":
+        page("down")
+sys.exit(how.get("exit", 0))
+'''
+
+DOCKER = r'''#!/usr/bin/env python3
+"""Stands in for docker: notes each call and keeps images, tags and containers in docker.json."""
+import json, os, sys, time
+from pathlib import Path
+state = Path(os.environ["FAKE_STATE"])
+args = sys.argv[1:]
+with open(state / "docker", "a") as calls:
+    calls.write(json.dumps(args) + "\n")
+how = json.loads((state / "how.json").read_text()) if (state / "how.json").exists() else {}
+if how.get("error_text"):
+    print(how["error_text"], file=sys.stderr)
+time.sleep(how.get("docker_sleep", 0))
+data = json.loads((state / "docker.json").read_text())
+def save():
+    (state / "docker.json").write_text(json.dumps(data))
+def ident_of(name):
+    return data["tags"].get(name) or data["tags"].get(name.split(":")[0] if name.endswith(":latest") else "")
+if args[:2] == ["image", "inspect"]:
+    ident = ident_of(args[-1])
+    if not ident:
+        sys.exit(1)
+    image = data["images"][ident]
+    if ".Labels" in args[3]:
+        print(json.dumps(ident), json.dumps(image["size"]), json.dumps(image["labels"] or None))
+    else:
+        print(ident)
+elif args[:2] == ["container", "inspect"]:
+    container = data["containers"].get(args[-1])
+    if not container:
+        sys.exit(1)
+    print(json.dumps(container["image"]), json.dumps(container["running"]))
+elif args[0] == "tag":
+    data["tags"][args[2]] = ident_of(args[1])
+    save()
+elif args[0] == "build":
+    if how.get("build_fails"):
+        sys.exit(1)
+    tag = args[args.index("--tag") + 1]
+    labels = dict(a.split("=", 1) for i, a in enumerate(args) if i and args[i - 1] == "--label")
+    ident = "sha256:%064d" % (len(data["images"]) + 1)
+    data["images"][ident] = {"labels": labels, "size": how.get("built_size", 100)}
+    data["tags"][tag] = ident
+    save()
+elif args[:2] == ["image", "prune"]:
+    pass
+'''
+
+GIT = r'''#!/bin/sh
+# Stands in for git in front of the real one: notes network calls and their environment, and sleeps or answers
+# wrongly when the test says so.
+case " $* " in
+*" ls-remote "* | *" fetch "*)
+    echo "$* | prompt=${GIT_TERMINAL_PROMPT-} askpass=${GIT_ASKPASS-}" >> "$FAKE_STATE/git"
+    ;;
+esac
+case " $* " in
+*" ls-remote "*)
+    if [ -f "$FAKE_STATE/ls-remote-sleep" ]; then sleep "$(cat "$FAKE_STATE/ls-remote-sleep")"; fi
+    if [ -f "$FAKE_STATE/ls-remote-answer" ]; then cat "$FAKE_STATE/ls-remote-answer"; exit 0; fi
+    ;;
+*" fetch "*)
+    if [ -f "$FAKE_STATE/fetch-sleep" ]; then sleep "$(cat "$FAKE_STATE/fetch-sleep")"; fi
+    ;;
+esac
+exec @GIT@ "$@"
+'''
+
+FAKE_AGENT = '''import sys, time
+time.sleep(float(sys.argv[1]) if len(sys.argv) > 1 else 60)
+'''
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def sh(*args, cwd=None, env=None, check=True):
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, check=check)
+
+
+class Page(BaseHTTPRequestHandler):
+    """The page on its loopback port: the real page, the stand-in or nothing, as the stubbed units left it; `how` breaks
+    one part at a time."""
+    protocol_version = "HTTP/1.0"
+    world = None
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        world, how = self.world, self.world.how
+        mode = world.mode()
+        if mode == "down":
+            self.connection.close()
+            return
+        if mode == "updating":
+            status, headers, body = updating.answer(self.path.split("?")[0])
+            self.send_response(status)
+            for key, value in headers + [("X-Agent-Percent", "updating")]:
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        path = self.path.split("?")[0]
+        if how.get("slow") == path:
+            self.send_response(200)
+            self.end_headers()
+            for _ in range(40):
+                self.wfile.write(b" ")
+                self.wfile.flush()
+                time.sleep(0.25)
+            return
+        broken = (world.checkout / "broken").exists() or how.get("broken_always")
+        if path == "/":
+            self.reply(200, b"<html>the page</html>", marker=how.get("marker", "page"))
+        elif path == "/story":
+            if how.get("story") == "text":
+                return self.reply(200, b"not json")
+            if how.get("story") == "huge":
+                return self.reply(200, json.dumps({"events": [], "pad": "x" * (3 * 2 ** 20)}).encode())
+            if how.get("story") == "endless":
+                self.send_response(200)
+                self.send_header("X-Agent-Percent", "page")
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    for _ in range(400):
+                        self.wfile.write(b"x" * 65536)
+                return
+            self.reply(200, json.dumps({"now": 1, "next": 0, "events": [], "damaged": 0}).encode())
+        elif path == "/picture":
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=next")
+            self.end_headers()
+            picture = {"none": None, "text": b"plain text, not a picture", "huge": b"\xff\xd8" + bytes(5 * 2 ** 20)}.get(
+                how.get("picture"), JPEG)
+            with contextlib.suppress(OSError):
+                if picture is not None:
+                    self.wfile.write(b"--next\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(picture))
+                    self.wfile.write(picture + b"\r\n")
+                time.sleep(0.3 if picture is not None else 4)
+        elif path == "/version":
+            if broken:
+                return self.reply(500, b"broken")
+            started = (world.fake / "started").read_text() if (world.fake / "started").exists() else None
+            head = how.get("head") or world.head()
+            self.reply(200, json.dumps({"head": head, "started": how.get("started") or started}).encode())
+        else:
+            self.reply(404, b"no")
+
+    def reply(self, status, body, marker="page"):
+        self.send_response(status)
+        if marker:
+            self.send_header("X-Agent-Percent", marker)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class World:
+    """A throw-away origin, a test checkout of it, stubs and a page."""
+
+    def __init__(self, case, mark="test", port=None, lab=TEST_LAB, units=TEST_UNITS, page=True, extra_env=None):
+        folder = tempfile.TemporaryDirectory()
+        case.addCleanup(folder.cleanup)
+        self.case = case
+        self.root = Path(folder.name)
+        self.home = self.root / "home"
+        self.fake = self.root / "fake"
+        self.bin = self.root / "bin"
+        self.state = self.root / "state"
+        for path in (self.home, self.fake, self.bin):
+            path.mkdir()
+        self.how = {}
+        (self.fake / "docker.json").write_text(json.dumps({"images": {}, "tags": {}, "containers": {}}))
+        for name, text in (("systemctl", SYSTEMCTL), ("docker", DOCKER), ("git", GIT.replace("@GIT@", REAL_GIT))):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        self.src = self.root / "src"
+        self.src.mkdir()
+        self.git("init", "--quiet", "--initial-branch=main", cwd=self.src)
+        for part in CARRIED:
+            target = self.src / part
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / part, target)
+        (self.src / "services" / "runner" / "lab" / "lab.py").write_text("# the lab\n")
+        (self.src / "docs").mkdir()
+        (self.src / "docs" / "note.md").write_text("a note\n")
+        (self.src / ".gitignore").write_text("services/runner/results/\n")
+        # The world's home is on the scratch filesystem: its critical level is lowered so that the headroom rule
+        # holds only where a test makes the image too large to fit.
+        thresholds = self.src / "infra" / "monitor" / "thresholds.toml"
+        text = thresholds.read_text()
+        assert "critical_free_gb = 3 " in text
+        thresholds.write_text(text.replace("critical_free_gb = 3 ", "critical_free_gb = 0.001 "))
+        self.commit("first")
+        self.origin = self.root / "origin.git"
+        self.git("clone", "--quiet", "--bare", str(self.src), str(self.origin))
+        self.git("remote", "add", "origin", str(self.origin), cwd=self.src)
+        self.checkout = self.root / "checkout"
+        self.git("clone", "--quiet", str(self.origin), str(self.checkout))
+        self.git("config", "agent-percent.checkout", mark, cwd=self.checkout)
+        self.git("checkout", "--quiet", "--detach", "HEAD", cwd=self.checkout)
+        self.results = self.checkout / "services" / "runner" / "results"
+        self.results.mkdir(parents=True)
+        (self.results / "story.jsonl").write_text("")
+        self.port = port or free_port()
+        self.show_env = self.home / "show.env"
+        self.show_env.write_text(f"AGENT_PERCENT_HOST={SECRET_HOST}\nLAB_NAME={lab}\nAGENT_PERCENT_PORT={self.port}\n"
+                                 f"{SECRET_LINE}\n")
+        self.env = {
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.home), "FAKE_STATE": str(self.fake),
+            "FAKE_CHECKOUT": str(self.checkout), "FAKE_LAB": lab, "FAKE_UNITS": units,
+            "AGENT_PERCENT_PORT": str(self.port), "LAB_NAME": lab, "AGENT_PERCENT_UNITS": units,
+            "AGENT_PERCENT_HOST": SECRET_HOST, "AGENT_PERCENT_DEPLOY_STATE": str(self.state),
+            "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_STATE_HOME": str(self.home / ".state"),
+            "SHOW_ENV": str(self.show_env), "DEPLOY_ENV": str(self.home / "deploy.env"),
+            "AGENT_PERCENT_MONITOR_STATE": str(self.home / "monitor-state"), **(extra_env or {})}
+        (self.fake / "mode").write_text("page")
+        (self.fake / "started").write_text(self.head())
+        if page:
+            handler = type("WorldPage", (Page,), {"world": self})
+            self.server = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
+            self.server.daemon_threads = True
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+            case.addCleanup(self.server.server_close)
+            case.addCleanup(self.server.shutdown)
+        self.out = io.StringIO()
+        self.module = None
+
+    # ----- git
+
+    def git(self, *args, cwd=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env |= {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL":
+                "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        return sh(REAL_GIT, *args, cwd=cwd or self.src, env=env).stdout.strip()
+
+    def commit(self, subject, files=None, removed=(), push=False, branch=None):
+        for name, text in (files or {}).items():
+            path = self.src / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        for name in removed:
+            (self.src / name).unlink()
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "--allow-empty", "-m", subject)
+        commit = self.git("rev-parse", "HEAD")
+        if push:
+            self.git("push", "--quiet", "origin", f"HEAD:{branch or 'main'}")
+        return commit
+
+    def head(self):
+        return sh(REAL_GIT, "-C", str(self.checkout), "rev-parse", "HEAD").stdout.strip()
+
+    # ----- the stubs
+
+    def mode(self):
+        return (self.fake / "mode").read_text()
+
+    def calls(self, tool):
+        path = self.fake / tool
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def set_how(self, **how):
+        (self.fake / "how.json").write_text(json.dumps(how))
+
+    def docker_state(self):
+        return json.loads((self.fake / "docker.json").read_text())
+
+    def lab_running(self, tree=None, labelled=True):
+        """A lab built by `show start` at the checkout's commit, as the live show has it."""
+        tree = tree or sh(REAL_GIT, "-C", str(self.checkout), "rev-parse", "HEAD:services/runner/lab").stdout.strip()
+        data = self.docker_state()
+        data["images"]["sha256:" + "a" * 64] = {"labels": {"agent-percent.project": "1", "agent-percent.lab-tree": tree}
+                                                if labelled else {}, "size": 100}
+        data["tags"][self.env["LAB_NAME"]] = "sha256:" + "a" * 64
+        data["containers"][self.env["LAB_NAME"]] = {"image": "sha256:" + "a" * 64, "running": True}
+        (self.fake / "docker.json").write_text(json.dumps(data))
+
+    # ----- the deploy, in this process
+
+    def load(self, **limits):
+        name = f"deploy_{id(self)}_{time.monotonic_ns()}"
+        loader = importlib.machinery.SourceFileLoader(name, str(self.checkout / "infra" / "prod-server" / "deploy"))
+        spec = importlib.util.spec_from_loader(name, loader)
+        module = importlib.util.module_from_spec(spec)
+        writes, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # a cache file would be a local change
+        try:
+            loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = writes
+        quick = {"HEALTH_SECONDS": 2, "HEALTH_EVERY": 0.2, "IDEA_LIMIT": 2, "PROBE_HTTP": 1, "PROBE_DOCKER": 2,
+                 "RESTART_SECONDS": 10, "LS_REMOTE_SECONDS": 5, "GIT_SECONDS": 10} | limits
+        for key, value in quick.items():
+            setattr(module, key, value)
+        self.module = module
+        return module
+
+    def deploy(self, *argv, **limits):
+        module = self.load(**limits) if limits or self.module is None else self.module
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = module.main(list(argv))
+        self.out.write(out.getvalue() + err.getvalue())
+        return code, out.getvalue() + err.getvalue()
+
+    def records(self):
+        path = self.state / "deploys.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def restarts(self):
+        return [c for c in self.calls("systemctl") if c[0] in ("restart", "start", "stop")]
+
+    def outputs(self):
+        texts = {"console": self.out.getvalue()}
+        for path in list(self.state.rglob("*")) + [self.results / "deploys.json"]:
+            if path.is_file() and path.name not in ("lock", "probe.log"):
+                texts[str(path.name)] = path.read_text(errors="replace")
+        texts["brief"] = self.deploy("brief")[1]
+        return texts
+
+
+def scan(case, texts):
+    for place, text in texts.items():
+        for secret in SECRETS:
+            case.assertNotIn(secret, text, place)
+        found = check_private.Scan().found(text)
+        case.assertEqual([kind for _, kind in found if kind != "a value from the private list"], [], place)
+
+
+class TheDeploy(unittest.TestCase):
+    def test_no_argument_takes_the_newest_main(self):
+        world = World(self)
+        world.lab_running()
+        new = world.commit("docs: a second note", {"docs/two.md": "two\n"}, push=True)
+        code, _ = world.deploy()
+        self.assertEqual(code, 0)
+        self.assertEqual(world.head(), new)
+        self.assertEqual(world.records()[-1]["result"], "deployed")
+
+    def test_a_tag_annotated_or_light_is_deployed(self):
+        world = World(self)
+        world.lab_running()
+        one = world.commit("docs: one", {"docs/one.md": "1\n"}, push=True)
+        world.git("tag", "light-one")
+        two = world.commit("docs: two", {"docs/two.md": "2\n"}, push=True)
+        world.git("tag", "-a", "-m", "release", "annotated-two")
+        world.git("push", "--quiet", "origin", "--tags")
+        self.assertEqual(world.deploy("light-one")[0], 0)
+        self.assertEqual(world.head(), one)
+        self.assertEqual(world.deploy("annotated-two")[0], 0)
+        self.assertEqual(world.head(), two)
+
+    def test_a_commit_or_tag_of_a_side_branch_is_refused_and_changes_nothing(self):
+        world = World(self)
+        world.lab_running()
+        before = world.head()
+        world.git("checkout", "--quiet", "-b", "side")
+        side = world.commit("docs: side", {"docs/side.md": "s\n"}, push=True, branch="side")
+        world.git("tag", "side-tag")
+        world.git("push", "--quiet", "origin", "--tags")
+        world.git("fetch", "--quiet", "origin", "+refs/heads/side:refs/remotes/origin/side", cwd=world.checkout)
+        for target in (side, "side-tag"):
+            code, text = world.deploy(target)
+            self.assertEqual(code, 2, text)
+            self.assertIn("not a commit of main", text)
+        self.assertEqual(world.head(), before)
+        self.assertEqual(world.restarts(), [])
+        self.assertEqual(world.records(), [])
+
+    def restarted(self, files):
+        world = World(self)
+        world.lab_running()
+        world.commit("change", files, push=True)
+        code, text = world.deploy()
+        self.assertEqual(code, 0, text)
+        return [c[:2] for c in world.restarts()], world
+
+    def test_only_what_changed_is_restarted(self):
+        u = TEST_UNITS
+        docs, _ = self.restarted({"docs/two.md": "2\n", "board/x.md": "x\n", "infra/prod-server/README.md": "r\n"})
+        self.assertEqual(docs, [])
+        page, _ = self.restarted({"services/web/live/index.html": "<html>\n"})
+        self.assertEqual(page, [["start", f"{u}-updating.service"], ["restart", f"{u}-page.service"]])
+        show = [["stop", f"{u}-page.service"], ["start", f"{u}-updating.service"], ["restart", f"{u}-show.service"],
+                ["start", f"{u}-page.service"]]
+        runner, _ = self.restarted({"services/runner/agent/agent.py": "# the agent\n"})
+        self.assertEqual(runner, show)
+        unlisted, _ = self.restarted({"somewhere/new.txt": "n\n"})
+        self.assertEqual(unlisted, show)
+
+    def test_a_page_change_restarts_the_show_while_the_page_has_no_unit_of_its_own(self):
+        world = World(self)
+        world.lab_running()
+        world.set_how(inactive=[f"{TEST_UNITS}-page.service"])
+        world.commit("page", {"services/web/live/index.html": "<html>\n"}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        self.assertIn(["restart", f"{TEST_UNITS}-show.service"], [c[:2] for c in world.restarts()])
+        self.assertEqual(world.records()[-1]["group"], "show")
+
+    def test_a_rename_counts_on_both_sides(self):
+        world = World(self)
+        world.lab_running()
+        world.commit("seed", {"services/runner/old.py": "x = 1\n" * 20}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        (world.src / "services" / "runner" / "old.py").rename(world.src / "docs" / "old.py")
+        world.commit("move a file of the runner to the documents", push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        self.assertIn(["restart", f"{TEST_UNITS}-show.service"], [c[:2] for c in world.restarts()][-4:])
+
+    def test_a_change_too_long_to_read_restarts_everything(self):
+        world = World(self)
+        world.lab_running()
+        world.commit("many documents", {f"docs/n{i}.md": f"{i}\n" for i in range(60)}, push=True)
+        code, text = world.deploy(DIFF_CAP=200)
+        self.assertEqual(code, 0, text)
+        self.assertIn(["restart", f"{TEST_UNITS}-show.service"], [c[:2] for c in world.restarts()])
+
+    def test_a_changed_unit_file_is_reloaded_before_any_restart(self):
+        world = World(self)
+        world.lab_running()
+        unit = (REPO / "infra/prod-server/agent-percent-show.service").read_text() + "# changed\n"
+        world.commit("a changed unit", {"infra/prod-server/agent-percent-show.service": unit}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        verbs = [c[0] for c in world.calls("systemctl")]
+        self.assertIn("daemon-reload", verbs)
+        self.assertLess(verbs.index("daemon-reload"), verbs.index("restart"))
+        installed = world.home / ".config" / "systemd" / "user" / f"{TEST_UNITS}-show.service"
+        self.assertIn("# changed", installed.read_text())
+
+
+class Credentials(unittest.TestCase):
+    def test_an_address_with_a_name_is_refused(self):
+        world = World(self)
+        world.git("remote", "set-url", "origin", f"https://{SECRET_LOGIN.split('@')[0]}@example.com/x.git", cwd=world.checkout)
+        code, text = world.deploy()
+        self.assertEqual(code, 2)
+        self.assertIn("carries a name or a credential", text)
+        self.assertNotIn(SECRET_LOGIN.split("@")[0], text)
+
+    def test_reading_runs_without_a_prompt_or_a_credential_helper(self):
+        world = World(self)
+        world.lab_running()
+        world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        lines = (world.fake / "git").read_text().splitlines()
+        self.assertTrue(any("ls-remote" in line for line in lines) and any("fetch" in line for line in lines))
+        for line in lines:
+            self.assertIn("credential.helper=", line)
+            self.assertIn("prompt=0", line)
+            self.assertIn("askpass=/bin/false", line)
+        own = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}  # as the deploy reads it
+        self.assertEqual(sh(REAL_GIT, "-C", str(world.checkout), "config", "--get-regexp", "credential", env=own,
+                            check=False).stdout, "")
+
+
+class ByItself(unittest.TestCase):
+    def test_auto_deploys_a_new_head_and_ignores_the_same_and_a_failed_one(self):
+        world = World(self)
+        world.lab_running()
+        self.assertEqual(world.deploy("auto")[0], 0)
+        self.assertEqual(world.records(), [], "nothing new: no record")
+        new = world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        self.assertEqual(world.head(), new)
+        broken = world.commit("broken", {"broken": "x\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 1)
+        self.assertEqual(world.head(), new)
+        count = len(world.records())
+        restarts = len(world.restarts())
+        self.assertEqual(world.deploy("auto")[0], 0)
+        self.assertEqual((len(world.records()), len(world.restarts())), (count, restarts), "a failed head is not retried")
+        self.assertIn(broken, (world.state / "failed").read_text())
+
+    def test_the_timer_looks_every_five_minutes_and_catches_up(self):
+        text = (HERE / "agent-percent-deploy.timer").read_text()
+        self.assertIn("OnCalendar=*:0/5\n", text)
+        self.assertIn("AccuracySec=10s\n", text)
+        self.assertIn("Persistent=true\n", text)
+        self.assertIn("WantedBy=timers.target", text)
+
+    def test_a_repository_that_does_not_answer_ends_the_run(self):
+        world = World(self)
+        (world.fake / "ls-remote-sleep").write_text("6")
+        began = time.monotonic()
+        code, text = world.deploy("auto", LS_REMOTE_SECONDS=1)
+        self.assertEqual(code, 5)
+        self.assertIn("unreachable", text)
+        self.assertLess(time.monotonic() - began, 4)
+        self.assertEqual(world.records(), [])
+
+    def test_a_fetch_that_hangs_ends_the_run_as_unreachable(self):
+        world = World(self)
+        world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+        before = world.head()
+        (world.fake / "fetch-sleep").write_text("6")
+        began = time.monotonic()
+        code, text = world.deploy("auto", GIT_SECONDS=1)
+        self.assertEqual(code, 5, text)
+        self.assertLess(time.monotonic() - began, 4)
+        self.assertEqual(world.head(), before)
+
+    def test_an_answer_that_is_not_one_commit_of_main_is_refused(self):
+        for answer in ("garbage\n", "a" * 40 + "\trefs/heads/main\n" + "b" * 40 + "\trefs/heads/main\n",
+                       "a" * 40 + "\trefs/heads/other\n", "A" * 40 + "\trefs/heads/main\n"):
+            with self.subTest(answer=answer[:12]):
+                world = World(self)
+                (world.fake / "ls-remote-answer").write_text(answer)
+                code, text = world.deploy("auto")
+                self.assertEqual(code, 5, text)
+                self.assertEqual(world.restarts(), [])
+
+    def test_a_held_lock_ends_the_run_at_once(self):
+        world = World(self)
+        world.state.mkdir()
+        with open(world.state / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+            began = time.monotonic()
+            code, text = world.deploy("auto")
+        self.assertEqual(code, 4)
+        self.assertIn("busy", text)
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(world.calls("git"), [])
+
+    def test_a_merge_during_a_deploy_is_taken_by_the_first_poll_after_it(self):
+        world = World(self)
+        world.lab_running()
+        world.state.mkdir()
+        newest = world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+        with open(world.state / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(world.deploy("auto")[0], 4)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        self.assertEqual(world.head(), newest)
+
+    def test_a_killed_deploy_leaves_no_lock_behind_even_with_a_child_alive(self):
+        world = World(self)
+        world.lab_running()
+        world.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+        world.set_how(show_sleep=30)
+        env = {**world.env, "PYTHONDONTWRITEBYTECODE": "1"}
+        deploy = subprocess.Popen([sys.executable, str(world.checkout / "infra/prod-server/deploy")], env=env,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(lambda: os.killpg(deploy.pid, signal.SIGKILL) if deploy.poll() is None else None)
+        deadline = time.monotonic() + 20
+        while not any(c[:2] == ["restart", f"{TEST_UNITS}-show.service"] for c in world.calls("systemctl")):
+            self.assertLess(time.monotonic(), deadline, "the restart did not begin")
+            time.sleep(0.1)
+        children = sh("pgrep", "-s", str(deploy.pid), check=False).stdout.split()
+        deploy.kill()
+        deploy.wait()
+        self.addCleanup(lambda: [os.kill(int(p), signal.SIGKILL) for p in children
+                                 if Path(f"/proc/{p}").exists()])
+        self.assertTrue(any(Path(f"/proc/{p}").exists() for p in children if int(p) != deploy.pid), "a child lives on")
+        began = time.monotonic()
+        world.set_how()
+        code, text = world.deploy("health")
+        self.assertNotIn("busy", text)
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_the_units_time_limit_covers_every_bound_of_the_deploy(self):
+        world = World(self, page=False)
+        module = world.load(HEALTH_SECONDS=120, IDEA_LIMIT=600, RESTART_SECONDS=1020, GIT_SECONDS=60)
+        text = (HERE / "agent-percent-deploy.service").read_text()
+        limit = int(re.search(r"^TimeoutStartSec=(\d+)$", text, re.M)[1])
+        source = (HERE / "deploy").read_text()
+        values = {name: int(re.search(rf"^{name} = (\d+)", source, re.M)[1]) for name in
+                  ("GIT_SECONDS", "BUILD_SECONDS", "IDEA_LIMIT", "SHOW_START_SECONDS", "SHOW_STOP_SECONDS",
+                   "HEALTH_SECONDS", "SYSTEMCTL_SECONDS", "SLACK")}
+        total = (values["GIT_SECONDS"] + values["BUILD_SECONDS"] + values["IDEA_LIMIT"]
+                 + 2 * (values["SHOW_START_SECONDS"] + values["SHOW_STOP_SECONDS"] + values["HEALTH_SECONDS"]
+                        + 3 * values["SYSTEMCTL_SECONDS"]) + values["SLACK"])
+        self.assertGreaterEqual(limit, total)
+        self.assertIn(f"= {total} s", text)
+        self.assertEqual(values["SHOW_START_SECONDS"], int(re.search(
+            r"TimeoutStartSec=(\d+)", (HERE / "agent-percent-show.service").read_text())[1]))
+        self.assertIsNotNone(module)
+
+    def test_every_child_has_a_time_limit(self):
+        source = (HERE / "deploy").read_text()
+        for call in re.findall(r"subprocess\.run\([^\n]*(?:\n[^\n]*){0,3}", source):
+            self.assertIn("timeout=", call, call)
+        self.assertNotRegex(source, r"setsid|nohup|start_new_session")  # nothing long-lived is started by the deploy
+        self.assertEqual(re.findall(r'tool\("public-check".*', source), ['tool("public-check", env={**os.environ, "SHOW_ENV": str(settings.deploy_env)})'],
+                         "public-check reads the name itself and gets none as an argument")
+
+
+class NoPush(unittest.TestCase):
+    def test_nothing_in_the_operational_space_pushes(self):
+        found = []
+        for path in HERE.iterdir():
+            if path.is_file() and not path.name.startswith(("test_", "seen_to_fail")):
+                text = path.read_text(errors="replace")
+                found += [path.name for line in text.splitlines() if re.search(r"\bgit\b.*\bpush\b", line)]
+        self.assertEqual(found, [])
+        readme = (HERE / "README.md").read_text()
+        self.assertIn("admin/requests/2026-12-14-foreman-github-login.md", readme)
+
+
+class Names(unittest.TestCase):
+    spellings = [("test", {"LAB_NAME": "agent-percent-lab-"}), ("test", {"LAB_NAME": "agent-percent-lab-X"}),
+                 ("test", {"AGENT_PERCENT_PORT": " 8125"}), ("test", {"AGENT_PERCENT_PORT": "8125 "})]
+
+    def test_a_test_deploy_names_only_its_own_lab(self):
+        world = World(self)
+        world.lab_running()
+        world.commit("lab", {"services/runner/lab/lab.py": "# a new lab\n"}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        calls = world.calls("docker")
+        self.assertTrue(any(c[0] == "build" for c in calls))
+        for call in calls:
+            names = [a for a in call if a.startswith("agent-percent-lab")]
+            for name in names:
+                self.assertTrue(name.startswith(TEST_LAB), call)
+            self.assertNotIn("agent-percent-lab", call)
+            self.assertNotIn("agent-percent-lab:previous", call)
+
+    def test_the_mark_and_the_names_go_together(self):
+        cases = [("test", {"LAB_NAME": "agent-percent-lab"}), ("test", {"AGENT_PERCENT_PORT": "8018"}),
+                 ("test", {"AGENT_PERCENT_UNITS": "agent-percent"}), ("show", {}), ("dev", {}),
+                 ("test", {"AGENT_PERCENT_PORT": "08018"}), ("test", {"LAB_NAME": "/agent-percent-lab"}),
+                 ("test", {"LAB_NAME": "agent-percent-labx"}), ("test", {"AGENT_PERCENT_UNITS": "agent-percent-T"})]
+        cases += self.spellings
+        for mark, change in cases:
+            with self.subTest(mark=mark, change=change):
+                world = World(self, mark=mark, page=False)
+                world.env.update(change)
+                world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+                before = world.head()
+                code, text = world.deploy()
+                self.assertEqual(code, 2, text)
+                self.assertEqual(world.head(), before)
+                self.assertEqual(world.calls("docker"), [])
+                self.assertEqual(world.restarts(), [])
+
+
+class Hold(unittest.TestCase):
+    def held(self, monitor_text=None, missing=False, marker=False):
+        world = World(self)
+        world.lab_running()
+        world.commit("lab", {"services/runner/lab/lab.py": "# a new lab\n"}, push=True)
+        module = world.load()
+        if missing:
+            module.MONITOR = world.root / "no-monitor.py"
+        elif monitor_text is not None:
+            stub = world.root / "monitor.py"
+            stub.write_text(monitor_text)
+            module.MONITOR = stub
+        if marker:
+            (world.results / "disk-hold").write_text("held")
+        before = world.head()
+        results = [world.deploy("auto") for _ in range(3)]
+        for code, text in results:
+            self.assertEqual(code, 3, text)
+        self.assertEqual(world.head(), before)
+        verbs = [c[0] for c in world.calls("docker")]
+        for verb in ("build", "pull", "load", "run"):
+            self.assertNotIn(verb, verbs)
+        self.assertEqual(world.restarts(), [])
+        self.assertEqual([r["result"] for r in world.records()], ["held"], "one record per hold, not per poll")
+        return results[0][1]
+
+    def test_a_hold_of_the_monitor_means_no_build_and_no_pull(self):
+        self.assertIn("the disk is nearly full", self.held("import sys\nsys.exit(1)\n"))
+
+    def test_a_monitor_that_fails_is_a_hold(self):
+        self.assertIn("the disk is nearly full", self.held("import sys\nsys.exit(2)\n"))
+
+    def test_a_missing_monitor_is_a_hold(self):
+        self.assertIn("resource monitor is not in this checkout", self.held(missing=True))
+
+    def test_the_marker_of_the_show_alone_is_a_hold(self):
+        self.assertIn("the disk is nearly full", self.held(marker=True))
+
+    def test_too_little_room_for_the_build_is_a_hold(self):
+        world = World(self)
+        world.lab_running()
+        data = world.docker_state()
+        data["images"]["sha256:" + "a" * 64]["size"] = 10 ** 15
+        (world.fake / "docker.json").write_text(json.dumps(data))
+        world.commit("lab", {"services/runner/lab/lab.py": "# a new lab\n"}, push=True)
+        code, text = world.deploy()
+        self.assertEqual(code, 3)
+        self.assertIn("too little room", text)
+        self.assertNotIn("build", [c[0] for c in world.calls("docker")])
+
+    def test_a_pass_prunes_only_the_projects_dangling_images_and_the_build_never_pulls(self):
+        world = World(self)
+        world.lab_running()
+        world.commit("lab", {"services/runner/lab/lab.py": "# a new lab\n"}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        calls = world.calls("docker")
+        build = next(c for c in calls if c[0] == "build")
+        self.assertIn("--pull=false", build)
+        self.assertNotIn("--pull", build)
+        self.assertIn("agent-percent.project=1", build)
+        prunes = [c for c in calls if c[:2] == ["image", "prune"]]
+        self.assertEqual(prunes, [["image", "prune", "--force", "--filter", "label=agent-percent.project=1"]])
+        self.assertIn(["tag", TEST_LAB, f"{TEST_LAB}:previous"], calls)
+
+
+class Install(unittest.TestCase):
+    def install(self, world):
+        code, text = world.deploy("install")
+        self.assertEqual(code, 0, text)
+        return text
+
+    def test_install_writes_the_settings_and_the_units_and_enables_the_timers_once(self):
+        world = World(self, page=False)
+        first = self.install(world)
+        settings = world.home / "deploy.env"
+        self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
+        lines = settings.read_text().splitlines()
+        self.assertEqual(sorted(line.split("=")[0] for line in lines), ["AGENT_PERCENT_HOST", "AGENT_PERCENT_PORT", "LAB_NAME"])
+        self.assertNotIn(SECRET_LINE, settings.read_text())
+        units = world.home / ".config" / "systemd" / "user"
+        names = sorted(p.name for p in units.iterdir())
+        self.assertEqual(names, sorted(f"{TEST_UNITS}-{n}" for n in (
+            "show.service", "page.service", "updating.service", "deploy.service", "deploy.timer", "monitor.service",
+            "monitor.timer")))
+        texts = {p.name: p.read_text() for p in units.iterdir()}
+        for name, text in texts.items():
+            self.assertNotIn("@CHECKOUT@", text, name)
+            self.assertNotIn("%h/show/agent-percent", text, name)
+            self.assertNotRegex(text, r"(?<![\w/.-])agent-percent-(show|page|updating|deploy|monitor)\b", name)
+        self.assertIn(f"{world.checkout}/infra/monitor/monitor.py run", texts[f"{TEST_UNITS}-monitor.service"])
+        self.assertIn(f"Environment=AGENT_PERCENT_MONITOR_STATE={world.home / 'monitor-state'}",
+                      texts[f"{TEST_UNITS}-monitor.service"])
+        self.assertIn(f"Conflicts={TEST_UNITS}-updating.service", texts[f"{TEST_UNITS}-page.service"])
+        calls = [c for c in world.calls("systemctl")]
+        self.assertIn(["enable", "--now", f"{TEST_UNITS}-deploy.timer"], calls)
+        self.assertIn(["enable", "--now", f"{TEST_UNITS}-monitor.timer"], calls)
+        self.assertIn(["daemon-reload"], calls)
+        before = {p.name: p.read_text() for p in units.iterdir()} | {"env": settings.read_text()}
+        reloads = calls.count(["daemon-reload"])
+        second = self.install(world)
+        after = {p.name: p.read_text() for p in units.iterdir()} | {"env": settings.read_text()}
+        self.assertEqual(before, after, "a second install changes nothing")
+        self.assertEqual(world.calls("systemctl").count(["daemon-reload"]), reloads)
+        self.assertIn("unchanged", second)
+        scan(self, {"first": first, "second": second})
+
+    def test_a_changed_value_of_the_shows_settings_is_written_again(self):
+        world = World(self, page=False)
+        self.install(world)
+        world.show_env.write_text(world.show_env.read_text().replace(f"AGENT_PERCENT_PORT={world.port}",
+                                                                     "AGENT_PERCENT_PORT=8125"))
+        self.install(world)
+        self.assertIn("AGENT_PERCENT_PORT=8125", (world.home / "deploy.env").read_text())
+
+    def test_a_refused_install_prints_no_value(self):
+        world = World(self, page=False)
+        world.show_env.write_text(f"AGENT_PERCENT_HOST={SECRET_HOST}\nLAB_NAME=agent-percent-lab-test\n"
+                                  f"AGENT_PERCENT_PORT={SECRET_HOST}\n{SECRET_LINE}\n")
+        code, text = world.deploy("install")
+        self.assertEqual(code, 2)
+        scan(self, {"refusal": text})
+        self.assertFalse((world.home / "deploy.env").exists())
+
+    def test_the_settings_file_has_its_mode_before_any_value_is_written(self):
+        world = World(self, page=False)
+        module = world.load()
+        modes = []
+        real = module.os.fdopen
+        class Watch:
+            def __getattr__(self, name):
+                return getattr(os, name)
+            @staticmethod
+            def fdopen(fd, *args, **kwargs):
+                modes.append(os.fstat(fd).st_mode & 0o777)
+                return real(fd, *args, **kwargs)
+        module.os = Watch()
+        code, text = world.deploy("install")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(modes, [0o600])
+
+    def test_the_deploys_unit_reads_only_its_own_settings(self):
+        text = (HERE / "agent-percent-deploy.service").read_text()
+        self.assertEqual(re.findall(r"^EnvironmentFile=(.*)$", text, re.M), ["%h/deploy.env"])
+        self.assertNotIn("show.env", text)
+        self.assertIn("Type=oneshot", text)
+        self.assertEqual(re.findall(r"^EnvironmentFile=(.*)$", (HERE / "agent-percent-updating.service").read_text(),
+                                    re.M), ["%h/deploy.env"])
+
+
+class Viewer(unittest.TestCase):
+    """The stand-in: fixed routes and bodies, a time limit and a size cap on a request, nothing of it echoed."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.marker = Path(folder.name) / "updating"
+        patches = [mock.patch.object(updating, "MARKER", self.marker), mock.patch.object(updating, "HEAD_SECONDS", 1)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.server = updating.server(free_port(), bind_seconds=1)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def ask(self, raw, wait=5):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=wait) as sock:
+            sock.sendall(raw)
+            data = b""
+            with contextlib.suppress(OSError):
+                while chunk := sock.recv(65536):
+                    data += chunk
+        return data
+
+    def test_the_page_says_that_it_is_being_updated_and_comes_back(self):
+        data = self.ask(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertTrue(data.startswith(b"HTTP/1.1 200 "))
+        self.assertIn(b"X-Agent-Percent: updating", data)
+        self.assertIn(b"Retry-After: 10", data)
+        self.assertIn(b"being updated", data)
+        self.assertIn(b'http-equiv="refresh"', data)
+        self.assertIn(b'{"updating": true', self.ask(b"GET /story?after=5 HTTP/1.1\r\n\r\n"))
+        self.assertTrue(self.ask(b"GET /version HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 503 "))
+
+    def test_a_failed_update_is_told_as_a_failure(self):
+        self.marker.write_text(json.dumps({"failed": True}))
+        data = self.ask(b"GET / HTTP/1.1\r\n\r\n")
+        self.assertIn(b"The update failed", data)
+        self.assertNotIn(b"being updated", data)
+        self.assertIn(b'"failed": true', self.ask(b"GET /story HTTP/1.1\r\n\r\n"))
+
+    def test_every_other_path_is_a_fixed_404_that_echoes_nothing(self):
+        for path in (b"/../agent.log", b"/%2e%2e/x", b"/" + SECRET_HOST.encode(), b"/story/../x"):
+            data = self.ask(b"GET " + path + b" HTTP/1.1\r\nHost: " + SECRET_IP.encode() + b"\r\n\r\n")
+            self.assertTrue(data.startswith(b"HTTP/1.1 404 "), path)
+            self.assertTrue(data.endswith(b"\r\n\r\nNot found"), path)
+            for secret in (SECRET_HOST, SECRET_IP):
+                self.assertNotIn(secret.encode(), data)
+
+    def test_a_slow_client_is_let_go(self):
+        began = time.monotonic()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            data = b""
+            with contextlib.suppress(OSError):
+                for _ in range(40):
+                    sock.sendall(b"G")
+                    time.sleep(0.25)
+                while chunk := sock.recv(1024):
+                    data += chunk
+        self.assertLess(time.monotonic() - began, 4.5)
+        self.assertTrue(data == b"" or data.startswith(b"HTTP/1.1 400 "))
+
+    def test_an_oversized_request_line_is_refused(self):
+        data = self.ask(b"GET /" + b"a" * 5000 + b" HTTP/1.1\r\n\r\n")
+        self.assertTrue(data.startswith(b"HTTP/1.1 400 "), data[:40])
+
+    def test_the_stand_in_answers_never_with_a_server_error(self):
+        for path in (b"/", b"/lab", b"/cv", b"/story", b"/level"):
+            self.assertTrue(self.ask(b"GET " + path + b" HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 200 "), path)
+
+    def test_the_page_shows_the_update_and_reloads_only_on_its_own_commit(self):
+        page = (REPO / "services" / "web" / "live" / "index.html").read_text()
+        self.assertIn("news.updating", page)
+        self.assertIn("being updated", page)
+        self.assertIn("The update failed", page)
+        self.assertRegex(page, r"\.started;")
+        self.assertNotRegex(page, r"\)\)\.head\b|version\.head|\.head;")
+
+    def test_the_served_files_take_no_path_or_parameter(self):
+        import serve  # noqa: E402  (only here: it reads its settings when imported)
+        with tempfile.TemporaryDirectory() as folder:
+            results = Path(folder)
+            (results / "deploys.json").write_text('[{"result": "deployed"}]')
+            (results / "secret.txt").write_text(SECRET_LINE)
+            handler = type("P", (serve.Page,), {"results": results})
+            server = serve.server(handler, free_port())
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            port = server.server_address[1]
+            def get(path):
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                    sock.sendall(b"GET " + path + b" HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+                    data = b""
+                    while chunk := sock.recv(65536):
+                        data += chunk
+                return data
+            self.assertIn(b'[{"result": "deployed"}]', get(b"/deploys"))
+            self.assertIn(b'[{"result": "deployed"}]', get(b"/deploys?file=secret.txt"))
+            for path in (b"/deploys/../secret.txt", b"/deploys/secret.txt", b"/version/x"):
+                self.assertTrue(get(path).startswith(b"HTTP/1.0 404"), path)
+            version = json.loads(get(b"/version").split(b"\r\n\r\n", 1)[1])
+            self.assertEqual(sorted(version), ["head", "started"])
+            self.assertIn(b"X-Agent-Percent: page", get(b"/"))
+
+
+class Idea(unittest.TestCase):
+    def world_with_agent(self, seconds, open_idea=True, alive=True):
+        world = World(self)
+        world.lab_running()
+        world.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+        fake = world.root / "agent" / "agent.py"
+        fake.parent.mkdir()
+        fake.write_text(FAKE_AGENT)
+        if alive:
+            agent = subprocess.Popen([sys.executable, str(fake), str(seconds)])
+            self.addCleanup(lambda: (agent.kill(), agent.wait()))
+            (world.results / "agent.pid").write_text(f"{agent.pid}\n")
+        else:
+            (world.results / "agent.pid").write_text("999999\n")
+        line = {"number": 3, "end": "open" if open_idea else "done", "tokens": 5}
+        (world.results / "ideas.jsonl").write_text(json.dumps({"number": 2, "end": "done"}) + "\n" + json.dumps(line) + "\n")
+        return world
+
+    def deploy_and_time(self, world, **limits):
+        began = time.monotonic()
+        code, text = world.deploy(**limits)
+        self.assertEqual(code, 0, text)
+        return world.records()[-1]["idea"], time.monotonic() - began
+
+    def test_an_idea_that_ends_within_the_limit_is_waited_for(self):
+        world = self.world_with_agent(1)
+        def close():
+            time.sleep(1)
+            (world.results / "ideas.jsonl").write_text(json.dumps({"number": 3, "end": "done"}) + "\n")
+        threading.Thread(target=close, daemon=True).start()
+        idea, took = self.deploy_and_time(world, IDEA_LIMIT=5)
+        self.assertEqual(idea, "ended")
+        self.assertGreaterEqual(took, 0.9)
+        self.assertLess(took, 5)
+        calls = [c[:2] for c in world.restarts()]
+        self.assertIn(["restart", f"{TEST_UNITS}-show.service"], calls)
+
+    def test_an_idea_past_the_limit_is_cut_and_the_restart_goes_ahead(self):
+        world = self.world_with_agent(30)
+        idea, took = self.deploy_and_time(world, IDEA_LIMIT=1.5)
+        self.assertEqual(idea, "cut")
+        self.assertGreaterEqual(took, 1.4)
+        self.assertIn(["restart", f"{TEST_UNITS}-show.service"], [c[:2] for c in world.restarts()])
+
+    def test_an_open_idea_of_a_dead_agent_is_not_waited_for(self):
+        world = self.world_with_agent(0, alive=False)
+        idea, took = self.deploy_and_time(world, IDEA_LIMIT=5)
+        self.assertEqual(idea, "none")
+        self.assertLess(took, 4)
+
+    def test_a_huge_or_broken_notes_file_is_read_by_its_tail_only(self):
+        world = self.world_with_agent(30)
+        notes = world.results / "ideas.jsonl"
+        with open(notes, "w") as out:
+            for number in range(60000):
+                out.write(json.dumps({"number": number, "end": "done", "idea": "x" * 100}) + "\n")
+            out.write(json.dumps({"number": 60001, "end": "open"}) + "\n")
+        module = world.load()
+        module.RESULTS = world.results
+        read = []
+        def counting_open(path, mode="r", *args, **kwargs):
+            handle = open(path, mode, *args, **kwargs)
+            real_read = handle.read
+            def counted(*a):
+                data = real_read(*a)
+                read.append(len(data))
+                return data
+            handle.read = counted
+            return handle
+        module.open = counting_open
+        self.assertTrue(module.idea_open())
+        self.assertLessEqual(sum(read), 64 * 1024)
+        with open(notes, "a") as out:
+            out.write('{"number": 60002, "end": "op')
+        self.assertFalse(module.idea_open())
+
+    def test_the_wait_is_on_the_monotonic_clock(self):
+        world = self.world_with_agent(30)
+        module = world.load(IDEA_LIMIT=1)
+        module.RESULTS = world.results
+        real = time
+        class SteppingBack:
+            sleep, strftime, monotonic = staticmethod(real.sleep), staticmethod(real.strftime), staticmethod(real.monotonic)
+            t = 1_000_000.0
+            @classmethod
+            def time(cls):
+                cls.t -= 3600
+                return cls.t
+        module.time = SteppingBack
+        answer = []
+        thread = threading.Thread(target=lambda: answer.append(module.wait_for_idea()), daemon=True)
+        thread.start()
+        thread.join(6)
+        self.assertEqual(answer, ["cut"])
+
+    def test_the_agent_names_the_update_as_the_reason(self):
+        sys.path.insert(0, str(REPO / "services" / "runner" / "agent"))
+        sys.path.insert(0, str(REPO / "services" / "runner" / "lab"))
+        import agent  # noqa: E402
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(agent, "RESULTS", Path(folder)):
+                with self.assertRaises(agent.Stop) as stop:
+                    agent.away()
+                self.assertEqual((str(stop.exception), stop.exception.why), ("The maintainer left.", "away"))
+                (Path(folder) / "updating").write_text("{}")
+                with self.assertRaises(agent.Stop) as stop:
+                    agent.away()
+                self.assertEqual((str(stop.exception), stop.exception.why), ("Cut off by an update.", "update"))
+        show = (REPO / "services" / "runner" / "show").read_text()
+        self.assertIn('not in ("away", "done", "update")', show)
+
+
+class Health(unittest.TestCase):
+    def broken(self, part, **how):
+        world = World(self)
+        world.lab_running()
+        world.how.update(how)
+        module = world.load()
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            began = time.monotonic()
+            parts = module.health(module.Settings(), world.head(), "show", True, wait_unit=False)
+            took = time.monotonic() - began
+        failed = sorted(p for p, v in parts.items() if v == "fail")
+        self.assertEqual(failed, [part], parts)
+        self.assertLess(took, 2 + 3 * 1 + 2)
+        return world, module
+
+    def test_all_four_parts_pass_on_a_good_show(self):
+        world = World(self)
+        world.lab_running()
+        module = world.load()
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            self.assertEqual(module.health(module.Settings(), world.head(), "show", True),
+                             {"a": "pass", "b": "pass", "c": "pass", "d": "pass"})
+
+    def test_a_the_stand_in_or_another_page_is_not_the_page(self):
+        self.broken("a", marker="updating")
+        self.broken("a", marker=None)
+
+    def test_b_the_story_must_be_json_and_the_picture_a_whole_jpeg_under_the_cap(self):
+        self.broken("b", story="text")
+        self.broken("b", story="endless")
+        self.broken("b", story="huge")
+        self.broken("b", picture="none")
+        self.broken("b", picture="text")
+        self.broken("b", picture="huge")
+
+    def test_b_a_slow_answer_is_cut_by_the_probes_own_limit(self):
+        self.broken("b", slow="/story")
+
+    def test_c_the_lab_runs_the_image_of_the_deployed_tree(self):
+        world = World(self)
+        world.lab_running(tree="b" * 40)
+        module = world.load()
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            self.assertEqual(module.health(module.Settings(), world.head(), "show", True)["c"], "fail")
+        world = World(self)
+        world.lab_running()
+        data = world.docker_state()
+        data["images"]["sha256:" + "c" * 64] = data["images"]["sha256:" + "a" * 64]
+        data["tags"][TEST_LAB] = "sha256:" + "c" * 64
+        (world.fake / "docker.json").write_text(json.dumps(data))
+        module = world.load()
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            self.assertEqual(module.health(module.Settings(), world.head(), "show", True)["c"], "fail")
+
+    def test_c_a_daemon_that_hangs_is_cut_by_its_own_limit(self):
+        world = World(self)
+        world.lab_running()
+        world.set_how(docker_sleep=5)
+        module = world.load(PROBE_DOCKER=1)
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            began = time.monotonic()
+            self.assertEqual(module.part_c(module.Settings(), "x"), "fail")
+        self.assertLess(time.monotonic() - began, 3)
+
+    def test_d_the_show_reports_the_deployed_commit(self):
+        self.broken("d", head="0" * 40)
+        self.broken("d", started="0" * 40)
+
+    def test_a_unit_stuck_in_activating_is_waited_for_only_within_its_bound(self):
+        world = World(self)
+        world.lab_running()
+        world.set_how(active="activating")
+        module = world.load(RESTART_SECONDS=1)
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            began = time.monotonic()
+            module.health(module.Settings(), world.head(), "show", True)
+        self.assertLess(time.monotonic() - began, 1 + 2 + 2 + 2)
+
+    def test_the_probe_log_counts_the_stand_in_as_down(self):
+        world = World(self)
+        module = world.load()
+        (world.fake / "mode").write_text("updating")
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            probe = module.Probe(module.Settings(), world.root / "probe.log")
+            probe.start()
+            time.sleep(1.5)
+            (world.fake / "mode").write_text("page")
+            time.sleep(1.2)
+            probe.end()
+        codes = [line.split()[1] for line in (world.root / "probe.log").read_text().splitlines()]
+        self.assertEqual(codes[0], "503")
+        self.assertEqual(codes[-1], "200")
+        self.assertGreaterEqual(probe.updating, 1)
+        done = sh(str(HERE / "downtime"), str(world.root / "probe.log"))
+        self.assertRegex(done.stdout, r"^[1-3] seconds down in 1 outages")
+
+
+class Rollback(unittest.TestCase):
+    def test_a_broken_commit_rolls_back_to_the_last_good_one_and_is_not_retried(self):
+        world = World(self)
+        world.lab_running()
+        good = world.commit("Merge pull request #1 from trivox-and-ai/agent/AP-70-good", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        failed = world.commit("Merge pull request #2 from trivox-and-ai/agent/AP-71-bad", {"broken": "1\n",
+                              "services/runner/x.py": "x\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 1)
+        self.assertEqual(world.head(), good)
+        broken = world.commit("Merge pull request #3 from trivox-and-ai/agent/AP-72-also-bad",
+                              {"services/runner/y.py": "y\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 1)
+        self.assertEqual(world.head(), good, "back to the last good commit, not to the one before")
+        record = world.records()[-1]
+        self.assertEqual(record["result"], "rolled-back")
+        self.assertEqual(record["rollback"]["to"], good)
+        self.assertEqual(record["ticket"], "AP-72")
+        self.assertEqual(record["health"]["d"], "fail")
+        self.assertTrue(all(v in ("pass", "skip") for v in record["rollback"]["health"].values()))
+        failed_list = (world.state / "failed").read_text()
+        self.assertIn(failed, failed_list)
+        self.assertIn(broken, failed_list)
+        count = len(world.restarts())
+        self.assertEqual(world.deploy("auto")[0], 0)
+        self.assertEqual(len(world.restarts()), count, "the failed head is not tried again by itself")
+        brief = world.deploy("brief")[1]
+        self.assertIn("AP-72", brief)
+        self.assertIn("rolled back", brief)
+        self.assertFalse((world.results / "updating").exists())
+
+    def test_a_rollback_builds_nothing_and_takes_the_previous_image(self):
+        world = World(self)
+        world.lab_running()
+        before = world.docker_state()["tags"][TEST_LAB]
+        world.set_how(show_builds=False)
+        world.commit("a broken lab", {"services/runner/lab/lab.py": "# broken\n", "broken": "1\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 1)
+        builds = [c for c in world.calls("docker") if c[0] == "build"]
+        self.assertEqual(len(builds), 1, "the deploy's build only; the rollback builds nothing")
+        self.assertEqual(world.docker_state()["tags"][TEST_LAB], before, "the lab's tag is back on the previous image")
+
+    def test_a_rollback_that_fails_too_leaves_the_failure_said_and_tries_nothing_more(self):
+        world = World(self)
+        world.lab_running()
+        self.assertEqual(world.deploy("auto")[0], 0)
+        world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        good = world.head()
+        world.commit("Merge pull request #9 from x/agent/AP-73-bad", {"services/runner/x.py": "x\n"}, push=True)
+        world.how["broken_always"] = True
+        self.assertEqual(world.deploy("auto")[0], 1)
+        self.assertEqual(world.head(), good)
+        shows = [c for c in world.restarts() if c[:2] == ["restart", f"{TEST_UNITS}-show.service"]]
+        self.assertEqual(len(shows), 2, "the deploy and one rollback, no third try")
+        self.assertEqual(world.restarts()[-1][:2], ["start", f"{TEST_UNITS}-updating.service"])
+        self.assertTrue(json.loads((world.results / "updating").read_text())["failed"])
+        self.assertEqual(world.records()[-1]["result"], "rollback-failed")
+        brief = world.deploy("brief")[1]
+        self.assertIn("critical", brief)
+        self.assertIn("rollback", brief)
+        count = len(world.restarts())
+        self.assertEqual(world.deploy("auto")[0], 0)
+        self.assertEqual(len(world.restarts()), count)
+
+    def test_the_first_deploy_takes_a_healthy_running_commit_as_the_last_good_one(self):
+        world = World(self)
+        world.lab_running()
+        running = world.head()
+        world.commit("bad", {"services/runner/x.py": "x\n", "broken": "1\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 1)
+        self.assertEqual(world.head(), running)
+        self.assertEqual(world.records()[-1]["result"], "rolled-back")
+
+    def test_the_first_deploy_without_a_healthy_running_commit_has_no_rollback(self):
+        world = World(self)
+        world.lab_running()
+        world.how["broken_always"] = True
+        world.commit("bad", {"services/runner/x.py": "x\n"}, push=True)
+        code, text = world.deploy("auto")
+        self.assertEqual(code, 1)
+        self.assertIn("no commit to roll back to", text)
+        self.assertEqual(world.records()[-1]["result"], "failed-no-target")
+        self.assertIn("critical", world.deploy("brief")[1])
+        shows = [c for c in world.restarts() if c[:2] == ["restart", f"{TEST_UNITS}-show.service"]]
+        self.assertEqual(len(shows), 1)
+
+    def test_a_page_failing_on_both_commits_names_the_settings(self):
+        world = World(self)
+        world.lab_running()
+        self.assertEqual(world.deploy("auto")[0], 0)
+        world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        world.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+        world.how["marker"] = None
+        self.assertEqual(world.deploy("auto")[0], 1)
+        self.assertIn("the settings may have changed", world.deploy("brief")[1])
+
+    def test_a_half_finished_deploy_is_finished_with_an_alarm(self):
+        world = World(self)
+        world.lab_running()
+        (world.results / "updating").write_text(json.dumps({"since": "2026-12-16T00:00:00Z", "from": world.head(),
+                                                            "to": world.head()}))
+        (world.fake / "mode").write_text("updating")
+        self.assertEqual(world.deploy("auto")[0], 0)
+        self.assertFalse((world.results / "updating").exists())
+        self.assertEqual(world.mode(), "page")
+        self.assertEqual(world.records()[-1]["result"], "recovered")
+        self.assertIn("stopped half-way", world.deploy("brief")[1])
+
+    def test_a_live_deploy_that_runs_long_is_not_taken_for_a_dead_one(self):
+        world = World(self)
+        world.state.mkdir()
+        (world.results / "updating").write_text(json.dumps({"since": "2000-01-01T00:00:00Z", "from": world.head(),
+                                                            "to": world.head()}))
+        with open(world.state / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(world.deploy("auto")[0], 4)
+        self.assertTrue((world.results / "updating").exists())
+        self.assertEqual(world.restarts(), [])
+
+    def test_a_document_change_moves_head_but_not_started(self):
+        world = World(self)
+        world.lab_running()
+        started = (world.fake / "started").read_text()
+        new = world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        self.assertEqual(world.head(), new)
+        self.assertEqual((world.fake / "started").read_text(), started)
+        self.assertEqual(world.records()[-1]["health"]["d"], "pass")
+
+    def test_the_lists_are_capped_and_a_gone_commit_is_skipped(self):
+        world = World(self)
+        module = world.load()
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            state = module.State(module.Settings())
+            keep = "f" * 40
+            state.add("failed", keep)
+            for number in range(250):
+                state.add("failed", "%040x" % number, keep=keep)
+            found = state.commits("failed")
+            self.assertEqual(len(found), 200)
+            self.assertIn(keep, found)
+            self.assertIn("%040x" % 249, found)
+            state.add("good", world.head())
+            state.add("good", "e" * 40)
+            self.assertEqual(module.last_good(state, "1" * 40), world.head())
+
+
+class Records(unittest.TestCase):
+    def test_no_private_value_reaches_any_output(self):
+        world = World(self)
+        world.lab_running()
+        world.set_how(error_text=f"failed for {SECRET_LOGIN} at {SECRET_IP} in {SECRET_HOME}")
+        world.commit(f"Merge pull request #5 from {SECRET_HOST}{SECRET_HOME}/agent/AP-74-x", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        world.commit(f"broken at {SECRET_IP} AP-75", {"services/runner/x.py": "x\n", "broken": "1\n"}, push=True)
+        world.deploy("auto")
+        world.env["AGENT_PERCENT_PORT"] = "08018"
+        world.deploy("auto")
+        world.env["AGENT_PERCENT_PORT"] = str(world.port)
+        world.git("remote", "set-url", "origin", f"https://{SECRET_LOGIN}/x.git", cwd=world.checkout)
+        world.deploy("auto")
+        world.deploy("install")
+        texts = world.outputs()
+        scan(self, texts)
+        self.assertIn("AP-74", texts["deploys.jsonl"])
+        for record in world.records():
+            self.assertEqual(sorted(record), sorted([
+                "started", "ended", "before", "target", "after", "ticket", "result", "group", "restarted",
+                "updating_seconds", "idea", "health", "rollback", "checks", "image_mb", "free_mb"]))
+
+    def test_a_refusal_names_the_home_folder_as_tilde(self):
+        world = World(self)
+        world.env["HOME"] = str(world.root)  # the checkout lies under this home
+        (world.checkout / "local.txt").write_text("a local change")
+        code, text = world.deploy()
+        self.assertEqual(code, 2)
+        self.assertIn("git -C ~/checkout status", text)
+        self.assertNotIn(str(world.root), text)
+
+    def test_polls_with_nothing_new_write_no_record_and_a_hold_writes_one(self):
+        world = World(self)
+        world.lab_running()
+        for _ in range(1000):
+            world.deploy("auto")
+        self.assertEqual(world.records(), [])
+        self.assertEqual(world.out.getvalue(), "", "a poll with nothing new says nothing")
+        self.assertEqual(len((world.state / "last-poll").read_text().splitlines()), 1)
+        world.commit("lab", {"services/runner/lab/lab.py": "# a new lab\n"}, push=True)
+        world.load().MONITOR = world.root / "no-monitor.py"
+        for _ in range(300):
+            self.assertEqual(world.deploy("auto")[0], 3)
+        self.assertEqual([r["result"] for r in world.records()], ["held"])
+        self.assertLess(sum(p.stat().st_size for p in world.state.rglob("*") if p.is_file()), 50_000)
+
+    def test_the_record_log_rotates_and_the_page_shows_the_last_fifty(self):
+        world = World(self)
+        module = world.load()
+        with mock.patch.dict(os.environ, world.env, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            state = module.State(module.Settings())
+            for number in range(10000):
+                module.record(state, {"result": "deployed", "target": "%040x" % number, "group": "nothing"})
+        sizes = {p.name: p.stat().st_size for p in world.state.glob("deploys.jsonl*")}
+        self.assertEqual(sorted(sizes), ["deploys.jsonl", "deploys.jsonl.1", "deploys.jsonl.2"])
+        self.assertTrue(all(size <= 2 ** 20 for size in sizes.values()), sizes)
+        shown = json.loads((world.results / "deploys.json").read_text())
+        self.assertEqual(len(shown), 50)
+        self.assertEqual(shown[-1]["target"], "%040x" % 9999)
+
+    def test_the_snapshot_is_private_and_gone_on_every_way_out(self):
+        world = World(self)
+        world.lab_running()
+        (world.results / "best.json").write_text("{}")
+        world.state.mkdir(mode=0o700)
+        leftover = world.state / "snapshot"
+        leftover.mkdir()
+        (leftover / "old").write_text("left by a killed run")
+        self.assertEqual(world.deploy("auto")[0], 0)
+        self.assertFalse(leftover.exists(), "a leftover of a killed run is removed by the next run")
+        world.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+        module = world.load()
+        seen = []
+        real = module.snapshot
+        def watch(folder):
+            seen.append(folder.stat().st_mode & 0o777)
+            real(folder)
+            self.assertTrue((folder / "best.json").exists())
+            raise RuntimeError("a crash in the middle")
+        module.snapshot = watch
+        code, _ = world.deploy()
+        self.assertEqual(code, 1)
+        self.assertEqual(seen, [0o700])
+        self.assertFalse(leftover.exists(), "removed on the way out of a crash")
+        self.assertEqual(world.head(), sh(REAL_GIT, "-C", str(world.checkout), "rev-parse", "HEAD").stdout.strip())
+
+
+class Cutover(unittest.TestCase):
+    """`show start` under the unit: the page's own unit when it is installed (restarted, so that a hung page is replaced,
+    condition 5), else the page as before, so that no order of the cutover leaves the show without a page (condition 3)."""
+
+    def show(self, loaded):
+        sys.path.insert(0, str(REPO / "services" / "runner"))
+        import test_show  # noqa: E402
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        runner, state, binaries = root / "services" / "runner", root / "state", root / "bin"
+        for path in (runner / "lab", runner / "agent", root / "services" / "web" / "live", state, binaries):
+            path.mkdir(parents=True)
+        shutil.copy(REPO / "services" / "runner" / "show", runner / "show")
+        shutil.copy(REPO / "services" / "runner" / "guard", runner / "guard")
+        (runner / "agent" / "agent.py").write_text(test_show.FAKE_AGENT)
+        (root / "services" / "web" / "live" / "serve.py").write_text(test_show.FAKE_PAGE)
+        (binaries / "docker").write_text(test_show.FAKE_DOCKER)
+        (binaries / "systemctl").write_text("#!/bin/sh\necho \"$*\" >> \"$FAKE_STATE/systemctl\"\n"
+                                           f"case \"$*\" in *LoadState*) echo {'loaded' if loaded else 'not-found'} ;; esac\n")
+        for name in ("docker", "systemctl"):
+            (binaries / name).chmod(0o755)
+        results = runner / "results"
+        (results / "films" / "kept").mkdir(parents=True)
+        (results / "films" / "kept" / "complete").write_text("")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("LAB_", "FAKE_", "AGENT_PERCENT"))}
+        env |= {"PATH": f"{binaries}:{os.environ['PATH']}", "FAKE_STATE": str(state), "AGENT_PERCENT_PORT": "8099",
+                "LAB_NAME": "agent-percent-lab-test", "AGENT_PERCENT_PAGE_UNIT": "agent-percent-t24-page"}
+        done = subprocess.run(["sh", str(runner / "show"), "start"], env=env, capture_output=True, text=True, timeout=60)
+        self.addCleanup(subprocess.run, ["sh", str(runner / "show"), "stop"], env=env, capture_output=True)
+        stopped = subprocess.run(["sh", str(runner / "show"), "stop"], env=env, capture_output=True, text=True, timeout=60)
+        calls = (state / "systemctl").read_text().splitlines() if (state / "systemctl").exists() else []
+        return done, stopped, calls, results, (state / "calls").read_text().split()
+
+    def test_without_the_page_unit_the_show_starts_the_page_itself(self):
+        done, _, calls, results, fake = self.show(loaded=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("page", fake, "the page was started by the show")
+        self.assertFalse(any("restart" in call for call in calls))
+
+    def test_with_the_page_unit_the_show_restarts_it_and_its_stop_stops_it(self):
+        done, stopped, calls, results, fake = self.show(loaded=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("--user restart agent-percent-t24-page.service", calls)
+        self.assertNotIn("page", fake, "no second page beside the unit's")
+        self.assertIn("--user --no-block stop agent-percent-t24-page.service", calls)
+
+    def test_the_shows_unit_names_the_page_unit(self):
+        self.assertIn("Environment=AGENT_PERCENT_PAGE_UNIT=agent-percent-page\n",
+                      (HERE / "agent-percent-show.service").read_text())
+        page = (HERE / "agent-percent-page.service").read_text()
+        self.assertIn("Conflicts=agent-percent-updating.service", page)
+        self.assertIn("Restart=on-failure", page)
+        self.assertIn("Conflicts=agent-percent-page.service", (HERE / "agent-percent-updating.service").read_text())
+
+
+class Monitor(unittest.TestCase):
+    """The monitor's cost with a full history and many checkouts, under a stated budget (L5). The program and its fake
+    probes are AP-40's; what this cannot show (the live state, the daemon's own time, a deploy beside it) is measured on
+    the server by AP-46 (F1, F8). Processor time of this process is counted, which is what the monitor's round spends."""
+
+    HOUR_SHARE = 0.01   # the ticket's 1 % of one core, over an hour of 60 rounds: one thinning round and 59 plain ones
+    ROUND = 0.25        # seconds of one plain round, a stated budget well inside it (0.6 s a minute is 1 %)
+
+    def full_box(self, folder):
+        import test_monitor  # noqa: E402
+        box = test_monitor.Box(folder)
+        box.run()
+        one = json.loads((box.state / "readings.jsonl").read_text().splitlines()[-1])
+        now = box.probes.t
+        with open(box.state / "readings.jsonl", "w") as out:  # 49 hours of minute readings: the next round thins
+            for minute in range(49 * 60, 0, -1):
+                out.write(json.dumps(one | {"t": now - 60 * minute}, separators=(",", ":")) + "\n")
+        hourly = json.dumps({"hour": "2026-01-01T00:00:00Z", "t": 1, "n": 60, "load15": 1.0}) + "\n"
+        for month in range(1, 13):  # the rest of the cap in hourly files, as years of history leave it
+            (box.state / f"hourly-2025-{month:02d}.jsonl").write_text(hourly * (1_500_000 // len(hourly)))
+        state = box.state_json()
+        state["thinned"] = now - 3601
+        (box.state / "state.json").write_text(json.dumps(state))
+        return box
+
+    def test_an_hour_with_a_full_history_stays_under_one_percent_of_a_core(self):
+        with tempfile.TemporaryDirectory() as folder:
+            box = self.full_box(folder)
+            used = sum(p.stat().st_size for p in box.state.iterdir() if p.is_file())
+            self.assertGreater(used, 18 * 10 ** 6, "the history is at its cap")
+            began = time.process_time()
+            box.run()
+            thinning = time.process_time() - began
+            plain = []
+            for _ in range(5):
+                began = time.process_time()
+                box.run()
+                plain.append(time.process_time() - began)
+            average = max(plain)
+            self.assertLess(average, self.ROUND, plain)
+            share = (thinning + 59 * average) / 3600
+            self.assertLess(share, self.HOUR_SHARE, (thinning, plain))
+            print(f"\nL5: thinning round {thinning:.3f} s, plain rounds up to {average:.4f} s, "
+                  f"an hour {share * 100:.4f} % of one core", file=sys.stderr)
+
+    def test_a_costly_round_with_many_checkouts_and_scratch_entries_stays_in_its_budget(self):
+        import test_monitor  # noqa: E402
+        with tempfile.TemporaryDirectory() as folder:
+            box = test_monitor.Box(folder)
+            for number in range(200):
+                (box.root / "home" / "work" / f"agent-percent-{number}").mkdir(parents=True)
+            for number in range(5000):
+                (box.scratch_root / "project" / f"e{number}").mkdir()
+            began = time.process_time()
+            box.run()
+            costly = time.process_time() - began
+            # one costly round each 15 minutes: four in an hour, beside 56 plain ones
+            self.assertLess((4 * costly + 56 * self.ROUND) / 3600, self.HOUR_SHARE, costly)
+            print(f"\nL5: a costly round with 200 checkouts and 5000 scratch entries {costly:.3f} s", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

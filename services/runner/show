@@ -15,6 +15,8 @@
 # The lab films each new best once, off-line, and replays it only while a page is open. The first start, and one after
 # `show forget`, waits for the first film (a few minutes) before the page is served. A second show for a test: LAB_NAME
 # and AGENT_PERCENT_PORT.
+# Under the user service the page runs in a unit of its own (AGENT_PERCENT_PAGE_UNIT, AP-24): start restarts it once a
+# film is stored and stop stops it; while that unit is not installed, the page is started here as before.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 results="$here/results"
@@ -82,6 +84,9 @@ stop_process() {  # the number of the process is kept in a file, with the progra
 stop() {  # complete films stay; an unfinished render goes, with its log
     stop_process agent agent/agent.py
     stop_process page live/serve.py
+    if unit=$(page_unit); then
+        systemctl --user --no-block stop "$unit.service" || true
+    fi
     # The public lab is removed only from the show's own checkout (AP-41); a test show removes its own.
     if refused=$("$here/guard" lab 2>&1); then
         docker rm --force "$name" >/dev/null 2>&1 || true
@@ -106,7 +111,20 @@ has_film() {
     return 1
 }
 
+page_unit() {  # the page's own unit, when the service names it and it is installed (AP-24); else nothing
+    unit=${AGENT_PERCENT_PAGE_UNIT-}
+    case "$unit" in '' | *[!a-z0-9-]*) return 1 ;; esac
+    [ "$(systemctl --user show --property=LoadState --value "$unit.service" 2>/dev/null)" = loaded ] || return 1
+    echo "$unit"
+}
+
 start_page() {
+    # A restart, not a start: a page that hangs is replaced (the monitor's remedy restarts the show, AP-40), and the
+    # stand-in of the deploy, which conflicts with the page's unit, stops in the same step.
+    if unit=$(page_unit); then
+        systemctl --user restart "$unit.service"
+        return
+    fi
     AGENT_PERCENT_PORT="$port" setsid nohup python3 "$here/../web/live/serve.py" >/dev/null 2>"$results/page.log" &
     echo $! > "$results/page.pid"
 }
@@ -128,7 +146,7 @@ for line in lines:
     if isinstance(event, dict) and event.get("kind") == "stopped":
         print("stopped")
         break
-    if isinstance(event, dict) and event.get("kind") == "rest" and event.get("why") not in ("away", "done"):
+    if isinstance(event, dict) and event.get("kind") == "rest" and event.get("why") not in ("away", "done", "update"):
         print("agent")
         break
 ' "$results/story.jsonl" "$1"
@@ -169,7 +187,11 @@ start)
             refuse "the show is not started: the disk is nearly full, the monitor holds image builds and there is no image to start from"
         fi
     else
-        docker build --quiet --tag "$name" "$here/lab" >/dev/null
+        # The same labels as the deploy's build (AP-24), so that one of them finds the other's image in the cache; the
+        # tree of the lab's folder is what the deploy's health check compares with the image's.
+        tree=$(git -C "$here" rev-parse --verify --quiet HEAD:services/runner/lab 2>/dev/null) || tree=none
+        docker build --quiet --tag "$name" --label agent-percent.project=1 --label "agent-percent.lab-tree=$tree" \
+            "$here/lab" >/dev/null
     fi
     # Rootless Docker maps root in the container to the user who runs it; ordinary Docker needs the user named.
     case "$(docker info --format '{{.SecurityOptions}}')" in
@@ -221,6 +243,9 @@ open)
     fi
     ;;
 status)
+    if unit=$(page_unit); then
+        echo "page: $(systemctl --user is-active "$unit.service" 2>/dev/null || true) (its own unit)"
+    fi
     for part in page agent; do
         if [ -f "$results/$part.pid" ] && kill -0 "$(cat "$results/$part.pid")" 2>/dev/null; then
             echo "$part: running"

@@ -24,13 +24,21 @@ enforce it are tickets AP-2, AP-3 and AP-6.
 | 9 | Compliance, second look | `compliance` | the finished change, its records and evidence: does anything get out that should not | `clear`; `block` loops to 8 whatever the others say | in-review |
 | 10 | Review | `reviewer` | DoD complete? anything unnecessary? verdict merge / change / park | `merge`; `change` loops to 8 | in-review |
 | 11 | Test | `tester` | exact cases written against the code as built, run, evidence per DoD item | all DoD items ticked with evidence, CI green; `fail` loops to 8 | in-review |
-| 12 | Deploy | `foreman` | pull request merged, pipeline run, health check, rollback noted | the change is live and healthy, or rolled back and the ticket reopened | in-review |
+| 12 | Deploy | the deploy timer (later the `foreman`, through the same command) | merged `main` taken into the show's own checkout, only what changed restarted, four health parts, rollback to the last good commit | the change is live and healthy, or rolled back, raised as an alarm and the ticket reopened | done |
 | 13 | Close | `/ticket move <KEY> done` | ticket in done | retro triggered | done |
 | 14 | Retro | `supervisor` | assessment of each stage, ranked proposals for rules, skills, agents, guards, tools | each proposal applied, ticketed, sent to the admin dialogue, or dropped with a reason | done |
 
-Until a deploy stage exists, compliance (9), review (10) and test (11), retro (14) and close (13) run in that order inside the
-ticket's pull request, through the `finish` skill, and the merge completes the close. The merge needs no person once
-compliance, reviewer and tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
+Compliance (9), review (10) and test (11), retro (14) and close (13) run in that order inside the ticket's pull request,
+through the `finish` skill, and the merge completes the close. The merge needs no person once compliance, reviewer and
+tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
+
+The deploy (12) runs after the merge, by itself (AP-24, `infra/prod-server/README.md`). A user timer on the server looks
+at the public repository every five minutes and runs `infra/prod-server/deploy auto`: it brings the show's own checkout
+to the newest `main`, restarts only what the change touches (nothing, the page, or the show), and checks four health
+parts within 120 s: the page answers under its host name, the live search reaches a client, the lab's container runs
+the image of the deployed commit, and the show reports that commit. A failed check rolls back by itself to the last
+commit that passed one, never tries the failed commit again by itself, and raises an alarm that the admin session shows
+at its start; the admin session reopens the ticket whose merge failed. Later the foreman starts the same command.
 
 ## Roles
 
