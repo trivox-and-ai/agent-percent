@@ -13,6 +13,7 @@ import socket
 import signal
 import socketserver
 import sys
+import stat
 import threading
 import time
 from pathlib import Path
@@ -44,7 +45,13 @@ def page(failed):
 def failed():
     """Whether the deploy's marker says that the update failed; anything unreadable is "being updated"."""
     try:
-        with open(MARKER, "rb") as marker:
+        fd = os.open(MARKER, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)  # a pipe in its place is never waited on
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd, "rb") as marker:
+            if not stat.S_ISREG(os.fstat(marker.fileno()).st_mode):
+                return False
             data = json.loads(marker.read(MARKER_BYTES))
         return isinstance(data, dict) and data.get("failed") is True
     except (OSError, ValueError, RecursionError):

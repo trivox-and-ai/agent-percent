@@ -31,6 +31,7 @@ import time
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
+from stat import S_ISREG
 
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[1]
@@ -228,9 +229,20 @@ class State:
         self.lock_fd = None
         self.damaged = False
 
+    def mend(self, name):
+        """A file of the state that is not a regular file is set aside, with an alarm; the path it was is then free."""
+        path = self.folder / name
+        if set_aside(path):
+            self.damaged = True
+            alarm(self, "warning", "state-damaged")
+        return path
+
+    def write(self, name, text):
+        write(self.mend(name), text)
+
     def lock(self):
         """The deploy's lock; the kernel lets it go when the holder dies. Its descriptor is never inherited."""
-        fd = os.open(self.folder / "lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        fd = os.open(self.mend("lock"), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -242,15 +254,14 @@ class State:
     def commits(self, name):
         """The commits of a list. Any bytes are read (a crash, a full disk or a person may have damaged the file): what
         is not a commit is dropped, the list is written again clean, and an alarm says so once."""
-        try:
-            data = (self.folder / name).read_bytes()[:LIST_CAP * 50]
-        except OSError:
+        data = read_bytes(self.mend(name), LIST_CAP * 50)
+        if data is None:
             return []
         words = data.decode("ascii", "replace").split()
         found = [word for word in words if COMMIT.fullmatch(word)]
         if len(found) != len(words) or (data and not data.endswith(b"\n")):
             with contextlib.suppress(OSError):
-                write(self.folder / name, "".join(c + "\n" for c in found))
+                self.write(name, "".join(c + "\n" for c in found))
                 alarm(self, "warning", "state-damaged")
             self.damaged = True
         return found
@@ -260,28 +271,68 @@ class State:
         while len(found) > LIST_CAP:  # the newest are kept; one that must stay (main's head) is never dropped
             drop = next((c for c in found if c != keep), None)
             found.remove(drop)
-        write(self.folder / name, "".join(c + "\n" for c in found))
+        self.write(name, "".join(c + "\n" for c in found))
 
     def read(self, name, default):
         """A JSON file of the state, or the default when it is missing, damaged (any bytes) or of another shape."""
         try:
-            value = json.loads((self.folder / name).read_bytes()[:2 ** 20])
-        except (OSError, ValueError, RecursionError):
+            value = json.loads(read_bytes(self.mend(name), 2 ** 20))
+        except (TypeError, ValueError, RecursionError):
             return default
         return value if isinstance(value, type(default)) else default
 
 
-def read_bytes(path):
-    """A file as bytes, or None when it cannot be read: a comparison then finds it different and writes it again."""
+def open_regular(path):
+    """A regular file opened for reading, or None when it is missing, unreadable or of another shape: a folder, a pipe
+    (never waited on: it is opened without blocking and then left alone), a device or a link to nowhere."""
     try:
-        return path.read_bytes()
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if S_ISREG(os.fstat(fd).st_mode):
+            return os.fdopen(fd, "rb")
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def read_bytes(path, cap=-1):
+    """A file as bytes (at most `cap`), or None when it cannot be read or is not a regular file: a comparison then
+    finds it different and writes it again."""
+    file = open_regular(path)
+    if file is None:
+        return None
+    try:
+        with file:
+            return file.read(cap)
     except OSError:
         return None
 
 
+def set_aside(path):
+    """A path the deploy writes that is not a regular file (a folder, a pipe, a link) is moved aside to <name>.damaged,
+    never emptied and never written through; True when it was."""
+    try:
+        if S_ISREG(os.lstat(path).st_mode):
+            return False
+    except OSError:
+        return False
+    aside = path.with_name(path.name + ".damaged")
+    remove_tree(aside)
+    try:
+        path.rename(aside)
+    except OSError:
+        remove_tree(path)
+    return True
+
+
 def write(path, text, mode=None):
-    """A reader sees the old file or the new one, never a part."""
+    """A reader sees the old file or the new one, never a part. What stands in the way is set aside first."""
     new = path.with_name(path.name + ".new")
+    set_aside(new)
+    set_aside(path)
     new.write_text(text)
     if mode is not None:
         new.chmod(mode)
@@ -340,16 +391,16 @@ def record(state, fields):
         "free_mb": number(fields.get("free_mb")),
     }
     line = json.dumps(clean, sort_keys=True)
-    log = state.folder / "deploys.jsonl"
+    log = state.mend("deploys.jsonl")
     if log.exists() and log.stat().st_size + len(line) > RECORDS_BYTES:
-        for older, newer in ((log.with_name("deploys.jsonl.2"), log.with_name("deploys.jsonl.1")),
-                             (log.with_name("deploys.jsonl.1"), log)):
-            if newer.exists():
-                newer.replace(older)
-    with open(log, "a") as out:
+        for older, newer in (("deploys.jsonl.2", "deploys.jsonl.1"), ("deploys.jsonl.1", "deploys.jsonl")):
+            state.mend(older)
+            if state.mend(newer).exists():
+                (state.folder / newer).replace(state.folder / older)
+    with open(os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600), "a") as out:
         out.write(line + "\n")
     recent = [r for r in state.read("recent.json", []) if isinstance(r, dict)][-(SHOWN_RECORDS - 1):] + [clean]
-    write(state.folder / "recent.json", json.dumps(recent))
+    state.write("recent.json", json.dumps(recent))
     try:
         RESULTS.mkdir(parents=True, exist_ok=True)
         write(RESULTS / "deploys.json", json.dumps(recent))
@@ -363,7 +414,7 @@ def alarm(state, level, kind, commit=None, ticket=None, to=None, settings_hint=F
     alarms.append({"level": level, "kind": kind, "at": now_iso(), "commit": commit if commit and COMMIT.fullmatch(commit) else None,
                    "ticket": ticket if ticket and TICKET.fullmatch(ticket) else None,
                    "to": to if to and COMMIT.fullmatch(to) else None, "settings": bool(settings_hint)})
-    write(state.folder / "alarms.json", json.dumps(alarms))
+    state.write("alarms.json", json.dumps(alarms))
 
 
 ALARM_WORDS = {
@@ -374,8 +425,9 @@ ALARM_WORDS = {
     "failed-no-target": "the deploy of {commit}{ticket} failed its health check and there is no commit to roll back to: "
                         "the page says that the update failed, and nothing more is tried",
     "half-way": "an earlier deploy stopped half-way (to {commit}); it was finished or rolled back",
-    "state-damaged": "a list of the deploy's state (the good or the failed commits) was damaged and was written again "
-                     "with what could be read; a failed commit it named may be tried once more",
+    "state-damaged": "a file of the deploy's state was damaged: a list (the good or the failed commits) was written "
+                     "again with what could be read, a file of another shape was set aside as <name>.damaged; a "
+                     "failed commit it named may be tried once more",
 }
 
 
@@ -554,9 +606,9 @@ def tree_of(commit):
 
 def critical_free_gb():
     try:
-        config = tomllib.loads((CHECKOUT / "infra" / "monitor" / "thresholds.toml").read_text())
+        config = tomllib.loads(read_bytes(CHECKOUT / "infra" / "monitor" / "thresholds.toml").decode())
         return float(config["filesystems"]["main"].get("critical_free_gb", 3))
-    except (OSError, ValueError, KeyError, TypeError):
+    except (AttributeError, ValueError, KeyError, TypeError):
         return 3.0
 
 
@@ -619,8 +671,11 @@ def snapshot(folder):
 
 def idea_open():
     """Whether the last idea of ideas.jsonl is open; only its last 64 KB are read, a broken last line is no idea."""
+    notes = open_regular(RESULTS / "ideas.jsonl")
+    if notes is None:
+        return False
     try:
-        with open(RESULTS / "ideas.jsonl", "rb") as notes:
+        with notes:
             size = notes.seek(0, 2)
             notes.seek(max(0, size - IDEAS_TAIL))
             tail = notes.read()
@@ -638,7 +693,7 @@ def idea_open():
 
 def agent_alive():
     try:
-        number = (RESULTS / "agent.pid").read_bytes()[:20].strip()
+        number = (read_bytes(RESULTS / "agent.pid", 20) or b"").strip()
         return number.isdigit() and b"agent/agent.py" in Path(f"/proc/{int(number)}/cmdline").read_bytes()
     except (OSError, ValueError):
         return False
@@ -661,11 +716,16 @@ def write_marker(before, target, failed=False):
     write(RESULTS / "updating", json.dumps({"since": now_iso(), "from": before, "to": target, "failed": failed}))
 
 
+def remove_marker():
+    set_aside(RESULTS / "updating")
+    (RESULTS / "updating").unlink(missing_ok=True)
+
+
 def read_marker():
     try:
-        data = json.loads((RESULTS / "updating").read_bytes()[:4096])
-    except (OSError, ValueError, RecursionError):
-        return {} if (RESULTS / "updating").exists() else None
+        data = json.loads(read_bytes(RESULTS / "updating", 4096))
+    except (TypeError, ValueError, RecursionError):
+        return {} if os.path.lexists(RESULTS / "updating") else None
     return data if isinstance(data, dict) else {}
 
 
@@ -818,7 +878,7 @@ def retire_old_page(settings):
     Only a process whose command line is the page's is signalled; nothing is started here. Returns once the port is
     free or the process gone, within 5 s."""
     try:
-        number = int((RESULTS / "page.pid").read_bytes()[:20].strip())
+        number = int((read_bytes(RESULTS / "page.pid", 20) or b"").strip())
         if b"live/serve.py" not in Path(f"/proc/{number}/cmdline").read_bytes():
             return
         os.kill(number, signal.SIGTERM)
@@ -883,7 +943,7 @@ def tool(name, *args, env=None):
 def deploy(settings, state, target_text, auto=False):
     if auto:
         newest = ls_remote()
-        write(state.folder / "last-poll", now_iso() + "\n")
+        state.write("last-poll", now_iso() + "\n")
         if newest == head() or newest in state.commits("failed"):
             return OK
         target_text = newest
@@ -904,9 +964,9 @@ def deploy(settings, state, target_text, auto=False):
             say(f"held: {reason}. No image is built or pulled, and nothing was changed.")
             if state.read("held.json", {}).get("target") != target:
                 record(state, fields | {"result": "held", "after": before})
-                write(state.folder / "held.json", json.dumps({"target": target}))
+                state.write("held.json", json.dumps({"target": target}))
             return HELD
-    (state.folder / "held.json").unlink(missing_ok=True)
+    state.mend("held.json").unlink(missing_ok=True)
     present = image(settings)
     fields["image_mb"] = present[2] // 10 ** 6 if present else None
     stat = os.statvfs(Path.home())
@@ -948,7 +1008,7 @@ def switch_and_check(settings, state, fields, before, target, group, units, lab)
         if group != "nothing":
             snapshot(folder)
             write_marker(before, target)
-            probe = Probe(settings, state.folder / "probe.log")
+            probe = Probe(settings, state.mend("probe.log"))
             probe.start()
         if group == "show":
             fields["idea"] = wait_for_idea()
@@ -977,11 +1037,11 @@ def switch_and_check(settings, state, fields, before, target, group, units, lab)
                 fields["results_check"] = "ok" if code == 0 else "failed" if code == 1 else "not-run"
             code, line = tool("public-check", env={**os.environ, "SHOW_ENV": str(settings.deploy_env)})
             fields["public_check"] = int(line) if code == 0 and re.fullmatch(r"\d{3}", line) else None
-            (RESULTS / "updating").unlink(missing_ok=True)
+            remove_marker()
             docker("image", "prune", "--force", "--filter", "label=agent-percent.project=1", seconds=120)
             # a deploy that passed clears the alarms, except a damaged list found in this run, which waits for a session
             kept = [a for a in state.read("alarms.json", []) if isinstance(a, dict) and a.get("kind") == "state-damaged"]
-            write(state.folder / "alarms.json", json.dumps(kept[-1:] if state.damaged else []))
+            state.write("alarms.json", json.dumps(kept[-1:] if state.damaged else []))
         record(state, fields)
         say(f"{fields['result']}: {short(fields.get('before'))} -> {short(fields.get('after'))}")
         return outcome
@@ -1017,7 +1077,7 @@ def rollback(settings, state, fields, before, target, group, lab, parts):
     if passed(again):
         fields["result"], fields["after"] = "rolled-back", good
         alarm(state, "warning", "rolled-back", target, fields.get("ticket"), good, both_a)
-        (RESULTS / "updating").unlink(missing_ok=True)
+        remove_marker()
         return FAILED
     stand_in_failed(settings, before, target)
     fields["result"], fields["after"] = "rollback-failed", good
@@ -1045,7 +1105,7 @@ def recover(settings, state):
     fields["health"] = parts
     if passed(parts) and current not in state.commits("failed"):
         state.add("good", current)
-        (RESULTS / "updating").unlink(missing_ok=True)
+        remove_marker()
         record(state, fields | {"result": "recovered", "after": current, "restarted": ["page", "show"]})
         return OK
     state.add("failed", current, keep=current)
@@ -1060,11 +1120,10 @@ def recover(settings, state):
 def settings_from(path):
     """The three values the deploy needs, read from the show's settings file; never run, printed or exported."""
     found = {}
-    try:
-        text = path.read_text(errors="replace")
-    except OSError:
+    data = read_bytes(path)
+    if data is None:
         raise Refused(f"the show's settings file is missing: {home_relative(path)}")
-    for line in text.splitlines():
+    for line in data.decode(errors="replace").splitlines():
         key, sep, value = line.partition("=")
         if sep and key.strip() in SETTINGS_KEYS:
             found[key.strip()] = value.strip().strip("'\"")
@@ -1081,10 +1140,13 @@ def install(settings):
     text = "".join(f"{k}={values[k]}\n" for k in SETTINGS_KEYS if k in values)
     if any(c in text.replace("\n", "") for c in "\r\0"):
         raise Refused("the show's settings hold a value a settings file cannot carry")
-    old = read_bytes(settings.deploy_env) if settings.deploy_env.is_file() else None
+    old = read_bytes(settings.deploy_env) if settings.deploy_env.is_file() and not settings.deploy_env.is_symlink() \
+        else None
     if old != text.encode():
+        set_aside(settings.deploy_env)
+        set_aside(settings.deploy_env.with_name(settings.deploy_env.name + ".new"))
         fd = os.open(settings.deploy_env.with_name(settings.deploy_env.name + ".new"),
-                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as out:
             out.write(text)

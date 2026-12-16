@@ -907,7 +907,8 @@ class Install(unittest.TestCase):
                 return getattr(os, name)
             @staticmethod
             def fdopen(fd, *args, **kwargs):
-                modes.append(os.fstat(fd).st_mode & 0o777)
+                if fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY:  # files written, not files read
+                    modes.append(os.fstat(fd).st_mode & 0o777)
                 return real(fd, *args, **kwargs)
         module.os = Watch()
         code, text = world.deploy("install")
@@ -1491,6 +1492,142 @@ class Damaged(unittest.TestCase):
                 (results / "updating").write_bytes(data)
                 self.assertFalse(updating.failed(), "a damaged marker is read as being updated")
         self.assertFalse(marker.exists() and marker.read_bytes() == self.BAD)
+
+
+class Shapes(unittest.TestCase):
+    """Round 3 (17-test.md, row 17): a file the deploy reads or writes that is not a regular file - a folder, a pipe,
+    a link to nowhere - is read as missing and, where the deploy writes it, set aside as <name>.damaged with an alarm:
+    never a crash, never a wait on a pipe, never a write through a link."""
+
+    SHAPES = ("folder", "pipe", "link")
+
+    def make(self, path, shape, aim):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            path.unlink()
+        if shape == "folder":
+            path.mkdir()
+            (path / "inside").write_text("kept\n")
+        elif shape == "pipe":
+            os.mkfifo(path)
+        else:
+            path.symlink_to(aim)
+
+    def bounded(self, call, pipes, seconds=60):
+        """call() in a thread; a thread still waiting after `seconds` waits on a pipe: it is let go and the test fails."""
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(value=call()), daemon=True)
+        thread.start()
+        thread.join(seconds)
+        if thread.is_alive():
+            for pipe in pipes:
+                for flags in (os.O_RDONLY | os.O_NONBLOCK, os.O_WRONLY | os.O_NONBLOCK):
+                    with contextlib.suppress(OSError):
+                        os.close(os.open(pipe, flags))
+            thread.join(10)
+            self.fail(f"waited on a pipe: {[str(p.name) for p in pipes]}")
+        self.assertIn("value", result, "the call raised")
+        return result["value"]
+
+    def regular_or_gone(self, path):
+        return not os.path.lexists(path) or (path.is_file() and not path.is_symlink())
+
+    def test_a_state_file_of_another_shape_neither_stops_nor_hangs_the_deploy(self):
+        world = World(self)
+        world.lab_running()
+        world.commit("Merge pull request #1 from trivox-and-ai/agent/AP-80-docs", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        aim = world.root / "nowhere"
+        number = 1
+        for shape in self.SHAPES:
+            for name in ("good", "failed", "alarms.json", "recent.json", "held.json", "deploys.jsonl", "last-poll",
+                         "lock", "probe.log"):
+                number += 1
+                path = world.state / name
+                self.make(path, shape, aim)
+                target = world.commit(f"Merge pull request #{number} from trivox-and-ai/agent/AP-8{number:02d}-page",
+                                      {"services/web/live/index.html": f"<html>{number}\n"}, push=True)
+                code, text = self.bounded(lambda: world.deploy("auto"), [path])
+                self.assertEqual(code, 0, (shape, name, text))
+                self.assertEqual(world.head(), target, (shape, name))
+                self.assertFalse(os.path.lexists(aim), f"written through a link: {name}")
+                self.assertTrue(self.regular_or_gone(path), (shape, name))
+                code, text = self.bounded(lambda: world.deploy("brief"), [path])
+                self.assertEqual(code, 0, (shape, name, text))
+                self.assertIn("damaged", text, (shape, name))
+                if shape == "folder":
+                    self.assertEqual((world.state / f"{name}.damaged" / "inside").read_text(), "kept\n",
+                                     "a folder is set aside, never emptied")
+
+    def test_files_of_the_show_of_another_shape_are_read_as_nothing_and_never_waited_on(self):
+        world = World(self)
+        world.lab_running()
+        module = world.load()
+        results = world.checkout / "services" / "runner" / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        aim = world.root / "nowhere"
+        names = ("agent.pid", "page.pid", "ideas.jsonl", "updating")
+        number = 1
+        for shape in self.SHAPES:
+            paths = [results / name for name in names]
+            for path in paths:
+                self.make(path, shape, aim)
+
+            def read():
+                with mock.patch.dict(os.environ, world.env, clear=True):
+                    return (module.agent_alive(), module.idea_open(), module.wait_for_idea(),
+                            module.retire_old_page(module.Settings()))
+            self.assertEqual(self.bounded(read, paths), (False, False, "none", None), shape)
+            self.assertEqual(self.bounded(module.read_marker, paths), {}, shape)
+            with mock.patch.object(updating, "MARKER", results / "updating"):
+                self.assertFalse(self.bounded(updating.failed, paths), shape)
+            number += 1
+            target = world.commit(f"Merge pull request #{number} from trivox-and-ai/agent/AP-9{number:02d}-page",
+                                  {"services/web/live/index.html": f"<html>{number}\n"}, push=True)
+            code, text = self.bounded(lambda: world.deploy("auto"), paths)
+            self.assertEqual(code, 0, (shape, text))
+            self.assertIn("stopped half-way", text, "a marker that cannot be read is a deploy that stopped half-way")
+            code, text = self.bounded(lambda: world.deploy("auto"), paths)
+            self.assertEqual(code, 0, (shape, text))
+            self.assertEqual(world.head(), target, shape)
+            self.assertFalse(os.path.lexists(aim), shape)
+            self.assertTrue(self.regular_or_gone(results / "updating"), shape)
+        thresholds = world.checkout / "infra" / "monitor" / "thresholds.toml"
+        saved = thresholds.read_bytes()
+        for shape in self.SHAPES:
+            self.make(thresholds, shape, aim)
+            self.assertEqual(self.bounded(module.critical_free_gb, [thresholds]), 3.0, shape)
+        thresholds.unlink() if thresholds.is_symlink() or not thresholds.is_dir() else shutil.rmtree(thresholds)
+        thresholds.write_bytes(saved)
+
+    def test_an_installed_unit_or_settings_file_of_another_shape_is_set_aside_and_written_again(self):
+        world = World(self, page=False)
+        self.assertEqual(world.deploy("install")[0], 0)
+        unit = world.home / ".config" / "systemd" / "user" / f"{TEST_UNITS}-page.service"
+        settings = world.home / "deploy.env"
+        good = unit.read_bytes(), settings.read_bytes()
+        aim = world.root / "nowhere"
+        module = world.load()
+        for shape in self.SHAPES:
+            self.make(unit, shape, aim)
+            self.make(settings, shape, aim)
+
+            def needed():
+                with mock.patch.dict(os.environ, world.env, clear=True):
+                    return module.install_units_needed(module.Settings(), world.head())
+            self.assertTrue(self.bounded(needed, [unit, settings]), shape)
+            code, text = self.bounded(lambda: world.deploy("install"), [unit, settings])
+            self.assertEqual(code, 0, (shape, text))
+            self.assertEqual((unit.read_bytes(), settings.read_bytes()), good, shape)
+            self.assertFalse(unit.is_symlink() or settings.is_symlink() or os.path.lexists(aim), shape)
+            self.assertEqual(settings.stat().st_mode & 0o777, 0o600, shape)
+            code, text = self.bounded(lambda: world.deploy("install"), [unit, settings])
+            self.assertEqual(code, 0, text)
+            self.assertIn("the deploy's settings are unchanged", text, "the second install changes nothing")
+        self.make(world.show_env, "pipe", aim)
+        code, text = self.bounded(lambda: world.deploy("install"), [world.show_env])
+        self.assertEqual(code, 2, text)
 
 
 class Records(unittest.TestCase):
