@@ -15,8 +15,7 @@ through the maintainer's VPN; the page is public there and linked from the READM
 **Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43,
 deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). AP-24 (the server deploys from `main` and installs the monitor) is in build, the one heavy job; beside it AP-28's
 stages up to its plan run as light work. The backlog in rank: the edges
-the deploy checks of AP-43 get wrong (AP-45, an obvious bug, built after AP-24 merges), the maintainer's fixes to the page (AP-21, waiting for
-the maintainer's notes), the development system's state on the page with the monitor's alarms (AP-25), the Agentic Lab
+the deploy checks of AP-43 get wrong (AP-45, an obvious bug, built after AP-24 merges), the maintainer's fixes to the page (AP-21: navigation centred at the top and a first screen that says what the site is, notes of 2026-12-16; its stages up to the plan run as light work after AP-28's plan is decided, its build takes the heavy slot after AP-24), the development system's state on the page with the monitor's alarms (AP-25), the Agentic Lab
 lists the backlog (AP-28), the first live deploy (AP-46), then AP-47 and the server set up by script (AP-23). One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
 before both; the pm re-applies these rules at every pick. The order is
@@ -36,6 +35,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] A separate build machine, the forge, that the project's server reaches over SSH with a key, for the heavy jobs:
       `admin/requests/2026-12-16-forge-build-pc.md`, the maintainer's action. Once it exists, AP-49 moves image builds,
       test shows, browser runs and the testers' real-Docker cases there; the live show and the page stay where they are.
+- [ ] Whether the usage guard lets a few read-only checks through while it pauses the line:
+      `admin/requests/2026-12-16-read-only-checks-in-a-pause.md`, the maintainer's decision (it loosens a guard).
 - [ ] The list of private values is empty, so names and streets are not checked:
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept

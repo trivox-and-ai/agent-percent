@@ -18,3 +18,10 @@ last_updated: 2026-12-16
 - **The maintainer:** "let's put into the human-related tasks - arrange access to a separate build PC and then run heavy
   operations there (let's call it forge)". **Decided:** a request for the forge, and a ticket for moving heavy jobs onto
   it once access exists, filed by the `pm`.
+- **The maintainer:** "main page layout should be reworked: navigation panel should be clearer visible and be placed
+  in the more comon got the menu/navigation place, e.g. center on top. Main screen should better describe the problem
+  being solved with this site [...]". **Decided by the `pm`:** these are the notes AP-21 waited for; AP-21 is rewritten
+  (`runs/AP-21/01-pm.md`).
+- **The usage guard paused the line** at 81% of the five-hour limit. The maintainer asked whether the speedrun agent
+  paused too; the guard blocked the check, and the maintainer ran `pgrep` (nothing running: it had paused). Filed:
+  `admin/requests/2026-12-16-read-only-checks-in-a-pause.md`.
