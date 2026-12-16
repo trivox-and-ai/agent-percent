@@ -246,8 +246,23 @@ class Page(BaseHTTPRequestHandler):
         pass
 
 
+def passed_socket():
+    """The port handed over by the service manager (the page's socket unit, AP-24), or None outside it."""
+    if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
+        return None
+    for name in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+        os.environ.pop(name, None)
+    return socket.socket(fileno=3)
+
+
 def server(page=Page, port=PORT):
-    return Server((ADDRESS, port), page)
+    passed = passed_socket()
+    if passed is None:
+        return Server((ADDRESS, port), page)
+    made = Server((ADDRESS, port), page, bind_and_activate=False)
+    made.socket.close()
+    made.socket, made.server_name, made.server_port = passed, ADDRESS, port
+    return made
 
 
 def main(arguments):

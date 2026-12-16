@@ -16,7 +16,8 @@
 # `show forget`, waits for the first film (a few minutes) before the page is served. A second show for a test: LAB_NAME
 # and AGENT_PERCENT_PORT.
 # Under the user service the page runs in a unit of its own (AGENT_PERCENT_PAGE_UNIT, AP-24): start restarts it once a
-# film is stored and stop stops it; while that unit is not installed, the page is started here as before.
+# film is stored and stop stops it, with its port's socket unless the deploy is updating the show; while that unit is
+# not installed, the page is started here as before.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 results="$here/results"
@@ -85,7 +86,11 @@ stop() {  # complete films stay; an unfinished render goes, with its log
     stop_process agent agent/agent.py
     stop_process page live/serve.py
     if unit=$(page_unit); then
-        systemctl --user --no-block stop "$unit.service" || true
+        if [ -f "$results/updating" ]; then  # the deploy's stand-in keeps the page's port while the show restarts (AP-24)
+            systemctl --user --no-block stop "$unit.service" || true
+        else
+            systemctl --user --no-block stop "$unit.socket" "$unit.service" || true
+        fi
     fi
     # The public lab is removed only from the show's own checkout (AP-41); a test show removes its own.
     if refused=$("$here/guard" lab 2>&1); then

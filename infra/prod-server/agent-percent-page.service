@@ -3,8 +3,12 @@
 [Unit]
 Description=Agent%%: the live page (AP-24)
 Conflicts=agent-percent-updating.service
+Requires=agent-percent-page.socket
+After=agent-percent-page.socket
 
 [Service]
+# The port comes from the socket unit, held across the hand-over between the page and the stand-in.
+Sockets=agent-percent-page.socket
 Type=simple
 EnvironmentFile=%h/show.env
 ExecStart=/usr/bin/python3 %h/show/agent-percent/services/web/live/serve.py

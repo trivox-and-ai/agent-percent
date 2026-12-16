@@ -93,7 +93,10 @@ stops until it is back: 200 with `Retry-After`, a page that reloads every 10 s, 
 `{"updating": true}`, and an open page says so and reloads only when `started` of `/version` changes. It answers fixed
 routes with fixed bodies, every other path a fixed 404, reads a request within 5 s and 8 KB, and writes nothing of a
 request anywhere. The page runs in a unit of its own (`agent-percent-page`); the two units conflict, so starting one
-stops the other. `show start` restarts the page's unit once a film is stored, so the monitor's remedy for a dead page
+stops the other. Neither binds the port itself under its unit: the socket unit `agent-percent-page.socket` holds it, and
+both take it from the service manager, so a request that comes while one hands over to the other waits in the queue and
+is answered by the next one, never refused. `show stop` closes the port with the page, except while the deploy updates
+the show (`results/updating`), when the stand-in keeps it. `show start` restarts the page's unit once a film is stored, so the monitor's remedy for a dead page
 (a restart of the show) reaches the page; while that unit is not installed, `show start` starts the page itself as
 before. While `results/updating` is there, the monitor restarts nothing.
 
@@ -137,8 +140,8 @@ Starting values; a change names its reason in a run record. Inputs the deploy di
 ### Install, and the cutover to the deploy (AP-46 runs it on the live show)
 
 `deploy install` writes `~/deploy.env` (mode 600, never printed, created with its mode before any value is written),
-installs the units of the deploy, the page, the stand-in and the monitor from the checkout into
-`~/.config/systemd/user` (the checkout's path filled in), reloads the manager when one changed and enables the timers of
+installs the units of the deploy, the page and its port's socket, the stand-in and the monitor from the checkout into
+`~/.config/systemd/user` (the checkout's path and the show's port filled in), reloads the manager when one changed and enables the timers of
 the deploy and of the monitor; a second run changes nothing. Run it again after any change to `~/show.env`. These are
 the steps of AP-23's setup script to take over. On this server, in this order:
 
@@ -148,7 +151,9 @@ the steps of AP-23's setup script to take over. On this server, in this order:
     loginctl show-user "$(id -u)" --property=Linger              # Linger=yes: the timers survive a restart
 
 The page moves into its own unit at the first restart of the show after that: the next *show* deploy, or the monitor's
-remedy. Until then a change of the page alone restarts the show too, since the page still runs inside it.
+remedy. Until then a change of the page alone restarts the show too, since the page still runs inside it. That first
+restart is the last with a gap: the old page holds the port until the show stops it, so the stand-in cannot take it,
+and the page answers again once the show has started (as every restart of the show did before AP-24).
 
 Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its own `show.env`, and `SHOW_ENV`,
 `DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and

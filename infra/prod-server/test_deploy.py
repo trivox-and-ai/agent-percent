@@ -48,7 +48,8 @@ JPEG = b"\xff\xd8\xff\xe0" + bytes(64) + b"\xff\xd9"
 CARRIED = [
     "infra/prod-server/deploy", "infra/prod-server/downtime", "infra/prod-server/public-check",
     "infra/prod-server/results-check", "infra/prod-server/agent-percent-show.service",
-    "infra/prod-server/agent-percent-page.service", "infra/prod-server/agent-percent-updating.service",
+    "infra/prod-server/agent-percent-page.socket", "infra/prod-server/agent-percent-page.service",
+    "infra/prod-server/agent-percent-updating.service",
     "infra/prod-server/agent-percent-deploy.service", "infra/prod-server/agent-percent-deploy.timer",
     "infra/monitor/agent-percent-monitor.service", "infra/monitor/agent-percent-monitor.timer",
     "infra/monitor/monitor.py", "infra/monitor/thresholds.toml", "services/runner/guard",
@@ -511,10 +512,12 @@ class TheDeploy(unittest.TestCase):
         world.lab_running()
         world.commit("seed", {"services/runner/old.py": "x = 1\n" * 20}, push=True)
         self.assertEqual(world.deploy()[0], 0)
+        seen = len(world.restarts())
         (world.src / "services" / "runner" / "old.py").rename(world.src / "docs" / "old.py")
         world.commit("move a file of the runner to the documents", push=True)
         self.assertEqual(world.deploy()[0], 0)
-        self.assertIn(["restart", f"{TEST_UNITS}-show.service"], [c[:2] for c in world.restarts()][-4:])
+        self.assertIn(["restart", f"{TEST_UNITS}-show.service"], [c[:2] for c in world.restarts()[seen:]])
+        self.assertEqual(world.records()[-1]["group"], "show")
 
     def test_a_change_too_long_to_read_restarts_everything(self):
         world = World(self)
@@ -825,7 +828,7 @@ class Install(unittest.TestCase):
         units = world.home / ".config" / "systemd" / "user"
         names = sorted(p.name for p in units.iterdir())
         self.assertEqual(names, sorted(f"{TEST_UNITS}-{n}" for n in (
-            "show.service", "page.service", "updating.service", "deploy.service", "deploy.timer", "monitor.service",
+            "show.service", "page.socket", "page.service", "updating.service", "deploy.service", "deploy.timer", "monitor.service",
             "monitor.timer")))
         texts = {p.name: p.read_text() for p in units.iterdir()}
         for name, text in texts.items():
@@ -836,6 +839,10 @@ class Install(unittest.TestCase):
         self.assertIn(f"Environment=AGENT_PERCENT_MONITOR_STATE={world.home / 'monitor-state'}",
                       texts[f"{TEST_UNITS}-monitor.service"])
         self.assertIn(f"Conflicts={TEST_UNITS}-updating.service", texts[f"{TEST_UNITS}-page.service"])
+        self.assertIn(f"Sockets={TEST_UNITS}-page.socket", texts[f"{TEST_UNITS}-updating.service"])
+        self.assertIn(f"ListenStream=127.0.0.1:{world.port}\n", texts[f"{TEST_UNITS}-page.socket"])
+        for name, text in texts.items():
+            self.assertNotIn("@PORT@", text, name)
         calls = [c for c in world.calls("systemctl")]
         self.assertIn(["enable", "--now", f"{TEST_UNITS}-deploy.timer"], calls)
         self.assertIn(["enable", "--now", f"{TEST_UNITS}-monitor.timer"], calls)
@@ -1450,7 +1457,7 @@ class Cutover(unittest.TestCase):
     """`show start` under the unit: the page's own unit when it is installed (restarted, so that a hung page is replaced,
     condition 5), else the page as before, so that no order of the cutover leaves the show without a page (condition 3)."""
 
-    def show(self, loaded):
+    def show(self, loaded, updating=False):
         sys.path.insert(0, str(REPO / "services" / "runner"))
         import test_show  # noqa: E402
         folder = tempfile.TemporaryDirectory()
@@ -1476,6 +1483,8 @@ class Cutover(unittest.TestCase):
                 "LAB_NAME": "agent-percent-lab-test", "AGENT_PERCENT_PAGE_UNIT": "agent-percent-t24-page"}
         done = subprocess.run(["sh", str(runner / "show"), "start"], env=env, capture_output=True, text=True, timeout=60)
         self.addCleanup(subprocess.run, ["sh", str(runner / "show"), "stop"], env=env, capture_output=True)
+        if updating:
+            (results / "updating").write_text("{}")
         stopped = subprocess.run(["sh", str(runner / "show"), "stop"], env=env, capture_output=True, text=True, timeout=60)
         calls = (state / "systemctl").read_text().splitlines() if (state / "systemctl").exists() else []
         return done, stopped, calls, results, (state / "calls").read_text().split()
@@ -1491,7 +1500,15 @@ class Cutover(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("--user restart agent-percent-t24-page.service", calls)
         self.assertNotIn("page", fake, "no second page beside the unit's")
-        self.assertIn("--user --no-block stop agent-percent-t24-page.service", calls)
+        self.assertIn("--user --no-block stop agent-percent-t24-page.socket agent-percent-t24-page.service", calls,
+                      "a stop of the show closes the page's port")
+
+    def test_while_the_deploy_updates_the_show_its_stop_keeps_the_port(self):
+        done, stopped, calls, results, fake = self.show(loaded=True, updating=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([c for c in calls if "stop" in c and "socket" in c][1:], [],
+                         "the stop during the deploy leaves the socket, so the stand-in keeps the port")
+        self.assertEqual(calls[-1], "--user --no-block stop agent-percent-t24-page.service")
 
     def test_the_shows_unit_names_the_page_unit(self):
         self.assertIn("Environment=AGENT_PERCENT_PAGE_UNIT=agent-percent-page\n",
@@ -1500,6 +1517,47 @@ class Cutover(unittest.TestCase):
         self.assertIn("Conflicts=agent-percent-updating.service", page)
         self.assertIn("Restart=on-failure", page)
         self.assertIn("Conflicts=agent-percent-page.service", (HERE / "agent-percent-updating.service").read_text())
+
+    def test_the_page_and_the_stand_in_share_one_held_port(self):
+        socket_unit = (HERE / "agent-percent-page.socket").read_text()
+        self.assertIn("ListenStream=127.0.0.1:@PORT@\n", socket_unit)
+        for name in ("page", "updating"):
+            unit = (HERE / f"agent-percent-{name}.service").read_text()
+            for line in ("Requires=agent-percent-page.socket", "After=agent-percent-page.socket", "Sockets=agent-percent-page.socket"):
+                self.assertIn(line + "\n", unit, name)
+
+    def handed_over(self, script):
+        """A server started the way the service manager starts it: the port on descriptor 3, LISTEN_PID its own."""
+        held = socket.socket()
+        held.bind(("127.0.0.1", 0))
+        held.listen(16)
+        self.addCleanup(held.close)
+        port = held.getsockname()[1]
+        waiting = socket.create_connection(("127.0.0.1", port), timeout=10)  # queued before any server runs
+        self.addCleanup(waiting.close)
+        waiting.sendall(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("LISTEN_", "AGENT_PERCENT"))}
+        env |= {"AGENT_PERCENT_PORT": str(port + 1 if port < 65535 else port - 1), "LISTEN_FDS": "1"}
+        server = subprocess.Popen(["sh", "-c", f'LISTEN_PID=$$ exec "$0" "$1" 3<&{held.fileno()}', sys.executable, str(script)],
+                                  pass_fds=(held.fileno(),), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        data = b""
+        while chunk := waiting.recv(65536):
+            data += chunk
+            if b"\r\n\r\n" in data:
+                break
+        return data
+
+    def test_the_page_answers_on_the_port_it_is_handed_with_the_queued_request(self):
+        data = self.handed_over(REPO / "services" / "web" / "live" / "serve.py")
+        self.assertRegex(data, rb"^HTTP/1\.[01] 200")
+        self.assertIn(b"X-Agent-Percent: page", data)
+
+    def test_the_stand_in_answers_on_the_port_it_is_handed_with_the_queued_request(self):
+        data = self.handed_over(REPO / "services" / "web" / "live" / "updating.py")
+        self.assertRegex(data, rb"^HTTP/1\.[01] 200")
+        self.assertIn(b"X-Agent-Percent: updating", data)
 
 
 class Monitor(unittest.TestCase):

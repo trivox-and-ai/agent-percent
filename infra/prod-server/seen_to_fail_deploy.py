@@ -16,6 +16,7 @@ D = "infra/prod-server/deploy"
 U = "services/web/live/updating.py"
 SHOW = "services/runner/show"
 T = "test_deploy."
+MUTATION_SECONDS = 240
 
 MUTATIONS = [
     # ----- the deploy: one command, main only, only what changed
@@ -115,14 +116,16 @@ MUTATIONS = [
                                         '        build(settings, good, private_folder(state.folder / "build"))\n    switch(')],
      "Rollback.test_a_rollback_builds_nothing_and_takes_the_previous_image"),
     # ----- install
-    ("DoD: @CHECKOUT@ left in a unit", D, [('    text = text.replace("@CHECKOUT@", str(CHECKOUT))\n', "")],
+    ("DoD: @CHECKOUT@ left in a unit", D, [('text.replace("@CHECKOUT@", str(CHECKOUT)).replace(', 'text.replace(')],
      "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
     ("DoD: the timers not enabled", D, [('        if not systemctl("enable", "--now", f"{wanted.unit(name)}.{kind}"):', "        if not True:")],
      "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
     ("DoD: a second install doubles the units", D, [("        if target.is_file() and target.read_text() == new:\n            continue\n        write(target, new)",
                                                      '        write(target, (target.read_text() if target.is_file() else "") + new)')],
      "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
-    ("04 cond. 8: every line of the show's settings copied", D, [("        if sep and key.strip() in SETTINGS_KEYS:", "        if sep:")],
+    ("04 cond. 8: every line of the show's settings copied", D, [("        if sep and key.strip() in SETTINGS_KEYS:", "        if sep:"),
+                                                                 ('    text = "".join(f"{k}={values[k]}\\n" for k in SETTINGS_KEYS if k in values)',
+                                                                  '    text = "".join(f"{k}={v}\\n" for k, v in values.items())')],
      "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
     ("cond. 12: a changed value not written again", D, [("    if old != text:", "    if old is None:")],
      "Install.test_a_changed_value_of_the_shows_settings_is_written_again"),
@@ -274,9 +277,23 @@ MUTATIONS = [
      [('    if unit=$(page_unit); then\n        systemctl --user restart "$unit.service"\n        return\n    fi',
        '    unit=${AGENT_PERCENT_PAGE_UNIT}\n    systemctl --user restart "$unit.service"\n    return')],
      "Cutover.test_without_the_page_unit_the_show_starts_the_page_itself"),
+    ("DoD (no gap): the page binds a port of its own", "services/web/live/serve.py",
+     [("    passed = passed_socket()\n    if passed is None:", "    passed = None\n    if passed is None:")],
+     "Cutover.test_the_page_answers_on_the_port_it_is_handed_with_the_queued_request"),
+    ("DoD (no gap): the stand-in binds a port of its own", U,
+     [("    passed = passed_socket()\n    if passed is not None:\n        return Server((ADDRESS, number), passed)\n", "")],
+     "Cutover.test_the_stand_in_answers_on_the_port_it_is_handed_with_the_queued_request"),
+    ("DoD (no gap): the stand-in without the page's socket", "infra/prod-server/agent-percent-updating.service",
+     [("Sockets=agent-percent-page.socket\n", "")],
+     "Cutover.test_the_page_and_the_stand_in_share_one_held_port Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
+    ("DoD (no gap): the port left out of the socket unit", D, [('.replace("@PORT@", settings.port_text)', "")],
+     "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
+    ("DoD (no gap): the show's stop closes the port during a deploy", SHOW,
+     [('        if [ -f "$results/updating" ]; then  # the deploy', '        if false; then  # the deploy')],
+     "Cutover.test_while_the_deploy_updates_the_show_its_stop_keeps_the_port"),
     ("cond. 5: the remedy does not reach a hung page", SHOW, [('        systemctl --user restart "$unit.service"', '        systemctl --user start "$unit.service"')],
      "Cutover.test_with_the_page_unit_the_show_restarts_it_and_its_stop_stops_it"),
-    ("cond. 5: the show's stop leaves the page's unit", SHOW, [('        systemctl --user --no-block stop "$unit.service" || true', "        true")],
+    ("cond. 5: the show's stop leaves the page's unit", SHOW, [('            systemctl --user --no-block stop "$unit.socket" "$unit.service" || true', "            true")],
      "Cutover.test_with_the_page_unit_the_show_restarts_it_and_its_stop_stops_it"),
     # ----- L5: the monitor's cost
     ("L5: a round that burns 1.5 s", "infra/monitor/monitor.py",
@@ -341,10 +358,13 @@ def main(argv):
                 assert text.count(old) == 1, (name, old, text.count(old))
                 text = text.replace(old, new)
             file.write_text(text)
-            done = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", *[T + t for t in tests.split()]],
-                                  cwd=tree / "infra" / "prod-server", capture_output=True, text=True)
-            tail = (done.stderr.strip().splitlines() or ["(no output)"])[-1]
-            caught = done.returncode != 0
+            try:  # a test that runs past the limit has caught a lost bound: CI's job limit ends it the same way
+                done = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", *[T + t for t in tests.split()]],
+                                      cwd=tree / "infra" / "prod-server", capture_output=True, text=True, timeout=MUTATION_SECONDS)
+                tail = (done.stderr.strip().splitlines() or ["(no output)"])[-1]
+                caught = done.returncode != 0
+            except subprocess.TimeoutExpired:
+                tail, caught = f"ran past {MUTATION_SECONDS} s (the test alone takes under 60 s)", True
             failed_to_fail += not caught
             print(f"{'FAILS' if caught else 'PASSES (not caught)'} | {name} | {tests} | {tail}", flush=True)
     print(f"{len(chosen)} mutations, {failed_to_fail} not caught")

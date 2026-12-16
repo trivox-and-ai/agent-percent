@@ -124,16 +124,31 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address):
+    def __init__(self, address, passed=None):
         self.slots = threading.BoundedSemaphore(AT_ONCE)
-        super().__init__(address, Handler)
+        super().__init__(address, Handler, bind_and_activate=passed is None)
+        if passed is not None:
+            self.socket.close()
+            self.socket = passed
 
     def handle_error(self, request, client_address):
         print(f"a request failed ({sys.exc_info()[0].__name__})", file=sys.stderr, flush=True)
 
 
+def passed_socket():
+    """The page's port handed over by the service manager (the page's socket unit), or None outside it."""
+    if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
+        return None
+    for name in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+        os.environ.pop(name, None)
+    return socket.socket(fileno=3)
+
+
 def server(number, bind_seconds=BIND_SECONDS):
     """The server on the port, tried again while the port is still taken by a page that is stopping."""
+    passed = passed_socket()
+    if passed is not None:
+        return Server((ADDRESS, number), passed)
     deadline = time.monotonic() + bind_seconds
     while True:
         try:

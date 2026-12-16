@@ -73,6 +73,7 @@ TARGET = re.compile(r"[0-9a-f]{7,40}|origin/main|[A-Za-z0-9][A-Za-z0-9._-]{0,99}
 UNITS_FORM = re.compile(r"agent-percent(-[a-z0-9]+){0,4}")
 UNIT_FILES = {  # the units a deploy installs, from the commit it deploys
     "show.service": "infra/prod-server/agent-percent-show.service",
+    "page.socket": "infra/prod-server/agent-percent-page.socket",
     "page.service": "infra/prod-server/agent-percent-page.service",
     "updating.service": "infra/prod-server/agent-percent-updating.service",
     "deploy.service": "infra/prod-server/agent-percent-deploy.service",
@@ -469,7 +470,7 @@ def changed(before, target):
 
 
 def render(text, settings):
-    text = text.replace("@CHECKOUT@", str(CHECKOUT))
+    text = text.replace("@CHECKOUT@", str(CHECKOUT)).replace("@PORT@", settings.port_text)
     if settings.live_paths():
         return text
     text = (text.replace(LIVE_CHECKOUT, str(CHECKOUT)).replace("%h/show.env", str(settings.show_env))
