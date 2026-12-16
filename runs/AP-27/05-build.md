@@ -5,7 +5,7 @@ role: developer
 result: done
 commit:
 model: sonnet
-tokens_out: not measured by the harness for this stage
+tokens_out: total 114519
 started: 2026-12-16
 ended: 2026-12-16
 ---
