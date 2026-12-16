@@ -24,7 +24,8 @@ Order: an obvious bug first. Then product and support share the finished tickets
 (AP-18) works, product goes first. Within that, what a viewer would notice soonest.
 
 **The work goes on.** Feedback never stops the line. Say of the ticket in progress: `continue`, `continue with the new
-text`, or `drop` and which ticket comes next. What was built is kept when another ticket can use it. Never end with a
+text`, or `drop` and which ticket comes next. With a new text, its plan is rewritten against it before compliance and the
+decider look again (`docs/workflow.md`); never send them a plan written for the old text. What was built is kept when another ticket can use it. Never end with a
 question. Where the feedback can be read in two ways, take the more likely one, write down the other, and go on.
 
 **Not yours:** money, accounts, legal doubt, deleting published content, loosening a rule, guard or gate (`RULES.md` §4).

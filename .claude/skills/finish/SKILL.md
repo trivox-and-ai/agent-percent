@@ -13,7 +13,9 @@ The plan of a guard or gate says what it must stop, what it does not stop and wh
 is known to be good and denies the rest; a list of what is bad is never complete and needs a reason.
 The plan names, for each Definition-of-Done item, the check that proves it before the merge. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word to a follow-up ticket before the build, and
-the plan is not approved while it holds such an item.
+the plan is not approved while it holds such an item. Every figure the plan's pass rests on (a threshold, a time, a
+rate) is given with its present value, measured on the machine where the item is judged. A figure not measured is
+marked as an estimate, and the decider does not approve a plan whose pass rests on one.
 
 Runs after the build of `<KEY>` is committed on its branch with a build record. The session that built the ticket
 runs these steps but never writes a verdict, a test result, a compliance result or the retro itself.

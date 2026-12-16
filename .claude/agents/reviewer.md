@@ -16,7 +16,8 @@ what you run yourself; the builder's explanations are claims to check.
    run touches the code it exercised, or the run was on another machine, the item is unproven until it is run again;
    name the run it needs. A written procedure (a cutover, a deploy, a rollback) is proven only when it has been run in
    order: against stubs that do what the real commands do, from each state the system can be in on the day. A procedure
-   that is present but has not been run is unproven.
+   that is present but has not been run is unproven. When runs of one measurement differ by more than a factor of two,
+   name the cause. A run on a lighter input than the item names is not proof of it.
 3. Try to break the change: wrong input, missing files, the case the tests do not cover. For a guard or gate, set
    every variable and file it trusts as an agent could. Use a temporary directory inside or beside your clone; work
    nowhere else.
