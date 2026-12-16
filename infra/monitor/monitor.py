@@ -503,10 +503,9 @@ class Monitor:
                         done = self.clean(label, settings, path, now, done)
                     except Exception:
                         self.log("monitor.log", "the clean-up could not run")
-                        done = {"at": now, "freed": (done or {}).get("freed", 0), "films_blocked": False}
+                        done = {"at": now, "freed": (done or {}).get("freed", 0)}
                     state["clean"][label] = done
                 finding["freed"] = done.get("freed", 0)
-                finding["films_blocked"] = done.get("films_blocked", False)
                 after = self.probe("disk", self.probes.statvfs, path)
                 if after:
                     finding["value"] = round(100 * (after["total"] - after["free"]) / after["total"], 2)
@@ -549,13 +548,13 @@ class Monitor:
         info = self.probes.statvfs(path)
         target = max(info["total"] * (100 - settings["critical_percent"]) / 100, self.critical_free(settings)) \
             + settings["cleanup_margin_gb"] * GB
-        report = {"at": now, "fs": label, "kinds": {}, "skipped": 0, "films_blocked": False}
+        report = {"at": now, "fs": label, "kinds": {}, "skipped": 0}
 
         def enough():
             current = self.probe("disk", self.probes.statvfs, path)
             return bool(current) and current["free"] >= target
 
-        for step in (self.prune_images, self.prune_build_cache, self.clean_scratch, self.clean_films):
+        for step in (self.prune_images, self.prune_build_cache, self.clean_scratch):
             if enough():
                 break
             try:
@@ -564,8 +563,7 @@ class Monitor:
                 report["skipped"] += 1
                 self.log("monitor.log", f"clean-up step failed: {step.__name__}")
         report["freed"] = sum(kind["bytes"] for kind in report["kinds"].values()) + (before or {}).get("freed", 0)
-        self.log("cleanup.log", json.dumps({"fs": label, "kinds": report["kinds"], "skipped": report["skipped"],
-                                            "films_blocked": report["films_blocked"]}), now)
+        self.log("cleanup.log", json.dumps({"fs": label, "kinds": report["kinds"], "skipped": report["skipped"]}), now)
         return report
 
     def tally(self, report, kind, count, size):
@@ -684,37 +682,6 @@ class Monitor:
                     return
                 self.tally(report, "scratch", 1, self.remove(path))
 
-    def clean_films(self, dev, report, enough, now):
-        """Unpublished films, oldest first. Without a readable published list nothing is deleted (condition 2)."""
-        films, published = self.show_path("films"), self.show_path("published")
-        try:
-            info = os.lstat(films)
-        except OSError:
-            return
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-            report["skipped"] += 1
-            return
-        names = [e for e in os.scandir(films) if e.name != published.name]
-        if not names:
-            return
-        try:
-            kept = json.loads(published.read_text())
-            if not isinstance(kept, list) or not all(isinstance(name, str) for name in kept):
-                raise ValueError
-        except (OSError, ValueError):
-            report["films_blocked"] = True
-            return
-        candidates = []
-        for entry in names:
-            if entry.name in kept or not entry.is_file(follow_symlinks=False) or not self.safe(entry.path, films, dev):
-                report["skipped"] += entry.name not in kept
-                continue
-            candidates.append((os.lstat(entry.path).st_mtime, entry.path))
-        for _, path in sorted(candidates):
-            if enough():
-                return
-            self.tally(report, "films", 1, self.remove(path))
-
     # ----- alarms
 
     def update_alarms(self, findings, state, now, push):
@@ -754,8 +721,6 @@ class Monitor:
                 parts.append("image builds, pulls and new films are held")
             if level == "critical" or alarm.get("freed"):
                 parts.append(f"the clean-up freed {alarm.get('freed', 0) / GB:.1f} GB")
-            if alarm.get("films_blocked"):
-                parts.append("films were not cleaned: the published list is missing or unreadable")
             if not parts:
                 parts.append("watched; nothing is done yet")
         elif kind in ("memory", "load"):

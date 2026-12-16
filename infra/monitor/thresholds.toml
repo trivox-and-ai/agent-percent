@@ -49,8 +49,7 @@ unit = "agent-percent-show"
 container = "agent-percent-lab"
 results = "services/runner/results"
 hold_marker = "services/runner/results/disk-hold"   # the interface for AP-22's film writer and AP-24's deploy
-films = "services/runner/results/films"             # AP-22; provisional until it merges
-published = "services/runner/results/films/published.json"   # AP-22's list of published films, a JSON list of names
+films = "services/runner/results/films"             # AP-22: one folder per film; the lab keeps its own films and the monitor deletes none
 
 [parts]
 # Measured every 15 minutes with `du`, only these folders; nothing else is walked.

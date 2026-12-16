@@ -277,14 +277,15 @@ class Case(unittest.TestCase):
     def tearDown(self):
         self.folder.cleanup()
 
-    def with_film(self, name, days=3, size=1000):
+    def with_film(self, name, days=3, size=1000, complete=True):
+        """A film as AP-22 stores it: a folder of frames, with `complete` written last."""
         path = self.box.films / name
-        path.write_bytes(b"f" * size)
+        path.mkdir()
+        (path / "0.jpg").write_bytes(b"f" * size)
+        if complete:
+            (path / "complete").write_text("")
         self.box.old(path, days)
         return path
-
-    def published(self, names):
-        (self.box.films / "published.json").write_text(json.dumps(names))
 
 
 class Measuring(Case):
@@ -461,11 +462,8 @@ class CleanUp(Case):
         """The main disk at 95 % (1.9 GB free); the clean-up must free about 2.1 GB to be 1 GB below critical."""
         box = self.box
         box.set_main(95)
-        self.published(["record.lmp", "linked.lmp"])
-        self.with_film("record.lmp", days=30)
-        self.with_film("linked.lmp", days=20)
-        self.with_film("old-unpublished.lmp", days=10, size=1200)
-        self.with_film("new-unpublished.lmp", days=5)
+        self.with_film("shown", days=30)
+        self.with_film("old-render.part", days=10, size=1200, complete=False)
         os.symlink(box.other / "precious.txt", box.films / "link.lmp")
         old = box.scratch_root / "project" / "old-session"
         old.mkdir()
@@ -488,9 +486,8 @@ class CleanUp(Case):
     def test_the_clean_up_keeps_what_it_must(self):
         box = self.critical_world()
         box.run()
-        for kept in ("record.lmp", "linked.lmp", "new-unpublished.lmp", "link.lmp"):
+        for kept in ("shown", "old-render.part", "link.lmp"):
             self.assertTrue(os.path.lexists(box.films / kept), kept)
-        self.assertFalse((box.films / "old-unpublished.lmp").exists())
         self.assertFalse((box.scratch_root / "project" / "old-session").exists())
         self.assertTrue((box.scratch_root / "project" / "fresh-session").exists())
         self.assertTrue(os.path.lexists(box.scratch_root / "project" / "link-session"))
@@ -505,7 +502,6 @@ class CleanUp(Case):
         self.assertEqual(commands, [("info", "--format"), ("image", "prune"), ("builder", "prune")])
         builder = next(c[1] for c in box.probes.calls if c[1][:2] == ("builder", "prune"))
         self.assertEqual(builder, ("builder", "prune", "--force", "--filter", "until=24h"))
-        self.assertTrue((box.films / "old-unpublished.lmp").exists())
         self.assertTrue((box.scratch_root / "project" / "old-session").exists())
         self.assertEqual(list(self.cleanup_log()[0]["kinds"]), ["images", "build cache"])
 
@@ -513,26 +509,21 @@ class CleanUp(Case):
         box = self.critical_world()
         box.run()
         entry = self.cleanup_log()[0]
-        self.assertEqual(entry["kinds"]["films"], {"count": 1, "bytes": 1200})
+        self.assertNotIn("films", entry["kinds"])
         self.assertEqual(entry["kinds"]["scratch"], {"count": 1, "bytes": 1000})
         self.assertGreater(entry["skipped"], 0)
         self.assertNotIn(str(box.root), (box.state / "cleanup.log").read_text())
         self.assertIn("freed", box.state_json()["alarms"]["disk:main"]["action"])
 
-    def test_without_the_published_list_no_film_is_deleted(self):
-        # Decision condition 2.
+    def test_no_film_is_ever_deleted_by_the_monitor(self):
+        # The lab keeps its own films (AP-22); even at critical the monitor deletes none, complete or not.
         box = self.critical_world()
-        (box.films / "published.json").unlink()
+        box.set_main(99)
         box.run()
-        for name in ("record.lmp", "linked.lmp", "old-unpublished.lmp", "new-unpublished.lmp"):
+        box.run()
+        for name in ("shown", "old-render.part"):
             self.assertTrue((box.films / name).exists(), name)
-        self.assertIn("films were not cleaned", box.state_json()["alarms"]["disk:main"]["action"])
-
-    def test_an_unreadable_published_list_keeps_every_film(self):
-        box = self.critical_world()
-        (box.films / "published.json").write_text("{not json")
-        box.run()
-        self.assertTrue((box.films / "old-unpublished.lmp").exists())
+        self.assertTrue((box.films / "shown" / "complete").exists())
 
     def test_a_scratch_root_others_can_write_is_skipped(self):
         # Decision condition 3.
@@ -546,7 +537,6 @@ class CleanUp(Case):
         box = self.critical_world()
         box.probes.devs[box.home] = os.stat(box.home).st_dev + 7
         box.run()
-        self.assertTrue((box.films / "old-unpublished.lmp").exists())
         self.assertTrue((box.scratch_root / "project" / "old-session").exists())
 
     def test_no_prune_on_a_daemon_that_is_not_the_users_rootless_one(self):
@@ -562,7 +552,6 @@ class CleanUp(Case):
 
     def test_not_enough_goes_to_a_person_and_deletes_nothing_else(self):
         box = self.critical_world()
-        self.published(["record.lmp", "linked.lmp", "old-unpublished.lmp", "new-unpublished.lmp"])
         box.set_main(99)
         box.run()
         box.run()
@@ -570,7 +559,7 @@ class CleanUp(Case):
         self.assertTrue(alarm["human"])
         self.assertEqual([p.name for p in (box.state / "outbox").glob("*.md")], ["disk-main.md"])
         self.assertEqual((box.other / "precious.txt").read_text(), "not ours")
-        self.assertTrue((box.films / "record.lmp").exists())
+        self.assertTrue((box.films / "shown").exists())
 
     def test_load_and_memory_of_the_other_project_go_to_a_person(self):
         box = self.box
