@@ -187,7 +187,7 @@ class Suite:
             path.write_text(text)
         self.git("add", "-A")
         self.git("commit", "--quiet", "-m", subject)
-        self.git("push", "--quiet", "origin", "HEAD:main")  # into the local test origin only
+        self.git("push", "--quiet", "--force", "origin", "HEAD:main")  # into the local test origin only, whose main is this HEAD
         return self.git("rev-parse", "HEAD")
 
     def head(self):
