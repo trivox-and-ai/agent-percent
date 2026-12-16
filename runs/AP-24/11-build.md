@@ -3,7 +3,7 @@ ticket: AP-24
 stage: build
 role: developer
 result: done
-commit:             # the code commits are 8213c98 to 8a4040b on agent/AP-24-deploy, then the merge of main d359fb7; this field is for checks only
+commit:             # the code commits are 8213c98 to 8a4040b and the merge of main d359fb7 (round 1), then 7e1d38c and f4af3d9 (round 2), on agent/AP-24-deploy; this field is for checks only
 model: opus
 tokens_out: total 304366
 started: 2026-12-16
@@ -494,3 +494,148 @@ blind for at most five minutes plus that run.
 - A mutation that changes nothing observable passes, and it looks exactly like a weak test. The runner now first
   runs the named tests on an unchanged copy, and each mutation has a time limit, so a hang is told apart from a
   pass.
+
+## Round 2
+
+After the checks of round 1 on f811f37 (`12-compliance.md` clear, `13-review.md` merge, `14-test.md` fail). The code
+commit is 7e1d38c, and f4af3d9 is a test fix (below).
+
+### The kind of fault
+
+Files the deploy reads back were trusted to decode and to have the shape it had written. Row 43 of `14-test.md` found
+one member: bytes that are not UTF-8 in the `good` or `failed` list made every later `deploy` and `deploy auto` end with
+"the deploy failed (UnicodeDecodeError)", for ever, with no alarm. `State.commits` caught only `OSError`. A crash, a full
+disk or a person can damage any file of the state folder, and a person can damage any file the deploy reads from the
+show or the unit folder.
+
+### Why it was possible
+
+- The deploy writes these files itself, through `write()` (a temporary file and a rename), so the code assumed what it
+  read back was what it had written.
+- The catch lists named the errors seen while writing the code (`OSError`, sometimes `ValueError`), not what reading
+  and decoding can raise. `UnicodeDecodeError` is a `ValueError`, so the readers that caught `ValueError` held by luck.
+  None of them caught the `RecursionError` of a deeply nested JSON file, and none checked the shape of what it parsed.
+- The tests damaged these files only with text (row 41's cases), never with bytes, depth or the wrong shape.
+- AP-40's round 2 fixed the same kind in the monitor's own files. The lesson stayed in that program and was not
+  carried to the next one that reads state back.
+
+### Every reader, and what each does now
+
+The rule: a file that may be damaged is read as bytes, and anything that cannot be read or has the wrong shape counts
+as missing. The two exceptions are a commit list, which is repaired with an alarm, and a file the deploy owns and
+writes again. A crash is never the answer.
+
+| Reader | File | Before | Now | Test (in `test_deploy.py`, class `Damaged`) |
+|---|---|---|---|---|
+| `State.commits` | state `good`, `failed` | non-UTF-8 bytes: crash, every run, no alarm | read as bytes; what is not a commit (bad bytes, a commit cut short) is dropped; the list is written again clean, and a `state-damaged` alarm shows in the brief and is kept through the deploy that found it. A failed commit stays failed when its line is readable | `test_damaged_commit_lists_neither_stop_the_deploy_nor_bring_a_failed_commit_back` |
+| `State.read` | state `alarms.json`, `recent.json`, `held.json` | bytes held (`ValueError`); 100 000 nested brackets: `RecursionError`, crash; wrong shape (`held.json` a list): `AttributeError` at `.get`, crash | any bytes, any depth; a value of another shape than the default is the default | `test_damaged_or_misshapen_json_files_of_the_state_are_taken_as_empty` |
+| `install_units` | installed unit files | crash (`read_text`) | compared as bytes; a damaged one is written again | `test_a_damaged_installed_unit_or_settings_file_is_written_again` |
+| `install_units_needed` | installed unit files | crash | compared as bytes; a damaged one counts as needing an install | same test |
+| `install` | `~/deploy.env` | crash | compared as bytes; a damaged one is written again (mode 600 first, as before) | same test |
+| `agent_alive` | `results/agent.pid` | crash (`read_text`, only `OSError` caught) | read as bytes; anything else than a number is "no agent" | `test_damaged_files_of_the_show_are_read_as_nothing` |
+| `read_marker` | `results/updating` | held (`ValueError`); a wrong shape was already `{}` | read as bytes; `RecursionError` caught too | same test |
+| `retire_old_page` | `results/page.pid` | held (`ValueError`) | read as bytes | same test |
+| `idea_open` | `results/ideas.jsonl` | held (bytes, last 64 KB) | unchanged | same test |
+| `critical_free_gb` | `infra/monitor/thresholds.toml` | held (`ValueError`, defaults to 3) | unchanged | same test |
+| `settings_from` | `~/show.env` | held (`errors="replace"`, then the strict forms of every name) | unchanged | `Install.*`, `Names.*` (round 1) |
+| `updating.failed` (stand-in) | `results/updating` | held | `RecursionError` caught too | same test as `read_marker` |
+
+Files the deploy writes but never reads back: `deploys.jsonl` (appended, rotated by size), `last-poll`, `probe.log` (read
+by AP-43's `downtime`, its own reader) and `lock` (`flock` only). The page's `head()` in `serve.py` already caught
+`UnicodeDecodeError`.
+
+**Seen to fail on the code before round 2.** The four `Damaged` tests and the head test below were run in a copy of the
+tree, with `deploy` and `updating.py` as they were at f811f37:
+
+```
+ERROR: test_damaged_files_of_the_show_are_read_as_nothing                 UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff
+ERROR: test_damaged_or_misshapen_json_files_of_the_state_are_taken_as_empty RecursionError: Stack overflow … while decoding a JSON array
+FAIL: test_a_damaged_installed_unit_or_settings_file_is_written_again       AssertionError: 1 != 0 : the deploy failed (UnicodeDecodeError)
+FAIL: test_damaged_commit_lists_neither_stop_the_deploy_nor_bring_a_failed_commit_back  AssertionError: 1 != 0 : the deploy failed (UnicodeDecodeError)
+FAIL: test_a_head_over_its_cap_is_refused_however_it_arrives               AssertionError: False is not true : a 9 KB head sent at once
+Ran 5 tests … FAILED (failures=3, errors=2)
+```
+
+They all pass on 7e1d38c. In `seen_to_fail_deploy.py` there are 11 round-2 mutations: one per fixed reader, two for the alarm
+(raised, and kept) and one for the head cap. All are caught (output below).
+
+Not mutated: the `RecursionError` catch of the marker, in the deploy and in the stand-in. Both read at most 4 KB of the
+marker, which the decoder takes without running out of stack, so removing the catch changes nothing a test can see. The
+catch stays as a defence. The state's JSON files are read up to 1 MB, where the catch does fire, and that has its own
+mutation.
+
+### Row 44: the stand-in's 8 KB head cap
+
+**Decision: it is the same kind, and it is fixed.** L12 promises 5 s and 8 KB for a request's head. The cap was
+checked before each piece was read but not once the blank line had come. So a head that arrived whole, or whose last
+piece carried it past 8 KB, was answered: the tester's 9000 bytes got 200. That is an input taken as it came instead of
+being bounded where it ends, the input side of the same trust. It was harmless, since nothing is echoed, but the plan's
+cap is meant to hold, so it now does. The head, up to its blank line, must be at most 8 KB, or the answer is 400.
+
+Test: `Viewer.test_a_head_over_its_cap_is_refused_however_it_arrives` (9 KB at once gets 400, and 8 KB gets 200).
+Mutation: "round 2, L12: the head's cap checked only before its last piece", caught.
+
+### Row 49: `deploy install` on the real user manager, twice
+
+The tester did not run it, rightly, because it touches the manager that holds the live show. The build's five live
+runs did run it there (`test_deploy_live.py`, step 3), under test names only:
+- `AGENT_PERCENT_UNITS=agent-percent-t24` and the test lab name, port 8124;
+- its own `SHOW_ENV`, `DEPLOY_ENV`, deploy state, monitor state and monitor home;
+- a clone marked `test`.
+
+What each run showed on the real manager:
+- `list-timers` showed no test timer before;
+- `deploy install` wrote the settings (3 of 3 values, mode 600) and the eight test units, then ran `daemon-reload` and
+  `enable --now` for both timers;
+- a second `deploy install` printed "the deploy's settings are unchanged" and "units unchanged";
+- `list-timers` then showed both test timers;
+- `Linger=yes`;
+- no push topic under the monitor's own home;
+- the test monitor's timer wrote a reading;
+- the test deploy's timer took a merge by itself (14 to 253 s after it);
+- clean-up removed every test unit, timer and file (0 leftovers);
+- the live show's unit and lab were the same before and after.
+
+Two things were never done there: an install with the live names, and an install into the live checkout. Those are
+AP-46's F4 (`show-checkout` to AP-24's merge, then `deploy install`, then `list-timers`, with a 1 s poll throughout) and
+F2 (the monitor's timer surviving a restart of the server).
+
+The failing half of the second-install case comes from the stubbed manager: the mutation "DoD: a second install doubles
+the units" is caught by `Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once`.
+
+### Results of round 2 (on 7e1d38c)
+
+```
+python3 -m unittest infra/prod-server/test_deploy.py       Ran 89 tests in 348 s … OK
+python3 infra/monitor/test_monitor.py                      Ran 73 tests … OK
+python3 infra/prod-server/seen_to_fail_deploy.py           unchanged copy: 81 tests, OK; 115 mutations, 1 not caught
+```
+
+The one mutation not caught was "L4: a slow answer read without a deadline". It came from round 1's last test fix
+(47b6578), not from round 2. The health cases now run with the deploy's real 3 s probe, so the fixture's 10 s trickle
+fitted inside the cases' time bound (2 + 3 × 3 + 2 s). With its total deadline removed, the probe still failed the
+answer (spaces are not JSON), just within the bound. f4af3d9 makes the trickle last 20 s. On f4af3d9:
+
+```
+python3 -m unittest test_deploy.Health test_deploy.Damaged             OK
+seen_to_fail_deploy.py "a slow answer read without a deadline"          FAILS (caught); 1 mutations, 0 not caught
+```
+
+So on f4af3d9 all 115 mutations are seen to fail: 114 in the full run on 7e1d38c, and the remaining one rerun on
+f4af3d9 after the fixture fix. No other mutation uses that fixture.
+
+Round-2 mutations:
+
+```
+FAILS | round 2: a commit list read as UTF-8 text | FAILED (failures=1)
+FAILS | round 2: a damaged commit list repaired without an alarm | FAILED (failures=1)
+FAILS | round 2: the damage alarm cleared by the deploy that found it | FAILED (failures=1)
+FAILS | round 2: a state JSON file of the wrong shape taken as it is | FAILED (failures=1)
+FAILS | round 2: a deeply nested state JSON file | FAILED (errors=1)
+FAILS | round 2: an installed unit file read as text | FAILED (failures=1)
+FAILS | round 2: an installed unit file read as text when deciding to install | FAILED (errors=1)
+FAILS | round 2: the deploy's settings file read as text | FAILED (failures=1)
+FAILS | round 2: the agent's pid file read as text (the code before round 2) | FAILED (errors=1)
+FAILS | round 2, L12: the head's cap checked only before its last piece | FAILED (failures=1)
+no mutation of its own | round 2: a deeply nested marker (the deploy's and the stand-in's reading) | 
+```
