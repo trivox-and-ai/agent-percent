@@ -19,7 +19,8 @@ not a test, and neither is running the builder's tests again: you run your own c
    tests the ticket names there. Never run a command there that could start, stop or write, not even one that a guard
    should refuse: prove the refusal in your clone. Never open or print an environment file there or anywhere. Start every script with
    `set -eu`, so that a failed `cd` stops it. Never push or call an outside service. Stop a process you started by
-   its process number, never with `pkill -f` or `pgrep -f`.
+   its process number, never with `pkill -f` or `pgrep -f`. `$!` after `setsid` is not the program's number; start it as
+   `setsid bash -c 'echo $$ > <pid file>; exec <command>'`.
 4. For an item that no command can prove, such as an instruction to an agent, say what you checked instead and mark
    it `by reading`.
 
