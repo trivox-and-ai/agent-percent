@@ -7,11 +7,13 @@
 # failed sample to the first good sample after it, and the outages are added up, so a second outage counts too. A
 # sample that hangs shows as a longer gap between two time stamps and counts as those seconds. Time stamps that go
 # back (midnight) go on from the day before. A log that ends while the page is down says "still down" and exits 1; a
-# line that is not a sample, or an empty log, exits 2. It prints counts, never anything else from the log.
+# line that is not a sample, or an empty log, exits 2; blank lines and CRLF line ends are ignored. It prints counts, never anything else from the log.
 set -u
 [ $# -eq 1 ] && [ -r "$1" ] || { echo "usage: downtime <log of lines HH:MM:SS code>" >&2; exit 2; }
 awk '
 function seconds(t,   p) { split(t, p, ":"); return p[1] * 3600 + p[2] * 60 + p[3] }
+{ sub(/\r$/, "") }
+NF == 0 { next }
 NF != 2 || $1 !~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ || $2 !~ /^[0-9][0-9][0-9]$/ { bad = 1; next }
 {
     now = seconds($1) + day
@@ -23,6 +25,6 @@ NF != 2 || $1 !~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ || $2 !~ /^[0-9][0-9][0-9]
 }
 END {
     if (bad || !samples) { print "not a probe log: lines of HH:MM:SS code expected" > "/dev/stderr"; exit 2 }
-    if (down) { print "still down: the log ends while the page is down (" outages " outages so far, " total " seconds before the last)" > "/dev/stderr"; exit 1 }
+    if (down) { print "still down: the log ends while the page is down (" outages " " (outages == 1 ? "outage" : "outages") " so far, " total + 0 " seconds before the last)" > "/dev/stderr"; exit 1 }
     print total + 0 " seconds down in " outages + 0 " outages, " samples " samples"
 }' "$1"

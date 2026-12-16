@@ -153,6 +153,21 @@ class DowntimeTest(Base):
         self.assertEqual(done.returncode, 1)
         self.assertIn("still down", done.stderr)
 
+    def test_the_still_down_message_has_a_number_and_the_right_plural(self):
+        done = self.count(["10:00:01 200", "10:00:02 000", "10:00:03 502"])
+        self.assertIn("(1 outage so far, 0 seconds before the last)", done.stderr)
+        done = self.count(["10:00:01 000", "10:00:02 200", "10:00:03 000", "10:00:05 000"])
+        self.assertIn("(2 outages so far, 1 seconds before the last)", done.stderr)
+
+    def test_a_trailing_blank_line_and_windows_line_endings_are_read(self):
+        log = self.root / "probe.log"
+        for text in ("10:00:01 200\n10:00:02 000\n10:00:04 200\n\n", "10:00:01 200\r\n10:00:02 000\r\n10:00:04 200\r\n",
+                     "\n10:00:01 200\n \n10:00:02 000\n10:00:04 200\r\n\r\n"):
+            log.write_text(text)
+            done = self.run_script("downtime", str(log))
+            self.assertEqual(done.returncode, 0, (text, done.stderr))
+            self.assertTrue(done.stdout.startswith("2 seconds down in 1 outages"), done.stdout)
+
     def test_a_log_across_midnight_is_counted_right(self):
         done = self.count(["23:59:57 200", "23:59:58 000", "23:59:59 000", "00:00:00 000", "00:00:02 200", "00:00:03 200"])
         self.assertTrue(done.stdout.startswith("4 seconds down in 1 outages"), done.stdout)
