@@ -12,8 +12,8 @@ last_updated: 2026-12-16
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
-**Next:** a monitor that warns before the shared server's disk or memory runs out and cleans up the project's own
-files (AP-40, in progress; the live show runs from its own checkout of `main` since AP-42), then the backlog in rank:
+**Next:** the resource monitor is built (AP-40, done; AP-24's deploy installs it), the page has three screens (AP-27)
+and the live show runs from its own checkout of `main` (AP-42, AP-43); then the backlog in rank:
 the maintainer's fixes to the page (AP-21), the development system's state on the page with the monitor's alarms
 (AP-25). After that product and support take turns, and an obvious bug goes before both: the server deploys from
 `main` and installs the monitor (AP-24), the page gets three screens, the
