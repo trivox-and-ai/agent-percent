@@ -1,6 +1,7 @@
 """Checks of the show that need neither the game nor a model."""
 import contextlib
 import http.client
+import importlib.util
 import inspect
 import io
 import ipaddress
@@ -26,6 +27,11 @@ import check  # noqa: E402
 import film  # noqa: E402
 import lab  # noqa: E402
 import serve  # noqa: E402
+
+# Loaded by its path: `agent` puts tools/ first on sys.path, and tools/board.py is also called `board`.
+_spec = importlib.util.spec_from_file_location("board_page", HERE.parent / "web" / "live" / "board.py")
+board_page = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(board_page)
 from pilot import Attempt, read_route, route_text  # noqa: E402
 
 PATH = "/ho" + "me/x/file"  # in pieces, because this file is scanned like any other
@@ -1606,6 +1612,136 @@ class Guard(unittest.TestCase):
         self.git("clone", "--quiet", str(self.origin), str(development))
         self.assertEqual(self.show("stop", where=development, LAB_NAME="agent-percent-lab-test").returncode, 0)
         self.assertEqual(self.docker(), ["rm --force agent-percent-lab", "rm --force agent-percent-lab-test"])
+
+
+class BoardList(unittest.TestCase):
+    """The answer of /board, called directly: the board tool's order, passed on and never recomputed, read-only."""
+
+    TITLE = "<img src=x onerror=alert(1)>"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "tools").mkdir()
+        shutil.copy(HERE.parents[1] / "tools" / "board.py", self.root / "tools" / "board.py")
+        for name in ("backlog", "todo", "in-progress", "in-review", "done", "cancelled", "epics"):
+            (self.root / "board" / name).mkdir(parents=True)
+        (self.root / "admin" / "requests").mkdir(parents=True)
+        (self.root / "board" / "README.md").write_text("**Next free key: AP-99.**\n")
+        (self.root / "board" / "epics" / "01-x.md").write_text(
+            "---\nkey: EPIC-01\ntitle: X\ntype: Epic\nstatus: active\nside: product\n---\n\nAbout X.\n")
+        # Names, keys and priorities all differ from the order the next one is taken in.
+        self.put("todo", 1, 12, "P4", title=self.TITLE)
+        self.put("todo", 2, 3, "P1", blocked_by="AP-30, request/secret-name")
+        self.put("backlog", 1, 30, "P1")
+        self.put("backlog", 2, 2, "P3", epic="EPIC-01")
+        self.put("in-progress", 1, 8, "P4")
+        self.put("in-review", 1, 15, "P4")
+        self.put("done", 1, 1, "P1")
+        self.put("cancelled", 1, 4, "P2")
+        (self.root / "runs" / "AP-8").mkdir(parents=True)
+        patch = mock.patch.object(board_page, "ROOT", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        self.addCleanup(board_page._kept.update, data=None, at=None, tried=None, stale=False)
+
+    def put(self, column, rank, number, priority, epic="", blocked_by="", title=None):
+        key = f"AP-{number}"
+        done = "- [x] it stopped" if column == "done" else "- [ ] it stops"
+        title = json.dumps(title or f"T{number}")
+        (self.root / "board" / column / f"{rank:03d}-{key}.md").write_text(
+            f"---\nkey: {key}\ntitle: {title}\ntype: Task\nstatus: {column}\npriority: {priority}\nepic: {epic}\n"
+            f"ui: no\nestimate:\nblocked_by: {blocked_by}\nsource: maintainer\ncreated: 2026-12-16\n"
+            f"updated: 2026-12-16\n---\n\n## Problem\n\nIt hurts {key}.\n\n## Definition of Done\n\n{done}\n\n"
+            f"## Related\n\n## Comments\n\n- [x](javascript:alert(1))\n")
+
+    def keys(self, query="", now=1000.0):
+        status, answer = board_page.board_answer(query, now)
+        self.assertEqual(status, 200, answer)
+        return [item["key"] for item in answer["items"]]
+
+    def test_the_order_is_the_one_written_by_hand(self):
+        self.assertEqual(self.keys(), ["AP-15", "AP-8", "AP-12", "AP-3", "AP-30", "AP-2"])
+
+    def test_done_and_cancelled_come_only_on_request_and_after_the_open_ones(self):
+        self.assertEqual(self.keys("done=1")[6:], ["AP-1", "AP-4"])
+        for query in ("done=0", "done=true", "done=1&done=0", "done"):
+            with self.subTest(query=query):
+                self.assertEqual(len(self.keys(query)), 6)
+
+    def test_a_line_has_the_seven_fields_and_what_marks_it(self):
+        status, answer = board_page.board_answer("", 1000.0)
+        by_key = {item["key"]: item for item in answer["items"]}
+        for name in ("key", "title", "type", "side", "priority", "status", "blocked_by"):
+            self.assertIn(name, by_key["AP-2"])
+        self.assertEqual((by_key["AP-2"]["side"], by_key["AP-3"]["side"]), ("product", ""))
+        self.assertEqual(by_key["AP-8"]["kitchen"], "runs/AP-8")
+        self.assertEqual(by_key["AP-8"]["file"], "board/in-progress/001-AP-8.md")
+        self.assertEqual(by_key["AP-3"]["blocked_by"], ["AP-30"])
+        self.assertTrue(by_key["AP-3"]["blocked_by_request"])
+        self.assertEqual(by_key["AP-12"]["title"], self.TITLE)  # data, passed on as it is; the page sets it as text
+
+    def test_a_request_is_a_flag_and_its_name_never_leaves(self):
+        board_page.board_answer("", 1000.0)
+        everything = json.dumps([board_page.board_answer(q, 1000.0) for q in ("", "done=1", "key=AP-3")])
+        self.assertNotIn("secret-name", everything)
+        self.assertNotIn("request/", everything)
+
+    def test_a_key_is_one_full_match(self):
+        for query in ("key=AP-1%0A", "key=ap-1", "key=AP-1&key=AP-2", "key=AP-1234567", "key=", "key=../../STATUS",
+                      "key=AP-%D9%A1"):
+            with self.subTest(query=query):
+                self.assertEqual(board_page.board_answer(query, 1000.0)[0], 400)
+
+    def test_a_ticket_text_by_key_and_an_unknown_key(self):
+        status, answer = board_page.board_answer("key=AP-8", 1000.0)
+        self.assertEqual((status, answer["problem"], len(answer["definition_of_done"])), (200, "It hurts AP-8.", 1))
+        self.assertIn("javascript:", answer["comments"])  # shown as it is written, as text
+        self.assertEqual(board_page.board_answer("key=AP-99999", 1000.0)[0], 404)
+        self.assertNotIn("AP-99999", json.dumps(board_page.board_answer("key=AP-99999", 1000.0)))
+
+    def test_a_change_to_the_board_shows_after_the_cache_and_not_before(self):
+        self.keys(now=1000.0)
+        (self.root / "board" / "backlog" / "002-AP-2.md").unlink()
+        self.put("in-review", 2, 2, "P3")
+        self.assertEqual(self.keys(now=1019.0)[:3], ["AP-15", "AP-8", "AP-12"])  # unchanged at 19 s
+        self.assertEqual(self.keys(now=1021.0)[:3], ["AP-15", "AP-2", "AP-8"])  # changed at 21 s
+        self.assertLessEqual(board_page.CACHE + 30, 55)  # with the page's 30 s poll, within a minute
+
+    def test_a_failed_read_keeps_the_last_list_as_stale_and_none_is_503(self):
+        self.assertEqual(board_page.board_answer("", 1000.0)[0], 200)
+        with mock.patch.object(board_page, "_run", return_value=None):
+            status, answer = board_page.board_answer("", 1100.0)
+        self.assertEqual((status, answer["stale"], len(answer["items"])), (200, True, 6))
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        with mock.patch.object(board_page, "_run", return_value=None):
+            self.assertEqual(board_page.board_answer("", 1000.0)[0], 503)
+
+    def test_the_tools_own_words_stay_out_of_the_log(self):
+        (self.root / "tools" / "board.py").write_text(
+            "import sys\nprint('LEAKED-WORDS', file=sys.stderr)\nprint('LEAKED-WORDS')\nsys.exit(3)\n")
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            self.assertEqual(board_page.board_answer("", 1000.0)[0], 503)
+        self.assertEqual(log.getvalue(), "board export failed (exit 3)\n")
+
+    def test_a_link_is_made_only_from_a_file_and_a_kitchen_of_the_right_shape(self):
+        item = {"key": "AP-1", "file": "board/todo/001-AP-1.md/../../../x", "kitchen": "runs/AP-1/../..", "open_blockers": []}
+        line = board_page._line(item)
+        self.assertEqual((line["file"], line["kitchen"]), ("", ""))
+        item.update(file="board/todo/001-AP-1.md", kitchen="runs/AP-1")
+        line = board_page._line(item)
+        self.assertEqual((line["file"], line["kitchen"]), (item["file"], item["kitchen"]))
+
+    def test_reading_writes_nothing_and_the_tool_runs_no_shell(self):
+        before = sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*"))
+        with mock.patch.object(board_page.subprocess, "run", wraps=subprocess.run) as run:
+            self.keys("done=1")
+        self.assertEqual(sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*")), before)
+        self.assertIs(run.call_args.args[0].__class__, list)
+        self.assertFalse(run.call_args.kwargs["shell"])
 
 
 if __name__ == "__main__":
