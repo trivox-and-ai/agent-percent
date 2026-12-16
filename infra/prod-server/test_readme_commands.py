@@ -5,6 +5,9 @@ backslash, comments cut). Each one is either run in order in a temporary home, w
 curl, systemctl and journalctl, or stands on the explicit list below with the reason it prints neither. A command in
 neither group fails the test, so a line added to the README must be classified here, and a rule that matches no line
 fails too. After each run, neither the test name nor the test home may be in its output.
+Every path the test uses lies under its temporary home, which it builds itself: `~` and $HOME mean that home in the test
+and in every command it runs, never the home of whoever runs the test (on the server that is the live show's clone). A
+test of its own fails if a command would run, or name a path, outside the temporary folder.
 PROD_SERVER_DIR names another folder (a broken copy of the README and the scripts): that is how a check is seen to fail.
 """
 import json
@@ -89,6 +92,30 @@ def readme_commands():
     return [(number, re.sub(r"\s+#\s.*$", "", command)) for number, command in found]
 
 
+def expand_home(text, home):
+    """`~` at the start of a word and $HOME / ${HOME} read as the given home, as the shell does with HOME set to it."""
+    text = re.sub(r"(?<![\w$~])~(?=[/\s'\")]|$)", str(home), text)
+    return text.replace("${HOME}", str(home)).replace("$HOME", str(home))
+
+
+ALLOWED_OUTSIDE = ("/dev/null", "/proc/")
+
+
+def paths_outside(command, cwd, root, variables):
+    """What a command would touch outside the temporary folder: its working directory, or an absolute path in it."""
+    expanded = expand_home(command, variables["HOME"])
+    for name, value in variables.items():
+        expanded = expanded.replace(f"${name}", value)
+    found = [] if Path(cwd).resolve().is_relative_to(root) else [f"working directory {cwd}"]
+    for word in expanded.split():
+        if "://" in word:
+            continue
+        for path in re.findall(r"(?:^|(?<=['\"<>=#(]))(/[\w./-]*)", word):
+            if not path.startswith(ALLOWED_OUTSIDE) and not Path(path).resolve().is_relative_to(root):
+                found.append(path)
+    return found
+
+
 def git(*args, cwd):
     subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org", *args], cwd=cwd, check=True,
                    capture_output=True, env={"PATH": os.environ["PATH"], "HOME": str(cwd), "GIT_CONFIG_NOSYSTEM": "1"})
@@ -138,6 +165,9 @@ class ReadmeCommandsTest(unittest.TestCase):
             (show / "services" / "runner" / "results" / f"{part}.pid").write_text(f"{process.pid}\n")
         time.sleep(0.2)
 
+    def in_the_test_home(self, command):
+        return command.replace("/tmp/cutover-page.log", str(self.home / "probe.log"))
+
     def classify(self, command):
         for index, (pattern, kind, reason) in enumerate(RULES):
             if re.fullmatch(pattern, command):
@@ -156,15 +186,17 @@ class ReadmeCommandsTest(unittest.TestCase):
             used.add(index)
             if kind == "assign":
                 name, value = command.split("=", 1)
-                variables[name] = os.path.expanduser(value)
+                variables[name] = expand_home(value, self.home)
             elif kind == "cd":
-                folder = Path(os.path.expanduser(command.split(" ", 1)[1]))
+                folder = Path(expand_home(command.split(" ", 1)[1], self.home))
             elif kind == "step":
                 target = self.home / "work" / "agent-percent" / ".claude" / "hooks"
                 target.mkdir(parents=True)
                 shutil.copy(HOOK, target / "show_checkout.py")
             elif kind == "run":
-                command = command.replace("/tmp/cutover-page.log", str(self.home / "probe.log"))
+                command = self.in_the_test_home(command)
+                outside = paths_outside(command, folder, self.root.resolve(), variables)
+                self.assertEqual(outside, [], f"line {number}: {command} reaches outside the temporary folder")
                 done = subprocess.run(["sh", "-c", command], cwd=folder, env=variables, capture_output=True, text=True,
                                       timeout=60)
                 output = done.stdout + done.stderr
@@ -178,6 +210,27 @@ class ReadmeCommandsTest(unittest.TestCase):
         self.assertEqual(leaked, [], "a command of the README prints the public name or the home folder")
         self.assertEqual(sorted(set(range(len(RULES))) - used), [],
                          "a rule matches no line of the README: a command was removed or reworded")
+
+    def test_every_command_runs_and_names_paths_inside_the_temporary_folder_only(self):
+        root = self.root.resolve()
+        variables = dict(self.env, U=expand_home("~/.config/systemd/user", self.home))
+        self.assertEqual(paths_outside("git -C ~/show/agent-percent status --porcelain", self.home, root, variables), [])
+        for broken, folder in (("git status --porcelain", Path.home()),
+                               ("git -C /home/someone/show/agent-percent status", self.home),
+                               ("cat /etc/passwd", self.home),
+                               ("$U/x ~other/y /var/log/z", root.parent)):
+            self.assertNotEqual(paths_outside(broken, folder, root, variables), [], broken)
+        # and every command of the README, as the run test sees it, stays inside (the home is the test's, not the user's)
+        folder = self.home
+        for number, command in readme_commands():
+            _, kind, _ = self.classify(command)
+            if kind == "cd":
+                folder = Path(expand_home(command.split(" ", 1)[1], self.home))
+            self.assertEqual(paths_outside(self.in_the_test_home(command), folder, root, variables), [], f"line {number}: {command}")
+        self.assertTrue(str(folder).startswith(str(root)))
+        done = subprocess.run(["python3", "-c", "from pathlib import Path; import os; print(Path.home(), os.path.expanduser('~'), "
+                               "os.environ['HOME'])"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.stdout.split(), [str(self.home)] * 3)
 
     def test_the_readme_holds_no_home_path_and_no_address_but_the_repository_and_this_computer(self):
         text = README.read_text()

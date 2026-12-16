@@ -40,7 +40,7 @@ class ShowCheckoutTest(unittest.TestCase):
             (stubs / name).chmod(0o755)
         cls.env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "TMPDIR")}
         cls.env.update(PATH=f"{stubs}:{os.environ['PATH']}", GIT_CONFIG_GLOBAL=str(cls.folder / "gitconfig"),
-                       GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.org",
+                       GIT_CONFIG_NOSYSTEM="1", HOME=str(cls.folder), GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.org",
                        GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.org")
 
     def git(self, *args):

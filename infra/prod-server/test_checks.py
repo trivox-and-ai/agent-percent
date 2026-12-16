@@ -66,7 +66,7 @@ class Base(unittest.TestCase):
 
     def run_script(self, name, *args, **env):
         return subprocess.run([str(SCRIPTS / name), *args], env=dict(self.env, **env), capture_output=True, text=True,
-                              timeout=60)
+                              timeout=60, cwd=self.home)
 
 
 class PublicCheckTest(Base):
