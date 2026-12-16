@@ -14,6 +14,9 @@ is known to be good and denies the rest; a list of what is bad is never complete
 For each case it must stop, the plan names, one row per case and never one row for a group, the broken version that lets that case
 through. A refusal check
 that passes on today's code shows nothing until that version makes it fail.
+A test that stops, breaks or fakes a step counts how often its stop fired and asserts that it did: seeing it fail on the
+old code does not show that it still fires on the new. A kill or crash is simulated so that the code's own clean-up does
+not run, not by an error the code catches.
 For each limit the ticket promises (a size cap, one message or request per condition, one run at a time), the plan
 lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
 shape, a clock step, two runs at once), and its check feeds each one.
