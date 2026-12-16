@@ -45,8 +45,9 @@ branch but present on `main`, a mode change, a symlink, a file taken out of the 
 removed, and a change to the Definition of Done all still refuse. Only `origin/main` counts, never a local `main`;
 the tool does not fetch. With no such ref, no common commit or a git error, every change counts. What this does not
 stop: a ticket that, after its checks, resets one of its own files to `main`'s version, and any content that `main`
-itself carries unchecked. Both are named in the revisit clause of
-`docs/decisions/2026-12-16-ready-ignores-files-from-main.md`.
+itself carries unchecked. Nor does it stop a deliberate way around it: `git update-index --skip-worktree` on an
+edited file, or moving `refs/remotes/origin/main` by hand (AP-44's test showed both); no agent's work needs either. All
+of these are named in the revisit clause of `docs/decisions/2026-12-16-ready-ignores-files-from-main.md`.
 
 `blocked_by:` holds ticket keys or `request/<file>`, separated by commas. A ticket blocks until it is in
 `done/`, a request until its status is `answered` or `done`; a declined request keeps blocking until the
