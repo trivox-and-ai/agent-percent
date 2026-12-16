@@ -2,7 +2,7 @@
 title: The resource monitor of the server
 status: active
 owner: the developer
-last_updated: 2026-12-15
+last_updated: 2026-12-16
 ---
 
 # The resource monitor of the server
@@ -46,13 +46,14 @@ below the warning level, and the clearing is recorded. A show stopped on purpose
 ### At disk critical
 
 1. **Hold.** The monitor writes a hold marker. `monitor.py allows-build` then refuses, so no image is built or pulled,
-   and the game's film writer records no new film (both hooks come with AP-22 and AP-41). The hold ends when the disk
+   and the game's film writer records no new film and cuts a render under way; `show start` builds no image and starts
+   from the one it has, or refuses in plain words when there is none. The hold ends when the disk
    is below its warning level.
 2. **Clean up what the project owns**, regenerable things first and the oldest first within each kind, until the disk
    is 1 GB below critical: dangling container images; the build cache older than a day; the agents' scratch folders
-   whose newest file is older than a day; last, films that are not published. Only on the user's own rootless
+   whose newest file is older than a day. Only on the user's own rootless
    container daemon, only folders of the user that nobody else can write to, only files on the full filesystem, never
-   through a link. Without a readable list of published films no film is deleted. What was deleted is recorded as a
+   through a link. Films are never deleted by the monitor: the lab keeps its own (one shown and one being rendered). What was deleted is recorded as a
    kind, a count and bytes, never a path.
 3. **Not enough, or not ours:** the monitor does nothing more and asks a person.
 

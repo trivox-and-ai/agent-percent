@@ -44,8 +44,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] The shared server's disk was 86 % used on 2026-12-15, up from 78 % the same morning: the resource monitor
       (AP-40, `docs/monitoring.md`) is built in `infra/monitor/` and not installed yet. Its alarms show at the start of
       every session, in request texts that a session files into `admin/requests/`, and through ntfy once the
-      maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the page line, the film
-      writer's hold and the show's build check wait for AP-25, AP-22 and AP-41.
+      maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the film writer's hold and the
+      show's build check are in; the page line waits for AP-25 and AP-32, and AP-24's deploy check for AP-24.
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.

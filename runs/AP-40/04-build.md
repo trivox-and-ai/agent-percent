@@ -159,3 +159,19 @@ The game's cgroup lookup through `docker inspect` and `/proc/<pid>/cgroup` worke
   committed mutation harness (`seen_to_fail.py`) lets review and test repeat "seen to fail" in about a minute instead
   of re-deriving it.
 - Token counts are not available to this agent.
+
+## Round after AP-22 and AP-41 merged (2026-12-16)
+
+`origin/main` was merged into the branch (conflicts only in `.github/workflows/ci.yml` and `infra/README.md`, both
+resolved by keeping both sides; `board.py validate` passes).
+
+| Item | State | Evidence |
+|---|---|---|
+| 2a. The published list's path and form | **changed**: there is none | AP-22 stores a film as a folder (`films/<name>/` with `complete` written last) and keeps at most one shown film and one being rendered, tidying the rest itself. A `published.json` does not exist. The monitor therefore deletes **no film at all**: its clean-up step for films, the `published` setting and the "films were not cleaned" alarm text are gone. The clean-up order is now images, build cache, scratch folders. This is safer than the ticket's wording (never delete published content); the ticket text "films that are not published" is now moot and is for the pm to reword. Test `CleanUp.test_no_film_is_ever_deleted_by_the_monitor` (a complete film, an old `.part` folder and a link survive a 99 % disk); two tests of the list were removed. Mutation "the monitor deletes films" is caught (`seen_to_fail.py`: 41 mutations, 0 not caught) |
+| 1. `show start` and `allows-build` | **proven** with the stand-in docker | `Start.test_a_build_is_made_when_the_monitor_allows_it`, `test_under_hold_the_show_starts_from_the_image_it_has_and_builds_none`, `test_under_hold_without_an_image_the_show_refuses_in_plain_words_and_leaves_nothing`. Seen to fail: ignoring the hold (2 tests fail), a build after the hold branch (1 fails), starting without checking for an image (1 fails). A checkout without `infra/monitor/monitor.py` holds nothing; any non-zero answer of the monitor counts as hold (the safe side). Not run on the real server: no image was built, no container started |
+| 2b. Film writer under hold | **proven** with the stand-in engine | `film.Projector.held()` looks for `disk-hold` in the results folder (the lab sees it at `/results/disk-hold`): no render starts, the best waits, a held turn is not counted as a render start, a render under way is cut and retried later. Tests `Resting.test_no_film_is_rendered_while_the_monitor_holds_writes_and_it_is_made_after`, `test_a_render_under_way_is_cut_when_the_hold_comes`, `test_the_lab_and_the_monitor_name_the_same_marker_in_the_same_place` (reads `thresholds.toml`). Seen to fail: check removed, the cut removed, marker renamed (each fails the named tests) |
+| 3. `/alarms` and the page line | **left out** | The route is small, but `serve.py` is documented and tested as serving "nothing else" (`test_no_other_file`), so a new public route is a change to the page's surface, and the page line in `index.html` cannot be checked without a browser and a running show, which this round may not start. It goes with AP-25 and AP-32 and a browser check |
+| 4. AP-24's deploy | not mine | AP-24 calls `allows-build` before building or pulling |
+
+Still waiting: install of the timer and the hour's measurement (`infra/monitor/README.md`), the browser check of the
+page line, a real `show start` under a real hold (the tester, when the server is free), items 3 and 4.
