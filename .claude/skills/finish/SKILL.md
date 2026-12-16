@@ -11,12 +11,18 @@ Before the build there is a plan, `runs/<KEY>/NN-plan.md`, and the `compliance` 
 still in `backlog` or `todo` is the skip this check exists for.
 The plan of a guard or gate says what it must stop, what it does not stop and what covers that instead. It allows what
 is known to be good and denies the rest; a list of what is bad is never complete and needs a reason.
+The plan names, for each Definition-of-Done item, the check that proves it before the merge. An item that only a deploy
+or a run on the server after the merge can prove is moved word for word to a follow-up ticket before the build, and
+the plan is not approved while it holds such an item. Every figure the plan's pass rests on (a threshold, a time, a
+rate) is given with its present value, measured on the machine where the item is judged. A figure not measured is
+marked as an estimate, and the decider does not approve a plan whose pass rests on one.
 
 Runs after the build of `<KEY>` is committed on its branch with a build record. The session that built the ticket
 runs these steps but never writes a verdict, a test result, a compliance result or the retro itself.
 
 Every commit on the branch holds only this ticket's work and records. Other tickets and decisions that travel along
-get a commit of their own.
+get a commit of their own. The branch starts from `main`. Work on another unmerged branch, the ticket's own text
+included, reaches `main` through its own pull request first; never merge such a branch into a ticket branch.
 
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Commit, push, open the pull request.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
