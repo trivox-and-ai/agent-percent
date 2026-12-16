@@ -1,4 +1,5 @@
-"""Serves the live page on the loopback address only: the page, the level, the story and the picture, and nothing else.
+"""Serves the page on the loopback address only: the page (at three addresses, one per screen), the level, the story and
+the picture, and nothing else.
 
 Viewers from outside come through the VPN's public-address service, which forwards to this address.
 """
@@ -32,6 +33,8 @@ ADDRESS, PORT = "127.0.0.1", page_port(os.environ.get("AGENT_PERCENT_PORT"))
 OPENING = 400  # events that a page gets when it opens
 # Names the page answers to: this computer, and the public name when it is put on the internet (AGENT_PERCENT_HOST).
 HOSTS = {"127.0.0.1", "localhost", *filter(None, os.environ.get("AGENT_PERCENT_HOST", "").split(","))}
+# The addresses that are answered with index.html, one per screen; a path of data gets its own branch and its own check.
+PAGES = {"/": "live", "/lab": "lab", "/cv": "cv"}
 MOST_VIEWERS = 40  # pictures sent at once: each holds a thread; a setting may lower it, never raise it
 
 
@@ -131,7 +134,7 @@ class Page(BaseHTTPRequestHandler):
         if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in HOSTS:
             return self.send_error(403)
         address = urlsplit(self.path)
-        if address.path == "/":
+        if address.path in PAGES:
             self.answer((HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif address.path == "/level":
             path = self.results / "level.json"
