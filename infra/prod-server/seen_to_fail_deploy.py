@@ -309,19 +309,32 @@ COPY = ["infra", "services", "tools", "docs/templates", ".claude/settings.json",
 
 
 def ignore(folder, names):
-    return [n for n in names if n in ("results", "__pycache__") or n.startswith("results-")]
+    return [n for n in names if n in ("results", "__pycache__")]
+
+
+def copy(tree):
+    for part in COPY:
+        source, target = REPO / part, tree / part
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (shutil.copytree(source, target, ignore=ignore) if source.is_dir() else shutil.copy(source, target))
 
 
 def main(argv):
     chosen = [m for m in MUTATIONS if not argv or any(a in m[0] for a in argv)]
+    tests = sorted({t for m in chosen for t in m[3].split()})
+    with tempfile.TemporaryDirectory() as folder:  # the copy, unchanged, passes every test named: a failure below is the mutation's
+        copy(Path(folder))
+        done = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", *[T + t for t in tests]],
+                              cwd=Path(folder) / "infra" / "prod-server", capture_output=True, text=True)
+        print(f"unchanged copy: {len(tests)} tests, {done.stderr.strip().splitlines()[-1]}", flush=True)
+        if done.returncode != 0:
+            print(done.stderr[-3000:])
+            return 2
     failed_to_fail = 0
     for name, path, replacements, tests in chosen:
         with tempfile.TemporaryDirectory() as folder:
             tree = Path(folder)
-            for part in COPY:
-                source, target = REPO / part, tree / part
-                target.parent.mkdir(parents=True, exist_ok=True)
-                (shutil.copytree(source, target, ignore=ignore) if source.is_dir() else shutil.copy(source, target))
+            copy(tree)
             file = tree / path
             text = file.read_text()
             for old, new in replacements:

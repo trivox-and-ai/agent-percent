@@ -148,9 +148,12 @@ the steps of AP-23's setup script to take over. On this server, in this order:
     loginctl show-user "$(id -u)" --property=Linger              # Linger=yes: the timers survive a restart
 
 The page moves into its own unit at the first restart of the show after that: the next *show* deploy, or the monitor's
-remedy. Until then a change of the page alone restarts the show too, since the page still runs inside it. Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its own `show.env`, and
-`SHOW_ENV`, `DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and
-`AGENT_PERCENT_MONITOR_HOME` (a home of its own, so that the monitor sends no push) in the environment of `deploy install`.
+remedy. Until then a change of the page alone restarts the show too, since the page still runs inside it.
+
+Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its own `show.env`, and `SHOW_ENV`,
+`DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and
+`AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) in the environment of
+`deploy install`.
 To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer`, then remove the
 unit files and reload.
 

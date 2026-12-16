@@ -480,7 +480,7 @@ def render(text, settings):
              f"Environment=DEPLOY_ENV={settings.deploy_env}", f"Environment=SHOW_ENV={settings.show_env}"]
     if settings.monitor_state:
         extra.append(f"Environment=AGENT_PERCENT_MONITOR_STATE={settings.monitor_state}")
-    if settings.monitor_home:
+    if settings.monitor_home and "infra/monitor/monitor.py run" in text:  # the monitor's own unit only
         extra.append(f"Environment=HOME={settings.monitor_home}")
     for line in extra:
         if any(c in line for c in "\n\r\"'\\ ") or "%" in line:

@@ -14,6 +14,7 @@ refuses any call that names the public lab. The live show's unit and the live la
 and must be unchanged. Everything it made is removed at the end, and the leftovers are counted. Its output names the home
 folder as `~` and holds no host name: the test host name is `ap24-test.invalid`.
 """
+import calendar
 import json
 import os
 import re
@@ -298,6 +299,8 @@ class Suite:
         linger = run("loginctl", "show-user", str(os.getuid()), "--property=Linger").stdout.strip()
         check("the user lingers", linger == "Linger=yes", linger)
         check("no push topic under the monitor's own home", not (self.base / "home" / ".config").exists())
+        # The deploys of steps 5 to 9 are started by hand, each while the page is polled; the timer comes back in step 10.
+        systemctl("stop", f"{P}-deploy.timer")
 
     def monitor_runs(self):
         say("## 4. The test monitor runs by its timer")
@@ -355,12 +358,14 @@ class Suite:
         procs = Path("/sys/fs/cgroup" + group) / "cgroup.procs" if group else None
         left = procs.read_text().split() if procs and procs.exists() else []
         check("no process is left in the deploy unit's cgroup", left == [], f"{len(left)} left")
+        page = systemctl("show", f"{P}-page", "--property=MainPID", "--value").stdout.strip()
+        where = Path(f"/proc/{page}/cgroup").read_text() if page not in ("", "0") else ""
+        check("the page's process is in the page's own unit", f"/{P}-page.service" in where)
         check("the deploy's unit is not active", systemctl("is-active", f"{P}-deploy.service").stdout.strip() != "active")
 
     def remedy(self):
         say("## 7. Condition 5: with the marker the monitor restarts nothing; without it, its restart of the show brings "
             "a hung page back")
-        systemctl("stop", f"{P}-deploy.timer")  # a deploy would rightly finish the marker below as a dead deploy's
         started = systemctl("show", f"{P}-show", "--property=ActiveEnterTimestampMonotonic", "--value").stdout.strip()
         pid = systemctl("show", f"{P}-page", "--property=MainPID", "--value").stdout.strip()
         (self.results / "updating").write_text(json.dumps({"since": "2026-12-16T00:00:00Z", "from": self.head(), "to": self.head()}))
@@ -377,7 +382,6 @@ class Suite:
         check("the hung page was replaced", systemctl("show", f"{P}-page", "--property=MainPID", "--value").stdout.strip() != pid)
         log = (self.base / "monitor-state" / "alarms.log")
         say("monitor's alarms.log: " + (log.read_text().strip().splitlines() or [""])[-1] if log.exists() else "no alarms.log")
-        systemctl("start", f"{P}-deploy.timer")
 
     def lab_deploy(self):
         say("## 8. A change of the lab: a real build with the labels, health part (c) on the real daemon, the prune")
@@ -413,6 +417,7 @@ class Suite:
 
     def by_itself(self):
         say("## 10. A merge is deployed by the timer within ten minutes, without a person")
+        systemctl("start", f"{P}-deploy.timer")
         pushed = time.time()
         target = self.commit("Merge pull request #5 from t24/agent/AP-24-docs", {"docs/t24-note.md": "a note\n"})
         deadline = time.monotonic() + 720
@@ -424,7 +429,7 @@ class Suite:
                 record = found[-1]
                 break
             time.sleep(10)
-        started = time.mktime(time.strptime(record["started"], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone if record else None
+        started = calendar.timegm(time.strptime(record["started"], "%Y-%m-%dT%H:%M:%SZ")) if record else None
         took = started - pushed if started else None
         say(f"the merge at {time.strftime('%H:%M:%S', time.gmtime(pushed))} UTC, the deploy began "
             f"{'%.0f s' % took if took is not None else 'never'} later")
