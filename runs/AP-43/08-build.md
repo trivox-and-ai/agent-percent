@@ -5,7 +5,7 @@ role: developer
 result: done
 commit: 18fb5ab
 model: sonnet
-tokens_out:
+tokens_out: total 67550 (and the downtime round, not counted)
 started: 2026-12-16
 ended: 2026-12-16
 ---
