@@ -5,7 +5,7 @@ role: pm
 result: done
 commit:
 model: claude-opus-5-5
-tokens_out:
+tokens_out: counted in 05-pm.md (the same agent)
 started: 2026-12-16
 ended: 2026-12-16
 ---
