@@ -87,7 +87,8 @@ included, reaches `main` through its own pull request first; never merge such a 
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
 
 When an agent returns, put the token count its task reports into `tokens_out` of its record as
-`total <n>`, and, when `model:` is empty, the model it ran on, until the run-log tool (AP-3) does it.
+`total <n>`, and the model it ran on into `model`, until the run-log tool (AP-3) does it. `board.py ready` and
+`move done` refuse a latest compliance, review or test record whose `model:` or `tokens_out:` is empty.
 
 If the named agent type is not available in the session, start a general-purpose agent with the model named in
 the agent's file and tell it to follow `.claude/agents/<name>.md`.
