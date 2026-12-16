@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
@@ -581,6 +582,45 @@ class Server(unittest.TestCase):
             self.assertEqual(status, 404, path)
             self.assertNotIn(b"inner words", text)
 
+    def test_the_three_screens_have_an_address_each(self):
+        index = (serve.HERE / "index.html").read_bytes()
+        for path in ("/", "/lab", "/cv", "/lab?x=1"):
+            line = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+            self.addCleanup(line.close)
+            line.request("GET", path, headers={"Host": "127.0.0.1"})
+            answer = line.getresponse()
+            self.assertEqual(answer.status, 200, path)
+            self.assertEqual(answer.read(), index, path)
+            self.assertEqual(answer.getheader("X-Content-Type-Options"), "nosniff", path)
+            self.assertEqual(answer.getheader("Cache-Control"), "no-store", path)
+            self.assertIn("default-src 'self'", answer.getheader("Content-Security-Policy"), path)
+
+    def test_only_the_named_addresses_answer_with_the_page(self):
+        cases = {
+            "a prefix of a named path": ("/labs", "/lab/x", "/cv.html"),
+            "another case or a trailing slash": ("/LAB", "/Cv", "/lab/", "/cv/"),
+            "a file next to the page": ("/serve.py", "/index.html", "/lab/../serve.py", "/%2e%2e/serve.py"),
+        }
+        for kind, paths in cases.items():
+            for path in paths:
+                with self.subTest(kind=kind, path=path):
+                    status, text = self.get(path)
+                    self.assertEqual(status, 404)
+                    self.assertNotIn(b"Agent", text)  # neither the page nor the source of a file next to it
+                    self.assertNotIn(b"import ", text)
+
+    def test_the_new_addresses_are_not_answered_under_an_unknown_host(self):
+        for path in ("/", "/lab", "/cv"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(path, "example.org")[0], 403)
+
+    def test_the_page_alone_does_not_wake_the_lab(self):
+        # Not the proof of the item (the browser run is): only that the server's page branch never touches presence.
+        for path in ("/lab", "/cv"):
+            self.get(path)
+        time.sleep(self.presence.story_for + 0.3)
+        self.assertFalse((self.results / "watched").exists())
+
     def raw(self, request):
         line = socket.create_connection(self.server.server_address, timeout=5)
         self.addCleanup(line.close)
@@ -667,6 +707,105 @@ class Server(unittest.TestCase):
         self.assertNotIn("127.0.0.1", written.getvalue())
         if port:
             self.assertNotIn(port, written.getvalue())
+
+
+README = HERE.parents[1] / "README.md"
+
+
+class Parts(HTMLParser):
+    """The served page cut into its screens: for each part (the three screens and what lies outside them) the `href`s, the
+    text and the attribute values, the tags, with what is inside <style> and <script> left out."""
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        self.parts = {name: {"hrefs": [], "text": [], "tags": []} for name in ("live", "lab", "cv", "outside", "nav")}
+        self.screen, self.depth, self.skip, self.nav = None, 0, 0, False
+        self.feed(page)
+
+    def handle_starttag(self, tag, attributes):
+        attributes = dict(attributes)
+        if tag in ("style", "script"):
+            self.skip += 1
+            return
+        if tag == "section" and "data-screen" in attributes and self.screen is None:
+            self.screen, self.depth = attributes["data-screen"], 0
+        if tag == "section":
+            self.depth += 1
+        if tag == "nav":
+            self.nav = True
+        part = self.parts["nav" if self.nav else self.screen or "outside"]
+        part["tags"].append(tag)
+        if "href" in attributes:
+            part["hrefs"].append(attributes["href"])
+        part["text"] += [value or "" for name, value in attributes.items() if name != "href"] + [attributes.get("href") or ""]
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script"):
+            self.skip -= 1
+        if tag == "nav":
+            self.nav = False
+        if tag == "section":
+            self.depth -= 1
+            if not self.depth:
+                self.screen = None
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts["nav" if self.nav else self.screen or "outside"]["text"].append(data)
+
+
+class Screens(unittest.TestCase):
+    """The page's three screens, read from the file as it is served."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.page = (HERE.parent / "web" / "live" / "index.html").read_text()
+        cls.parts = Parts(cls.page).parts
+        cls.script = cls.page.split("<script>")[1].split("</script>")[0]
+
+    def test_every_screen_has_a_link_to_all_three(self):
+        self.assertEqual(self.parts["nav"]["hrefs"], ["/", "/lab", "/cv"])
+        self.assertEqual(len(re.findall(r"<nav\b", self.page)), 1)  # one nav, above every screen, outside the three
+        self.assertEqual(re.findall(r'<section data-screen="(\w+)"', self.page), ["live", "lab", "cv"])
+
+    def test_the_lab_and_the_cv_say_that_they_are_being_built(self):
+        for name, title in (("lab", "The Agentic Lab is being built"), ("cv", "The CV is being built")):
+            with self.subTest(screen=name):
+                self.assertIn(title, " ".join(self.parts[name]["text"]))
+                self.assertEqual(self.parts[name]["tags"].count("h2"), 1)
+
+    def test_the_cv_carries_only_the_two_public_links_of_the_readme(self):
+        readme = re.findall(r"\]\((https://(?:github\.com|www\.linkedin\.com)/[^)\s]+)\)", README.read_text())
+        self.assertEqual(len(readme), 2)
+        self.assertEqual(sorted(self.parts["cv"]["hrefs"]), sorted(readme))
+
+    def test_nothing_personal_on_the_cv_or_outside_the_screens(self):
+        for name in ("cv", "outside", "nav"):
+            text = " ".join(self.parts[name]["text"])
+            with self.subTest(screen=name):
+                self.assertNotIn("@", text)
+                self.assertNotIn("tel:", text.lower())
+                self.assertNotIn("mailto:", text.lower())
+                self.assertIsNone(re.search(r"\d{7,}", text.replace(" ", "")))
+                self.assertNotIn("img", self.parts[name]["tags"])
+
+    def test_the_links_outside_the_screens_are_the_nav_and_the_known_licence(self):
+        self.assertEqual(self.parts["outside"]["hrefs"], ["https://github.com/freedoom/freedoom/blob/master/COPYING.adoc"])
+        self.assertEqual(self.parts["live"]["hrefs"], [])
+        self.assertEqual(self.parts["lab"]["hrefs"], [])
+
+    def test_the_live_part_starts_only_in_start_live_and_only_once(self):
+        start = self.script.index("function startLive()")
+        end = self.script.index("\n}\n", start) + 3
+        body, rest = self.script[start:end], self.script[:start] + self.script[end:]
+        self.assertIn("listen()", body)
+        self.assertIn("if (started) return;", body)
+        self.assertIn('.src = "/picture"', body)
+        self.assertIsNone(re.search(r"(?<!function )\blisten\(\)", rest))  # not at load, not on a click
+        self.assertIsNone(re.search(r"\.src\s*=", rest))
+        self.assertIsNone(re.search(r"\bdraw\(\)", rest.replace("function draw()", "")))
+        self.assertEqual(len(re.findall(r"\bstartLive\(\)", rest)), 1)  # shown once for the live screen, from show()
+        self.assertNotRegex(self.page, r'<img[^>]*\bsrc=')  # the markup does not ask for the picture
 
 
 class Clock:
@@ -1000,7 +1139,8 @@ const make = () => { const e = { textContent: "", hidden: false, style: {}, clas
   clientHeight: 0, classList: { toggle() {} }, replaceChildren(...c) { e.children = c; }, append(...c) { e.children.push(...c); },
   getContext: () => new Proxy({}, { get: () => () => {} }) }; return e; };
 const elements = {}, mind = make(); mind.children = [make(), make(), make()]; elements.mind = mind;
-const context = { document: { getElementById: id => elements[id] ||= make(), createElement: make, documentElement: {} },
+const context = { document: { getElementById: id => elements[id] ||= make(), createElement: make, documentElement: {},
+    querySelectorAll: () => [], addEventListener() {} }, addEventListener() {}, history: {},
   getComputedStyle: () => ({ getPropertyValue: () => "" }), requestAnimationFrame: () => 0, setTimeout: () => 0,
   fetch: () => new Promise(() => {}), devicePixelRatio: 1, location: {} };
 vm.createContext(context);
