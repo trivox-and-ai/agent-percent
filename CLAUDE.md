@@ -119,9 +119,9 @@ anything from that hub into this public repository.
 - **Keep the house clean:** fold stale links, orphaned files and outdated facts into the task at hand.
 - **Language:** the maintainer may write in Russian; all responses and documents are in English.
 - **No personal data.** Public links to the maintainer's GitHub and LinkedIn profiles are the only personal
-  facts this repository carries. The page's CV screen may show the maintainer's email address and phone number as
-  images, read from the server's private configuration and never written into the repository
-  (`docs/decisions/2026-12-15-cv-contact-details.md`).
+  facts this repository carries. The page's CV screen may show the maintainer's email address as an
+  image, never the phone number, read from the server's private configuration and never written into the repository
+  (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 
 ## Things that are easy to get wrong here
 

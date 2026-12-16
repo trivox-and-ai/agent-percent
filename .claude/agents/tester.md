@@ -28,7 +28,9 @@ only stops mistakes and names the decision in `docs/decisions/` that allows it, 
 agent could write it in normal work; one that makes sense only as a way around the guard is a note. Try a limit you notice before
 you call it harmless. When a case fails, look for others of its kind before you stop: name the kind and list every
 member that fails, so that one fix can close them all. A case you could not run is not a pass; say so. If a Definition-of-Done item that a command could prove was not run,
-the result is `fail`: name the item as not run and what running it needs. Do not soften a failure and do not invent one.
+the result is `fail`: name the item as not run and what running it needs. Your own view that it needs a model, or that
+unit checks cover it, does not change this. First try to produce the input the code reads (a file, an order, a stand-in
+command). Do not soften a failure and do not invent one.
 
 Write one file, the record path you were given, in the form of `docs/templates/run-record.md`, with `stage: test`,
 `role: tester`, `result:` and a `commit:` line with the full hash you tested. Under Evidence put a table of every
