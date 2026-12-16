@@ -46,24 +46,39 @@
   .better { color: var(--good); } .worse { color: var(--bad); }
   footer { color: var(--quiet); font-size: 13px; }
   footer a { color: inherit; }
+  [hidden] { display: none !important; }
+  nav { display: flex; gap: 6px; }
+  nav a { color: var(--quiet); text-decoration: none; padding: 3px 12px; border-radius: 4px; border: 1px solid var(--line); }
+  nav a[aria-current] { color: var(--ground); background: var(--thought); border-color: var(--thought); }
+  nav a:hover:not([aria-current]) { color: var(--text); }
+  section[data-screen="lab"], section[data-screen="cv"] { max-width: 46rem; }
+  section[data-screen] h2 { font-size: 22px; margin-bottom: 8px; }
+  section[data-screen] p { margin-bottom: 10px; }
+  section[data-screen] a { color: var(--way); }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } canvas { height: 52vw; } ol.past { max-height: none; } }
   @media (prefers-reduced-motion: reduce) { .mind.busy .kind::after { animation: none; content: "..."; } }
 </style>
 
 <header>
   <h1>Agent<span>%</span></h1>
-  <p>An AI agent invents a speedrun. It has an idea, a script tries it in the game, and it learns from what happens.</p>
-  <div class="numbers">
+  <nav aria-label="Screens">
+    <a href="/" aria-current="page">Live</a>
+    <a href="/lab">Agentic Lab</a>
+    <a href="/cv">CV</a>
+  </nav>
+  <p data-only="live">An AI agent invents a speedrun. It has an idea, a script tries it in the game, and it learns from what happens.</p>
+  <div class="numbers" data-only="live">
     <div><b id="count">0</b><small>ideas so far</small></div>
     <div><b id="best">not finished yet</b><small>best so far</small></div>
     <div><b id="bar">55.49 s</b><small>best human run</small></div>
   </div>
 </header>
 
+<section data-screen="live">
 <main>
   <section>
     <div class="stage">
-      <img id="picture" alt="The game, live" src="/picture">
+      <img id="picture" alt="The game, live">
       <div class="label" id="label">waiting for the first attempt</div>
       <div class="clock" id="clock">0.0</div>
       <div class="end" id="end" hidden><span></span></div>
@@ -80,6 +95,22 @@
     <ol class="past" id="past"></ol>
   </section>
 </main>
+</section>
+
+<section data-screen="lab">
+  <h2>The Agentic Lab is being built</h2>
+  <p>This screen will follow the work on the project itself: the backlog, the agents at work and what each of them is doing.
+    It is being built, so there is nothing to see here yet.</p>
+  <div id="lab-agents"></div>
+  <div id="lab-backlog"></div>
+</section>
+
+<section data-screen="cv">
+  <h2>The CV is being built</h2>
+  <p>This screen will hold the maintainer's digital CV. It is being built, so for now there are only two public links.</p>
+  <p><a href="https://github.com/trivox-and-ai">GitHub</a> &nbsp; <a href="https://www.linkedin.com/in/alex-tikh/">LinkedIn</a></p>
+  <div id="cv-body"></div>
+</section>
 
 <footer>A script plays the game, thought up by an AI agent. Game: Freedoom, copyright 2001-2024 Contributors to the Freedoom
   project, <a href="https://github.com/freedoom/freedoom/blob/master/COPYING.adoc">licence</a>. Prototype without sound.</footer>
@@ -159,7 +190,7 @@ function take(e) {
   if (e.kind === "film") {
     if (e.id !== lastFilm && last && e.path.length) { ends.push({ spot: e.path[e.path.length - 1], died: last.died }); ways.push(e.path); ways = ways.slice(-25); }
     lastFilm = e.id; film = { ...e, outcome: last };
-    at("label").textContent = e.again ? "Replay of the last attempt" : trying ? `Trying idea ${trying}` : "Best attempt so far";
+    at("label").textContent = e.best ? "Best attempt so far" : e.again ? "Replay of the last attempt" : trying ? `Trying idea ${trying}` : "Best attempt so far";
   }
   if (e.kind === "stopped") { at("label").textContent = "Picture paused: " + e.why; film = null; }
   if (e.kind === "rest") {
@@ -177,6 +208,7 @@ let last = null;
 
 function draw() {
   const canvas = at("map"), scale = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return requestAnimationFrame(draw);  // the live screen is hidden: draw again when it is shown
   if (canvas.width !== Math.round(w * scale)) canvas.width = Math.round(w * scale);
   if (canvas.height !== Math.round(h * scale)) canvas.height = Math.round(h * scale);
   const pen = canvas.getContext("2d");
@@ -237,8 +269,40 @@ async function listen() {
   } catch { at("label").textContent = "No connection to the lab"; }
   setTimeout(listen, 400);
 }
-// The server lets a picture go when nobody reads it for a while, or when it starts again; ask for it anew.
-at("picture").onerror = () => setTimeout(() => { at("picture").src = "/picture?" + Date.now(); }, 3000);
-listen(); draw();
+// The live part (the picture, the story, the map) starts once, the first time the live screen is shown, and is never
+// stopped: switching screens only hides it, so nothing restarts and nothing is lost. A visitor who only reads the Lab or
+// the CV does not wake the lab.
+let started = false;
+function startLive() {
+  if (started) return;
+  started = true;
+  // The server lets a picture go when nobody reads it for a while, or when it starts again; ask for it anew.
+  at("picture").onerror = () => setTimeout(() => { at("picture").src = "/picture?" + Date.now(); }, 3000);
+  at("picture").src = "/picture";
+  listen(); draw();
+}
+
+const SCREENS = { "/": "live", "/lab": "lab", "/cv": "cv" }, TITLES = { live: "Agent% live", lab: "Agent% Lab", cv: "Agent% CV" };
+function show(path) {
+  const name = SCREENS[path] || "live";
+  document.querySelectorAll("[data-screen]").forEach(part => { part.hidden = part.dataset.screen !== name; });
+  document.querySelectorAll("[data-only]").forEach(part => { part.hidden = part.dataset.only !== name; });
+  document.querySelectorAll("nav a").forEach(link => {
+    if (SCREENS[link.pathname] === name) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+  });
+  document.title = TITLES[name];
+  if (name === "live") startLive();
+}
+// A click on a link of the nav changes the screen without a page load; without the script the same links are ordinary
+// addresses, and every screen can be opened directly.
+document.addEventListener("click", e => {
+  const link = e.target.closest && e.target.closest("nav a");
+  if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  if (link.pathname !== location.pathname) history.pushState(null, "", link.pathname);
+  show(link.pathname);
+});
+addEventListener("popstate", () => show(location.pathname));
+show(location.pathname);
 </script>
 </html>

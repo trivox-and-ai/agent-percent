@@ -1,4 +1,4 @@
-"""The lab: takes orders from the agent as files, tries them in the game, films them and writes the story.
+"""The lab: takes orders from the agent as files, tries them in the game, films each new best and writes the story.
 
 /results/in/<n>.json    an order: look something up, or try a route
 /results/out/<n>.json   the answer
@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from engine import STEPS_PER_SECOND, WAD, play
-from film import Projector, start_screen
+from film import Projector
 from level import Level
 from pilot import HALTED, fly, most_looks, order_text, read_route, route_text
 from search import search
@@ -191,7 +191,7 @@ class Lab:
                  "route_version": route_version(route_text(route)), "versions": self.versions, "withdrawn": gone}
         if not gone:  # withdrawn while it was judged: no film, and the story says so
             self.projector.show({"level": route.level, "steps": attempt.steps, "first": first, "id": order["id"],
-                                 "path": [place[:2] for place in places[::5]], "total": facts["length"]})
+                                 "path": [place[:2] for place in places[::5]], "total": facts["length"]}, best=better)
         self.story.tell("attempt", **facts)
         return facts | {
             "score": score, "route": route_text(route), "done": done, "orders": len(route.orders), "place": places[-1],
@@ -234,13 +234,13 @@ def main():
     for name in ("in", "out"):
         (RESULTS / name).mkdir(exist_ok=True)
     story = Story(RESULTS / "story.jsonl")
-    start_screen()
-    projector = Projector(RESULTS, story.tell)
+    packages = subprocess.run(["dpkg-query", "-W", "-f", "${Package} ${Version}\n", "dsda-doom", "freedoom"],
+                              capture_output=True, text=True).stdout.splitlines()
+    projector = Projector(RESULTS, story.tell, " ".join(packages))
+    projector.prepare()  # before level.json: `show start` looks for a stored film once the level is there
     projector.start()
     beat = Beat(RESULTS / "beat.json")
     beat.start()
-    packages = subprocess.run(["dpkg-query", "-W", "-f", "${Package} ${Version}\n", "dsda-doom", "freedoom"],
-                              capture_output=True, text=True).stdout.splitlines()
     lab = Lab(story, projector, packages, beat)
     write(RESULTS / "level.json", json.dumps({
         "name": "Freedoom: Phase 1, E1M2", "lines": lab.level.drawing(), "goals": GOALS, "start": [608, 48],
