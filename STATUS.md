@@ -12,9 +12,8 @@ last_updated: 2026-12-16
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
-**Next:** the backlog in rank: the live show runs from its own checkout of `main`, not
-from a development checkout (AP-41, a bug against ADR-002, then its cutover on the server right after the merge,
-AP-42), the load of a resting show (AP-22), a monitor that warns
+**Next:** the backlog in rank: the cutover of the live show to its own checkout of `main` (AP-42; AP-41 is merged),
+then AP-22 on the server (a resting show films once and replays only while watched; merged), a monitor that warns
 before the shared server's disk or memory runs out and cleans up the project's own files (AP-40), the maintainer's
 fixes to the page (AP-21), the development system's state on the page (AP-25). After that product and support take
 turns, and an obvious bug goes before both: the server deploys from `main` (AP-24), the page gets three screens, the
