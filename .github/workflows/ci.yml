@@ -26,6 +26,10 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/tests -p test_show_checkout_hook.py
           python3 infra/prod-server/test_show_checkout.py
+      - name: The show's reusable checks, and every command of the production README (AP-43)
+        run: |
+          python3 infra/prod-server/test_checks.py
+          python3 infra/prod-server/test_readme_commands.py
       - name: The board is valid
         run: python3 tools/board.py validate
       - name: The board can be exported

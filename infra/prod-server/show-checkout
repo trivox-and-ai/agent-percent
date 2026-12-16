@@ -5,6 +5,12 @@
 #   show-checkout                              the newest main
 #   show-checkout <commit>                     an older commit of main, to roll back
 #   show-checkout --move-from <old> [commit]   the cutover, once: the show moves here from the old checkout <old>
+#   show-checkout --fresh [commit]             a later run on a clone with no results, to start the show from nothing
+#                                              (a new server); without it, a clone with no results is refused
+#
+# It always acts on the lab `agent-percent-lab` and on the page port it is given (SHOW_PAGE_PORT, 8018), and is never
+# run outside the show's own checkout while that holds: a test deploy beside the show would rebuild and remove the
+# live lab. Naming the lab from the show's settings is AP-24's, which replaces this script.
 #
 # First run: clones the public repository over https, with no credential, to ~/show/agent-percent (SHOW_CHECKOUT),
 # marks it as the show's (agent-percent.checkout=show), puts it at the commit and builds the lab's image there. It does
@@ -35,11 +41,22 @@ service=agent-percent-show
 unit="infra/prod-server/$service.service"
 page_port="${SHOW_PAGE_PORT:-8018}"  # the public page's port; the tests set another, never the live one
 move_from=
-if [ "${1:-}" = --move-from ]; then
-    [ -n "${2:-}" ] || { echo "refused: --move-from needs the old checkout" >&2; exit 2; }
-    move_from=$2
-    shift 2
-fi
+fresh=
+while :; do
+    case "${1:-}" in
+    --move-from)
+        [ -n "${2:-}" ] || { echo "refused: --move-from needs the old checkout" >&2; exit 2; }
+        move_from=$2
+        shift 2
+        ;;
+    --fresh)
+        fresh=yes
+        shift
+        ;;
+    *) break ;;
+    esac
+done
+[ -z "$move_from" ] || [ -z "$fresh" ] || { echo "refused: --move-from and --fresh contradict each other" >&2; exit 2; }
 target="${1:-origin/main}"
 
 refuse() {
@@ -132,6 +149,12 @@ fi
     || refuse "$(home_relative "$checkout") is a worktree, not the show's own clone"
 [ -z "$(git -C "$checkout" status --porcelain)" ] \
     || refuse "the show's checkout has local changes, and nothing was changed: git -C $(home_relative "$checkout") status"
+# A later run goes on only from a clone that has the show's results, or with --fresh: a clone with none would start an
+# empty show, and the old results would lie unused somewhere else. This does not stop results that exist but are wrong
+# (the README's results-check), or a shell command that deletes them (AP-23's operational user).
+if [ -z "$move_from" ] && [ -z "$fresh" ] && [ ! -d "$checkout/services/runner/results" ]; then
+    refuse "the show's checkout has no results (services/runner/results), so the show would start from nothing, and nothing was changed: move them with --move-from <the old checkout>, or give --fresh to start from nothing"
+fi
 git -C "$checkout" fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
 commit=$(git -C "$checkout" rev-parse --verify --quiet "$target^{commit}") || refuse "no such commit: $target"
 git -C "$checkout" merge-base --is-ancestor "$commit" origin/main || refuse "$target is not a commit of main"
@@ -157,7 +180,7 @@ build_lab "$staged/lab"
 
 # Stopped with the unit that started it, so that its own `show stop` ends its own page.
 if ! systemctl --user stop "$service"; then
-    echo "the service $service did not stop (systemctl --user status $service says why); nothing else was changed" >&2
+    echo "the service $service did not stop (infra/prod-server/show-log says why); nothing else was changed" >&2
     exit 1
 fi
 if [ -n "$move_from" ]; then
@@ -176,7 +199,12 @@ if ! cmp -s "$staged/unit" "$units/$service.service"; then
 fi
 git -C "$checkout" checkout --quiet --detach "$commit"
 if ! systemctl --user start "$service"; then
-    echo "The show did not start at $short (journalctl --user -u $service); back to the commit before: infra/prod-server/show-checkout $before" >&2
+    if [ -n "$move_from" ]; then  # the commit before is the one just started: the way back is the README's rollback commit
+        back="back to the rollback commit of the cutover in infra/prod-server/README.md: infra/prod-server/show-checkout <that commit>"
+    else
+        back="back to the commit before: infra/prod-server/show-checkout $before"
+    fi
+    echo "The show did not start at $short (infra/prod-server/show-log says why); $back" >&2
     exit 1
 fi
 echo "The show runs from $(home_relative "$checkout") at $short on main (before: $before)."

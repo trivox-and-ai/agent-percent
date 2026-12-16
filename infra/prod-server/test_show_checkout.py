@@ -12,12 +12,14 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SCRIPT = HERE / "show-checkout"
+SCRIPTS = Path(os.environ.get("PROD_SERVER_DIR") or HERE)  # a broken copy of the scripts, to see a check fail
+SCRIPT = SCRIPTS / "show-checkout"
 UNIT = "infra/prod-server/agent-percent-show.service"
 STUB = r"""#!/bin/sh
 printf "%s %s\n" "$(basename "$0") $*" "$(git -C "$SHOW_CHECKOUT" rev-parse --short HEAD 2>/dev/null)" >> "$CALLS"
 case "$(basename "$0") $*" in
 "systemctl --user stop"*) [ ! -e "$CALLS.stop-fails" ] || exit 1 ;;
+"systemctl --user start"*) [ ! -e "$CALLS.start-fails" ] || exit 1 ;;
 "docker rm --force agent-percent-lab") rm -f "$CALLS.lab" ;;
 "docker container inspect"*) [ -e "$CALLS.lab" ] || exit 1 ;;
 esac
@@ -38,7 +40,7 @@ class ShowCheckoutTest(unittest.TestCase):
             (stubs / name).chmod(0o755)
         cls.env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "TMPDIR")}
         cls.env.update(PATH=f"{stubs}:{os.environ['PATH']}", GIT_CONFIG_GLOBAL=str(cls.folder / "gitconfig"),
-                       GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.org",
+                       GIT_CONFIG_NOSYSTEM="1", HOME=str(cls.folder), GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.org",
                        GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.org")
 
     def git(self, *args):
@@ -84,7 +86,16 @@ class ShowCheckoutTest(unittest.TestCase):
         env = dict(self.env, HOME=str(self.root / "home"), SHOW_CHECKOUT=str(self.checkout),
                    SHOW_REPOSITORY=repository or str(self.origin), XDG_CONFIG_HOME=str(self.root / "config"),
                    CALLS=str(self.calls), SHOW_PAGE_PORT=str(self.port), **settings)
-        return subprocess.run(["sh", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(["sh", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
+        # No output of the script names the home folder: a person sees `~`, and the screen may be on air (F6).
+        self.assertNotIn(str(self.root / "home"), done.stdout + done.stderr)
+        return done
+
+    def first_run(self, *args):
+        """The show's clone as a running show leaves it: made by the first run, with its results folder."""
+        done = self.run_script(*args)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        (self.checkout / "services" / "runner" / "results").mkdir(parents=True)
 
     def head(self):
         return self.git("-C", str(self.checkout), "rev-parse", "HEAD")
@@ -108,7 +119,7 @@ class ShowCheckoutTest(unittest.TestCase):
         self.assertFalse((self.units / "agent-percent-show.service").exists())
 
     def test_a_clone_one_commit_behind_is_brought_to_main(self):
-        self.run_script()
+        self.first_run()
         (self.units).mkdir(parents=True)
         (self.units / "agent-percent-show.service").write_text("unit 1\n")
         newer = self.advance()
@@ -125,7 +136,7 @@ class ShowCheckoutTest(unittest.TestCase):
         self.assertEqual(len(self.called("docker")), 2)
 
     def test_an_older_commit_of_main_is_taken_for_a_rollback(self):
-        self.run_script()
+        self.first_run()
         newer = self.advance()
         self.assertEqual(self.run_script().returncode, 0)
         self.assertEqual(self.head(), newer)
@@ -135,7 +146,7 @@ class ShowCheckoutTest(unittest.TestCase):
         self.assertEqual((self.units / "agent-percent-show.service").read_text(), "unit 1\n")
 
     def test_nothing_is_done_when_it_is_already_there(self):
-        self.run_script()
+        self.first_run()
         self.assertEqual(self.run_script().returncode, 0)
         self.calls.unlink()
         done = self.run_script()
@@ -150,7 +161,7 @@ class ShowCheckoutTest(unittest.TestCase):
         self.assertFalse((self.units / "agent-percent-show.service").exists())
 
     def test_a_clone_with_a_change_is_refused_and_nothing_changes(self):
-        self.run_script()
+        self.first_run()
         self.advance()
         with open(self.checkout / UNIT, "a") as file:
             file.write("changed\n")
@@ -158,13 +169,13 @@ class ShowCheckoutTest(unittest.TestCase):
         self.assertEqual((self.checkout / UNIT).read_text(), "unit 1\nchanged\n")
 
     def test_an_untracked_file_is_refused_and_nothing_changes(self):
-        self.run_script()
+        self.first_run()
         self.advance()
         (self.checkout / "services" / "runner" / "new.py").write_text("")
         self.unchanged(self.run_script(), "has local changes", self.first)
 
     def test_a_target_not_on_main_is_refused_and_nothing_changes(self):
-        self.run_script()
+        self.first_run()
         self.unchanged(self.run_script("origin/feature"), "is not a commit of main", self.first)
         self.unchanged(self.run_script(self.feature), "is not a commit of main", self.first)
 
@@ -186,7 +197,7 @@ class ShowCheckoutTest(unittest.TestCase):
 
 
     def test_a_failing_stop_is_reported_in_plain_words_and_nothing_else_changes(self):
-        self.run_script()
+        self.first_run()
         self.advance()
         Path(f"{self.calls}.stop-fails").write_text("")
         done = self.run_script()
@@ -197,7 +208,7 @@ class ShowCheckoutTest(unittest.TestCase):
         self.assertEqual([call for call in self.called("systemctl") if " stop " not in call], [])
 
     def test_a_rollback_to_a_commit_without_the_unit_keeps_the_unit_of_the_checkout(self):
-        self.run_script()
+        self.first_run()
         self.advance()
         self.assertEqual(self.run_script().returncode, 0)  # installs unit 2
         done = self.run_script(self.lab)
@@ -207,7 +218,7 @@ class ShowCheckoutTest(unittest.TestCase):
         self.assertTrue(self.called("systemctl")[-1].startswith("systemctl --user start"))
 
     def test_a_commit_without_a_unit_is_refused_when_the_checkout_has_none_either(self):
-        self.run_script(self.lab)
+        self.first_run(self.lab)
         self.assertRefused(self.run_script(self.lab), "has no infra/prod-server/agent-percent-show.service")
         self.assertEqual(self.called("systemctl"), [])
 
@@ -288,7 +299,7 @@ class ShowCheckoutTest(unittest.TestCase):
         self.assertFalse(self.checkout.exists())
 
     def test_git_settings_in_the_environment_do_not_redirect_it(self):
-        self.run_script()
+        self.first_run()
         newer = self.advance()
         decoy = self.root / "decoy"
         self.git("clone", "--quiet", str(self.origin), str(decoy))
@@ -297,6 +308,53 @@ class ShowCheckoutTest(unittest.TestCase):
         done = self.run_script(**settings)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.head(), newer)
+
+    def test_a_later_run_on_a_clone_with_no_results_is_refused_before_anything(self):
+        self.run_script()  # the first run clones and builds; the clone has no results folder
+        self.advance()
+        self.calls.unlink()
+        done = self.run_script()
+        self.assertEqual(self.called(), [], "something was built, stopped or started")
+        self.assertRefused(done, "has no results")
+        self.assertIn("--move-from", done.stderr)
+        self.assertEqual(self.head(), self.first)
+
+    def test_a_clone_with_results_goes_on_without_the_flag(self):
+        self.first_run()
+        newer = self.advance()
+        done = self.run_script()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.head(), newer)
+
+    def test_the_fresh_flag_starts_a_clone_with_no_results_from_nothing(self):
+        self.run_script()
+        newer = self.advance()
+        done = self.run_script("--fresh")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.head(), newer)
+        self.assertTrue(self.called("systemctl")[-1].startswith("systemctl --user start"))
+        self.assertRefused(self.run_script("--fresh", "--move-from", str(self.root)), "contradict")
+
+    def test_a_failed_start_names_the_commit_before(self):
+        self.first_run()
+        self.advance()
+        Path(f"{self.calls}.start-fails").write_text("")
+        done = self.run_script()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"show-checkout {self.first[:7]}", done.stderr)
+
+    def test_a_failed_start_after_the_move_does_not_name_the_commit_just_started(self):
+        self.run_script()
+        old, _, _ = self.old_show(running=False)
+        Path(f"{self.calls}.start-fails").write_text("")
+        done = self.run_script("--move-from", str(old))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        started = self.first[:7]
+        self.assertIn(f"The show did not start at {started}", done.stderr)
+        hint = done.stderr.split(started, 1)[1]
+        self.assertNotIn(started, hint, "the hint sends the show back to the commit it just started")
+        self.assertIn("rollback commit", hint)
+        self.assertIn("README", hint)
 
 
 if __name__ == "__main__":
