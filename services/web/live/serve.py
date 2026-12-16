@@ -76,9 +76,55 @@ def events(path, after):
     return found, after + len(whole), damaged
 
 
+class Presence:
+    """Tells the lab that someone watches, by touching results/watched while a picture is sent or the story was asked
+    for lately. The file holds one word; nothing about who watches is kept anywhere."""
+
+    def __init__(self, results, every=0.5, story_for=3):
+        self.path, self.every, self.story_for = Path(results) / "watched", every, story_for
+        self.streams, self.asked, self.lock = 0, float("-inf"), threading.Lock()
+
+    def story(self):
+        self.asked = time.monotonic()
+        self.touch()
+
+    def opened(self):
+        with self.lock:
+            self.streams += 1
+        self.touch()
+
+    def closed(self):
+        with self.lock:
+            self.streams -= 1
+
+    def present(self):
+        return self.streams > 0 or time.monotonic() - self.asked < self.story_for
+
+    def touch(self):
+        try:
+            self.path.write_text("watched")
+        except OSError:
+            pass
+
+    def run(self):
+        while True:
+            if self.present():
+                self.touch()
+            time.sleep(self.every)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        """The standard one prints the viewer's address; this one names only the kind of fault."""
+        print(f"a request failed ({sys.exc_info()[0].__name__})", file=sys.stderr, flush=True)
+
+
 class Page(BaseHTTPRequestHandler):
     results = RESULTS
     timeout = 10  # seconds a client may stay silent, or not read, before it is let go
+    presence = None
 
     def do_GET(self):
         # A page of another site that points its name at this computer does not get in.
@@ -95,6 +141,8 @@ class Page(BaseHTTPRequestHandler):
                 after = int(parse_qs(address.query).get("after", ["0"])[0])
             except ValueError:
                 return self.send_error(400)
+            if self.presence:
+                self.presence.story()
             found, following, damaged = events(self.results / "story.jsonl", after)
             self.answer(json.dumps({"now": time.time(), "next": following, "events": found, "damaged": damaged}).encode(),
                         "application/json")
@@ -118,9 +166,13 @@ class Page(BaseHTTPRequestHandler):
         viewers = VIEWERS  # the slot goes back where it was taken from
         if not viewers.acquire(blocking=False):
             return self.send_error(503, "Too many viewers at once")
+        if self.presence:
+            self.presence.opened()
         try:
             self.stream()
         finally:
+            if self.presence:
+                self.presence.closed()
             viewers.release()
 
     def stream(self):
@@ -161,11 +213,13 @@ class Page(BaseHTTPRequestHandler):
 
 
 def server(page=Page, port=PORT):
-    return ThreadingHTTPServer((ADDRESS, port), page)
+    return Server((ADDRESS, port), page)
 
 
 def main(arguments):
     print(f"http://{ADDRESS}:{PORT}", flush=True)
+    Page.presence = Presence(RESULTS)
+    threading.Thread(target=Page.presence.run, daemon=True).start()
     try:
         server().serve_forever()
     except KeyboardInterrupt:
