@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-15
+last_updated: 2026-12-16
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -63,7 +63,10 @@ written into the request file and the block is lifted there.
 
 ## Choosing the next ticket
 
-The foreman takes the top-ranked unblocked ticket of the highest column that has one: in-review before
+Before every new ticket is picked, the `pm` agent re-prioritises: in a clone of `main` it reads every open ticket,
+the open requests in `admin/requests/` and the latest run records, reranks the backlog by the rules below and names the
+ticket to take (admin session 2026-12-16, `admin/sessions/2026-12-16-pm-before-pick.md`). Then the foreman takes the
+top-ranked unblocked ticket of the highest column that has one: in-review before
 in-progress before todo before backlog, so that work in flight finishes before new work starts. One ticket in
 build at a time until there is a reason for more.
 
