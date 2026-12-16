@@ -21,7 +21,7 @@ to reproduce, expected and actual. Epic: a container.
 **Rules.** No ticket without a checkable Definition of Done. Comments are append-only, dated and signed with a
 role. The board is rendered read-only on the website, so write for a stranger.
 
-**Next free key: AP-45.**
+**Next free key: AP-46.**
 
 ## Commands
 
