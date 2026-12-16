@@ -319,6 +319,44 @@ class Resting(unittest.TestCase):
                 again.render_turn()
             self.assertEqual(render.call_count, 2)
 
+    def test_no_film_is_rendered_while_the_monitor_holds_writes_and_it_is_made_after(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("film.render", return_value=(Path(folder), 1.0)) as render:
+            projector, _ = self.projector(folder)
+            projector.show(FILM, best=True)
+            (Path(folder) / "disk-hold").write_text("")
+            with mock.patch("film.time.sleep"):
+                projector.render_turn()
+            self.assertEqual(render.call_count, 0)
+            self.assertFalse((projector.films / "started").exists(), "a held turn does not count as a render start")
+            self.assertIsNotNone(projector.wanted, "the best waits for its film")
+            (Path(folder) / "disk-hold").unlink()
+            projector.render_turn()
+            self.assertEqual(render.call_count, 1)
+
+    def test_the_lab_and_the_monitor_name_the_same_marker_in_the_same_place(self):
+        import tomllib
+        config = tomllib.loads((HERE.parents[1] / "infra" / "monitor" / "thresholds.toml").read_text())["show"]
+        self.assertEqual(config["hold_marker"], f"{config['results']}/{film.HOLD}")
+        self.assertEqual(config["results"], "services/runner/results")
+
+    def test_a_render_under_way_is_cut_when_the_hold_comes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            projector, _ = self.projector(folder)
+            projector.show(FILM, best=True)
+            seen = []
+
+            def render(film, films, engine, stop):
+                seen.append(stop())
+                (Path(folder) / "disk-hold").write_text("")
+                seen.append(stop())
+                raise film_module.Cut()
+
+            film_module = film
+            with mock.patch("film.render", side_effect=render):
+                projector.render_turn()
+            self.assertEqual(seen, [False, True])
+            self.assertIsNotNone(projector.wanted)
+
     def test_a_newer_best_stops_the_render_and_its_output_goes(self):
         engine = Engine(self)
         slow = engine.folder / "dsda-doom"
