@@ -1,6 +1,6 @@
 """Seen to fail (RULES.md section 3): each mutation breaks the monitor in one known way, in a copy in a temporary
-folder, and the tests named with it must fail. Run: python3 infra/monitor/seen_to_fail.py (about a minute; it
-changes nothing in the checkout). Exit 1 when a mutation is not caught."""
+folder, and the tests named with it must fail. Run: python3 infra/monitor/seen_to_fail.py (several minutes, longer than
+a tool call's 120 s foreground limit: run it in the background; it changes nothing in the checkout). Exit 1 when a mutation is not caught."""
 import shutil
 import subprocess
 import sys

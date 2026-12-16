@@ -12,13 +12,15 @@ last_updated: 2026-12-16
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
-**Next:** the resource monitor is built (AP-40, done; AP-24's deploy installs it), the page has three screens (AP-27)
-and the live show runs from its own checkout of `main` (AP-42, AP-43); then the backlog in rank:
-the maintainer's fixes to the page (AP-21), the development system's state on the page with the monitor's alarms
-(AP-25). After that product and support take turns, and an obvious bug goes before both: the server deploys from
-`main` and installs the monitor (AP-24), the page gets three screens, the
-live search first, the Agentic Lab and a CV placeholder (AP-27), the server is set up by script (AP-23), the Agentic
-Lab lists the backlog (AP-28). The order is the rank of the tickets in `board/backlog/`; the Agentic Lab is EPIC-07.
+**Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43,
+deployed at 12aa399). The backlog in rank: the monitor writes its alarm file whole (AP-48, an obvious bug), the edges
+the deploy checks of AP-43 get wrong (AP-45, an obvious bug), the maintainer's fixes to the page (AP-21, waiting for
+the maintainer's notes), the development system's state on the page with the monitor's alarms (AP-25), the server
+deploys from `main` and installs the monitor (AP-24), the first live deploy (AP-46), the Agentic Lab lists the backlog
+(AP-28), the server is set up by script (AP-23). One heavy job (real docker, the show, a deploy) runs at a time and
+light work runs beside it: AP-24 then AP-46 in the heavy slot, AP-48, AP-45, AP-25 and AP-28 beside them. Product
+and support take turns, and an obvious bug goes before both; the pm re-applies these rules at every pick. The order is
+the rank of the tickets in `board/backlog/`; the pm keeps it; the Agentic Lab is EPIC-07.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
 
@@ -41,16 +43,20 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       Agentic Lab (AP-38). Merging each ticket to `main` stays as it is.
 - [ ] Ideas from published guides, demo files and videos of runs (AP-39): priority to be estimated by AP-29 and AP-30;
       the terms of each source kind are read before use, and a doubt goes to the maintainer as a request.
-- [ ] The shared server's disk was 86 % used on 2026-12-15, up from 78 % the same morning: the resource monitor
-      (AP-40, `docs/monitoring.md`) is built in `infra/monitor/` and not installed yet. Its alarms show at the start of
-      every session, in request texts that a session files into `admin/requests/`, and through ntfy once the
-      maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the film writer's hold and the
-      show's build check are in; AP-24's deploy installs it and measures its cost, and holds its own builds; the page
-      line is AP-25's and AP-32's.
+- [ ] The shared server's disk was 86 % used on 2026-12-15, up from 78 % the same morning, and 87 % (4.7 GB free) on
+      2026-12-16: the resource monitor (AP-40, `docs/monitoring.md`) is built in `infra/monitor/` and not installed
+      yet. Its alarms show at the start of every session, in request texts that a session files into
+      `admin/requests/`, and through ntfy once the maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the film writer's hold and the
+      show's build check are in; AP-24's deploy installs it and holds its own builds, AP-46 measures its cost on the
+      live show; the page line is AP-25's and AP-32's.
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.
 - [ ] Technical design of the two run modes, and the ceilings in `docs/token-budget.md`: AP-10.
+- [ ] Before the builds of AP-24 and AP-25, the decider had three tickets filed (2026-12-16): the monitor's in-place
+      write of `alarms-public.json`, a Bug ranked first (AP-48); the first live deploy, which installs the monitor on
+      the show's checkout and proves it and the deploy on the live show, right after AP-24 (AP-46); and the
+      development state reaching the page from the installed exporter and monitor, after AP-24 and AP-25 (AP-47).
 
 ## Key facts
 
