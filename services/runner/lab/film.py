@@ -54,6 +54,7 @@ NICE = 10  # the render runs behind the lab's own search
 RENDER_EVERY = 300  # seconds at least between two render starts
 KEEP = 2  # film folders at most: the one shown and the one being rendered
 GRACE = 5  # seconds without a sign of a viewer before the projector rests; a reload of the page takes less
+HOLD = "disk-hold"  # the monitor's marker in the results folder: while it exists no film is rendered
 CHECK = 0.2  # seconds between two looks at `watched` while resting
 X_SERVERS = {"Xvfb", "Xorg", "X", "Xwayland"}
 
@@ -319,11 +320,18 @@ class Projector:
         except (OSError, ValueError):
             return time.time()  # unreadable: as if a render had just begun
 
+    def held(self):
+        """Whether the resource monitor holds large writes (AP-40): its marker is in the results folder."""
+        return (self.folder / HOLD).exists()
+
     def render_turn(self):
         with self.change:
             while self.wanted is None:
                 self.change.wait()
             name, film = wanted = self.wanted
+        if self.held():  # the disk is nearly full: no new film until the monitor lifts the hold; the best waits
+            time.sleep(1.0)
+            return
         left = self.last_start() + RENDER_EVERY - time.time()
         if left > 0:  # the newest best waits for its turn; a newer one may come meanwhile
             time.sleep(min(left, 1.0))
@@ -331,7 +339,7 @@ class Projector:
         (self.films / "started").write_text(f"{time.time():.3f}")
         self.tidy()
         try:
-            stored, seconds = render(film, self.films, self.engine, stop=lambda: self.wanted is not wanted)
+            stored, seconds = render(film, self.films, self.engine, stop=lambda: self.wanted is not wanted or self.held())
         except Cut:
             return
         except Refused as refused:

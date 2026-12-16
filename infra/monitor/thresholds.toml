@@ -1,0 +1,75 @@
+# The levels of the resource monitor (AP-40), and the places it looks at. The one configuration file: monitor.py has
+# no level of its own. Starting values are the ticket's; a change names its reason in the run record that makes it.
+# Paths: `~` is the project user's home folder, `{uid}` its user number. Nothing here is a secret.
+
+# Every filesystem the project writes to, each with its own levels (decision condition 1). A filesystem that two
+# entries share is watched once, under the first.
+[filesystems.main]
+# The home folder: the checkouts, the show's results and films, and the container data of the user's own daemon.
+path = "~"
+warning_percent = 85
+critical_percent = 92
+critical_free_gb = 3        # less free than this is critical too; only on a filesystem large enough for it to mean something
+pace_hours = 6              # warning when the pace of the last six hours ...
+pace_horizon_hours = 24     # ... reaches the critical level within 24 hours
+holds = true                # critical here holds image builds, pulls and new films
+cleanup_margin_gb = 1       # the clean-up stops this far below the critical level
+
+[filesystems.scratch]
+# The agents' scratch space: about 2 GB, so only the percentages apply (no absolute free level).
+path = "/tmp"
+warning_percent = 85
+critical_percent = 92
+pace_hours = 6
+pace_horizon_hours = 24
+holds = false
+cleanup_margin_gb = 0.1
+
+[memory]
+warning_available_percent = 10   # below this ...
+readings = 5                     # ... in this many readings in a row (one a minute)
+
+[load]
+warning = 8                      # 15-minute load average above this
+
+[lab]
+warning_percent_of_core = 25     # the game's container, averaged over ten minutes while the agent rests (AP-22)
+window_minutes = 10
+
+[page]
+url = "http://127.0.0.1:8018/"
+timeout_seconds = 3
+failures = 2                     # failed checks in a row, with the show meant to be on, make it critical
+restart_grace_minutes = 3        # checks right after a restart are not counted
+second_failure_hours = 1         # a failure this soon after a restart goes to a person, not to a second restart
+
+[show]
+checkout = ""                    # empty: the checkout this monitor runs from (the show's own, AP-41)
+unit = "agent-percent-show"
+container = "agent-percent-lab"
+results = "services/runner/results"
+hold_marker = "services/runner/results/disk-hold"   # the interface for AP-22's film writer and AP-24's deploy
+films = "services/runner/results/films"             # AP-22: one folder per film; the lab keeps its own films and the monitor deletes none
+
+[parts]
+# Measured every 15 minutes with `du`, only these folders; nothing else is walked.
+interval_minutes = 15
+checkouts = ["~/work/agent-percent*"]
+
+[cleanup]
+# The user's own scratch root; candidates are the folders `scratch_depth` levels below it whose newest file is
+# older than `scratch_age_hours`. A root that others can write to is skipped whole.
+scratch_roots = ["/tmp/claude-{uid}"]
+scratch_depth = 2
+scratch_age_hours = 24
+build_cache_age = "24h"
+every_minutes = 15               # at most one clean-up round per filesystem in this time
+
+[history]
+cap_mb = 20                      # the whole state folder: readings, hourly averages, logs, outbox
+minute_hours = 48                # minute readings kept this long, then averaged by the hour
+log_mb = 1                       # each log rotates at this size, two old copies
+
+[push]
+base = "https://ntfy.sh"         # the topic is never here: one line in ~/.config/agent-percent-monitor/ntfy-topic
+tries = 3
