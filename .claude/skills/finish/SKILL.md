@@ -15,7 +15,11 @@ The plan names, for each Definition-of-Done item, the check that proves it befor
 or a run on the server after the merge can prove is moved word for word to a follow-up ticket before the build, and
 the plan is not approved while it holds such an item. Every figure the plan's pass rests on (a threshold, a time, a
 rate) is given with its present value, measured on the machine where the item is judged. A figure not measured is
-marked as an estimate, and the decider does not approve a plan whose pass rests on one.
+marked as an estimate, and the decider does not approve a plan whose pass rests on one. A plan that changes a running
+server is written for the agent's shell: every command stands alone, with values written as literals and nothing
+carried in variables; a step that can outlast the command timeout runs detached and writes its exit code to a file;
+processes are found by their pid file, never by `pgrep -f` or `pkill -f`; and each step that touches a checkout,
+service or folder other than the ticket's own is marked, so that whoever owns it can refuse before the decision.
 
 Runs after the build of `<KEY>` is committed on its branch with a build record. The session that built the ticket
 runs these steps but never writes a verdict, a test result, a compliance result or the retro itself.
@@ -73,7 +77,7 @@ included, reaches `main` through its own pull request first; never merge such a 
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
 
 When an agent returns, put the token count its task reports into `tokens_out` of its record as
-`total <n>` until the run-log tool (AP-3) does it.
+`total <n>`, and, when `model:` is empty, the model it ran on, until the run-log tool (AP-3) does it.
 
 If the named agent type is not available in the session, start a general-purpose agent with the model named in
 the agent's file and tell it to follow `.claude/agents/<name>.md`.
