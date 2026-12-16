@@ -302,6 +302,96 @@ class BoardTest(unittest.TestCase):
         self.commit()
         self.refused("tool.py changed after", "ready", "AP-1")
 
+    def merged_main(self, publish=True, change=None, close=True):
+        """A ticket whose checks passed at a commit, then an update from main: main gets a commit that changes tool.py
+        (and anything else `change` writes) and the ticket branch merges it. With `publish` the main commit is also the
+        ref origin/main, as after a fetch of a checked pull request."""
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.git("init", "-q", "-b", "main")
+        (self.root / "tool.py").write_text("old")
+        (self.root / "twin.txt").write_text("new")
+        (self.root / "gone.py").write_text("x")
+        (self.root / ".gitignore").write_text("kept.txt\n")
+        (self.root / "kept.txt").write_text("new")
+        self.commit()
+        self.git("add", "-f", "kept.txt")
+        self.git("commit", "-q", "-m", "kept")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "-b", "ticket")
+        self.reviewed("AP-1")
+        if close:
+            self.ok("move", "AP-1", "done")
+            self.commit()
+        self.git("checkout", "-q", "main")
+        (self.root / "tool.py").write_text("new")
+        for name, text in (change or {}).items():
+            (self.root / name).write_text(text)
+        self.commit()
+        if publish:
+            self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "ticket")
+        self.git("merge", "-q", "--no-edit", "main")
+
+    def test_ready_ignores_a_file_that_came_unchanged_from_main(self):
+        self.merged_main()
+        self.ok("ready", "AP-1")
+
+    def test_ready_still_refuses_what_main_does_not_hold(self):
+        def edited(name="tool.py", text="mine"):
+            (self.root / name).write_text(text)
+
+        def deleted():
+            self.git("rm", "-q", "tool.py")
+
+        def vanished():
+            (self.root / "gone.py").unlink()
+
+        def dod():
+            self.edit("done/001-AP-1.md", "it stops", "it slows down")
+
+        def executable():
+            (self.root / "tool.py").chmod(0o755)
+
+        def symlink():
+            (self.root / "tool.py").unlink()
+            (self.root / "tool.py").symlink_to("twin.txt")
+
+        def unindexed():
+            self.git("rm", "-q", "--cached", "kept.txt")
+
+        cases = [("a", edited, "AP-1: tool.py changed after"), ("b", lambda: edited("other.py", "again"), "AP-1: other.py changed after"),
+                 ("c", deleted, "AP-1: tool.py changed after"), ("d", vanished, "AP-1: gone.py changed after"),
+                 ("e", dod, "AP-1: the Definition of Done changed after"), ("f", executable, "AP-1: tool.py changed after"),
+                 ("g", symlink, "AP-1: tool.py changed after"), ("h", unindexed, "AP-1: kept.txt changed after")]
+        for case, change, reason in cases:
+            with self.subTest(case=case):
+                self.setUp()
+                self.merged_main(change={"other.py": "from main"} if case == "b" else None)
+                if case == "d":
+                    self.git("checkout", "-q", "ticket")
+                change()
+                self.commit()
+                self.refused(reason, "ready", "AP-1")
+
+    def test_ready_counts_every_change_without_a_checked_main(self):
+        for case in ("no ref", "no common commit", "a local main that no pull request checked"):
+            with self.subTest(case=case):
+                self.setUp()
+                self.merged_main(publish=case != "a local main that no pull request checked")
+                if case == "no ref":
+                    self.git("update-ref", "-d", "refs/remotes/origin/main")
+                if case == "no common commit":
+                    empty = self.git("hash-object", "-t", "tree", "-w", "/dev/null")
+                    self.git("update-ref", "refs/remotes/origin/main", self.git("commit-tree", empty, "-m", "x"))
+                if case.startswith("a local main"):
+                    self.git("update-ref", "refs/remotes/origin/main", "HEAD~1")
+                self.refused("AP-1: tool.py changed after", "ready", "AP-1")
+
+    def test_an_uncommitted_edit_is_not_ignored(self):
+        self.merged_main(close=False)
+        (self.root / "tool.py").write_text("mine")
+        self.refused("AP-1: tool.py changed after", "move", "AP-1", "done")
+
     def test_move_refuses_an_unknown_ticket(self):
         self.refused("no such ticket", "move", "AP-9", "todo")
 
