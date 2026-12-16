@@ -1,0 +1,15 @@
+#!/bin/sh
+# What the show's service says, for a person to read on a screen that may be on air (AP-43).
+#
+#   show-log [lines]        the service's state, then the last lines (20) of its journal
+#
+# The public name and the home folder are taken out: a line of the journal that holds the name is dropped (the show
+# prints its address when it starts), and the home folder reads `~`. The name is read as public-check reads it.
+set -u
+settings="${SHOW_ENV:-$HOME/show.env}"
+host=$(sed -n 's/^AGENT_PERCENT_HOST=//p' "$settings" 2>/dev/null | tail -n 1 | tr ',' '\n' | tr -d ' \t"'"'" | grep -m 1 .) || host=
+clean() {
+    if [ -n "$host" ]; then grep -vF -e "$host"; else cat; fi | sed "s#$HOME#~#g"
+}
+systemctl --user show --property=ActiveState,SubState,Result agent-percent-show 2>&1 | clean
+journalctl --user -u agent-percent-show --no-pager --lines="${1:-20}" 2>&1 | clean
