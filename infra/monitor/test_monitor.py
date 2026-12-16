@@ -864,5 +864,269 @@ class History(Case):
         self.assertLess((box.state / "monitor.log").stat().st_size, 100)
 
 
+WRONG = [[], {}, "x", 5, -1, None, True, ["a"], [["a", 1]], {"a": 1}, {"a": {"b": 1}}, float("nan"), 1e300, [1e300, 2]]
+
+
+class Robust(Case):
+    """Kind 1 of the round-1 test: any file the monitor reads back, valid but of the wrong shape, never stops it."""
+
+    def rich_state(self):
+        """A state that holds every part, as a round with an open disk alarm leaves it, plus the parts a quiet round lacks."""
+        box = self.box
+        box.set_main(99)
+        box.run()
+        state = box.state_json()
+        state.update({"pace": {"main": [[START, 5.0]]}, "lab_samples": [[START, 1]], "restarts": [START],
+                      "cleared": {"memory": START}, "pushes": [{"title": "t", "body": "b", "tries": 1}], "mem_low": 2,
+                      "page_failures": 1, "lab_cgroup": "/sys/fs/cgroup/fake", "lab_lookup": START, "costly": START,
+                      "thinned": START, "last_run": START, "counters": {"push_sent": 1}})
+        return state
+
+    def survives(self, text, expect_note=True):
+        box = self.box
+        box.state.mkdir(exist_ok=True)
+        (box.state / "state.json").write_text(text)
+        before = (box.state / "monitor.log").read_text() if (box.state / "monitor.log").exists() else ""
+        for _ in range(2):  # the round after the damaged one must be sound as well
+            box.run()
+            box.monitor().brief()
+        after = (box.state / "monitor.log").read_text()
+        if expect_note:
+            self.assertIn("the state file was damaged or of the wrong shape", after[len(before):])
+        self.assertIsInstance(box.state_json()["alarms"], dict)
+        return box.state_json()
+
+    def test_a_state_that_is_not_a_mapping_starts_from_empty(self):
+        for text in ("[]", "5", '"x"', "null", "true", '{"alarms": 5}', '{"alarms": []}', "{", "\x00\x01", "NaN",
+                     '{"alarms": {"disk:main": {"since": 1}}}', "[" * 100000):
+            with self.subTest(text=text[:30]):
+                self.survives(text)
+        self.survives("x" * 3_000_000)  # larger than a state file can be
+        self.survives(json.dumps({"pad": "x" * 3_000_000}))  # valid, and still not a state file
+
+    def test_every_part_of_the_state_of_the_wrong_shape_is_dropped_alone(self):
+        rich = self.rich_state()
+        self.box.probes.unit, self.box.probes.page_ok, self.box.probes.cgroup = "active", False, (10 ** 6, 10 ** 6)
+        for name in rich:
+            for wrong in WRONG:
+                with self.subTest(part=name, wrong=repr(wrong)[:20]):
+                    damaged = dict(rich, **{name: wrong})
+                    text = json.dumps(damaged).replace("1e+300", "1e300")
+                    self.survives(text, expect_note=False)
+
+    def test_a_damaged_part_leaves_the_sound_ones(self):
+        rich = self.rich_state()
+        damaged = dict(rich, pushes="x", lab_samples=[["a"]])
+        state = self.survives(json.dumps(damaged))
+        self.assertIn("disk:main", state["alarms"])
+        self.assertIn("main", state["clean"])
+        self.assertEqual(state["pushes"], [])
+
+    def test_a_bad_alarm_entry_is_skipped_and_a_good_one_kept(self):
+        rich = self.rich_state()
+        good = dict(rich["alarms"]["disk:main"])
+        damaged = dict(rich, alarms={"disk:main": good, "memory": {"kind": "memory", "since": START}, "load": 5})
+        box = self.box
+        (box.state / "state.json").write_text(json.dumps(damaged))
+        state = box.monitor().load_state()
+        self.assertEqual(list(state["alarms"]), ["disk:main"])
+        self.assertEqual(state["alarms"]["disk:main"]["since"], good["since"])
+        self.assertEqual(state["clean"], rich["clean"])
+        self.survives(json.dumps(damaged))
+
+    def test_lines_of_the_readings_that_are_not_readings_are_dropped_at_thinning(self):
+        box = self.box
+        box.state.mkdir()
+        old = START - 5 * DAY
+        good = [json.dumps({"t": old + 60 * i, "load15": 2.0}) for i in range(3)]
+        bad = ['{"t": "x", "load15": 1}', '{"t": null}', '{"t": [1]}', '{"t": NaN}', '{"t": 1e300}', "[1,2]", "5", "{",
+               '{"load15": 1}', '{"t": %s, "fs": 5, "load15": "x"}' % old, '{"t": %s, "fs": {"a": {"b": 1}}}' % old,
+               '{"t": %s, "a": ' % old + '{"a": ' * 1100 + "1" + "}" * 1100 + "}"]
+        (box.state / "readings.jsonl").write_bytes(("\n".join(good + bad) + "\n").encode() + b"\xff\xfe not utf8\n")
+        box.run()
+        hourly = [json.loads(line) for f in box.state.glob("hourly-*.jsonl") for line in f.read_text().splitlines()]
+        self.assertEqual(sum(h["n"] for h in hourly), 5)  # the three and the two with a good time but odd values; not the too deep one
+        self.assertIn("unreadable line(s) dropped", (box.state / "monitor.log").read_text())
+        box.run()  # and the round after is as sound
+
+    def test_an_hourly_file_that_cannot_be_written_does_not_keep_the_old_readings(self):
+        box = self.box
+        box.state.mkdir()
+        old = START - 5 * DAY
+        (box.state / "readings.jsonl").write_text("".join(json.dumps({"t": old + 60 * i, "load15": 2.0}) + "\n" for i in range(3)))
+        (box.state / f"hourly-{monitor.utc(int(old // 3600) * 3600).strftime('%Y-%m')}.jsonl").mkdir()
+        box.run()
+        self.assertNotIn(str(int(old)), (box.state / "readings.jsonl").read_text())
+        self.assertIn("unreadable line(s) dropped", (box.state / "monitor.log").read_text())
+
+    def test_a_readings_file_that_cannot_be_written_does_not_stop_the_round(self):
+        box = self.box
+        box.state.mkdir()
+        (box.state / "readings.jsonl").mkdir()
+        box.run()
+        self.assertTrue((box.state / "state.json").exists())
+        self.assertIn("the history could not be written", (box.state / "monitor.log").read_text())
+
+    def test_an_outbox_that_is_a_file_does_not_stop_the_round(self):
+        box = self.box
+        box.state.mkdir()
+        (box.state / "outbox").write_text("not a folder")
+        box.probes.disks[box.home] = [38 * GB, 1 * GB]  # critical with nothing of ours to free: a person is asked
+        box.run()
+        self.assertIn("disk:main", box.state_json()["alarms"])
+        self.assertIn("a request text could not be written", (box.state / "monitor.log").read_text())
+
+    def test_odd_files_in_the_outbox_and_the_requests_do_not_stop_filing(self):
+        box = self.box
+        box.set_main(99)
+        box.run()
+        outbox = box.state / "outbox"
+        (outbox / "x.md").mkdir()
+        (outbox / "bad.md").write_bytes(b"\xff\xfe\x00 not utf8")
+        (box.checkout / "admin" / "requests" / "2026-01-01-server-bad.md").write_bytes(b"\xff\xfe status: open")
+        (box.checkout / "admin" / "requests" / "2026-01-01-server-x.md").mkdir()
+        self.assertEqual(box.monitor().file_requests(str(box.checkout)), 0)
+        self.assertIn("outbox", box.monitor().brief())
+        (outbox / "bad.md").unlink(missing_ok=True)
+        (outbox / "x.md").rmdir()
+        self.assertEqual(box.monitor().file_requests(str(box.checkout)), 0)
+
+    def test_a_topic_file_of_bytes_means_push_off(self):
+        box = self.box
+        box.topic.write_bytes(b"\xff\xfe\x80")
+        os.chmod(box.topic, 0o600)
+        self.assertIsNone(box.monitor().topic())
+        box.set_main(99)
+        box.run()
+
+    def test_a_configuration_of_the_wrong_shape_is_named_without_its_path(self):
+        base = (HERE / "thresholds.toml").read_text()
+        for old, new in (("warning = 8", 'warning = "eight"'), ("[load]\n", "[loadx]\n"), ("tries = 3", "tries = []"),
+                         ("holds = true", "holds = 1\nwarning_percent = 'x'"), ("[filesystems.main]", "[filesystems.Main]"),
+                         ("critical_free_gb = 3 ", "critical_free_gb = 'a' "), ("url = ", "x = ")):
+            text = base.replace(old, new, 1)
+            self.assertNotEqual(text, base, old)
+            path = Path(self.folder.name, "bad.toml")
+            path.write_text(text)
+            with self.subTest(change=old):
+                with self.assertRaises(ValueError) as caught:
+                    monitor.load_config(path)
+                self.assertNotIn(self.folder.name, str(caught.exception))
+        path.write_text(base)
+        self.assertEqual(monitor.load_config(path)["load"]["warning"], 8)
+        path.write_text(base.replace("warning = 8", 'warning = "eight"'))
+        with mock.patch.object(monitor, "CONFIG", path), mock.patch.dict(os.environ, {"AGENT_PERCENT_MONITOR_STATE": self.folder.name}):
+            with mock.patch.object(monitor.sys, "stdout", io.StringIO()) as out:
+                self.assertEqual(monitor.main(["brief"]), 0)  # the session hook is never in the way
+            self.assertEqual(out.getvalue(), "")
+
+
+class Limits(Case):
+    """Kind 2 of the round-1 test: the promised limits hold against abnormal input."""
+
+    def readings(self, count, t0, pad=200):
+        return "".join(json.dumps({"t": t0 + i, "load15": 1.0, "pad": "x" * pad}) + "\n" for i in range(count))
+
+    def total(self):
+        return sum(p.stat().st_size for p in self.box.state.rglob("*") if p.is_file())
+
+    def test_recent_minute_readings_beyond_the_cap_are_trimmed_oldest_first(self):
+        box = self.box
+        box.state.mkdir()
+        count = 150_000  # about 30 MB, all within the 48 hours: nothing is old enough to average
+        (box.state / "readings.jsonl").write_text(self.readings(count, int(START) - count))
+        box.run()
+        self.assertLess(self.total(), 20 * 10 ** 6)
+        kept = (box.state / "readings.jsonl").read_text().splitlines()
+        self.assertEqual(json.loads(kept[-2])["t"], int(START) - 1)
+        self.assertGreater(json.loads(kept[0])["t"], int(START) - count)
+
+    def test_a_readings_file_far_beyond_the_cap_is_read_by_its_tail_only(self):
+        box = self.box
+        box.config["history"]["cap_mb"] = 1
+        box.state.mkdir()
+        (box.state / "readings.jsonl").write_text(self.readings(25_000, int(START) - 25_000))  # about 5 MB
+        box.run()
+        self.assertLess(self.total(), 10 ** 6)
+        self.assertLess((box.state / "readings.jsonl").stat().st_size, 600_000)
+
+    def test_leftovers_and_a_huge_current_log_are_removed_last(self):
+        box = self.box
+        box.state.mkdir()
+        (box.state / "left-over.tmp").write_text("y" * 25_000_000)
+        box.run()
+        self.assertFalse((box.state / "left-over.tmp").exists())
+        (box.state / "alarms.log").write_text("z" * 30_000_000)
+        box.probes.t += 3700  # the next thinning
+        box.run()
+        self.assertLess(self.total(), 20 * 10 ** 6)
+
+    def test_a_request_text_stops_growing(self):
+        box = self.box
+        box.set_main(99)
+        box.run()
+        text = box.state / "outbox" / "disk-main.md"
+        text.write_text(text.read_text() + "x" * 30_000)
+        before = text.stat().st_size
+        box.set_main(50)
+        box.run()
+        box.set_main(99)
+        box.run()
+        self.assertEqual(text.stat().st_size, before)
+
+    def test_a_round_started_during_a_round_skips_and_the_push_goes_once(self):
+        stand_in = _StandIn()
+        self.addCleanup(stand_in.close)
+        box = self.box
+        box.config["push"]["base"] = stand_in.url
+        box.topic.write_text("ap40-test-topic\n")
+        os.chmod(box.topic, 0o600)
+        box.probes.load = 20.0
+        box.config["load"]["warning"] = 1
+        outputs = []
+
+        class Overlap(Fake):
+            nesting = False
+
+            def load15(inner):
+                for _ in range(0 if inner.nesting else 4):
+                    inner.nesting = True
+                    out = io.StringIO()
+                    nested = monitor.Monitor(box.config, box.state, inner, topic_file=box.topic, out=out)
+                    nested.run()
+                    outputs.append(out.getvalue())
+                    inner.nesting = False
+                return Fake.load15(inner)
+
+        overlap = Overlap(box)
+        overlap.__dict__.update({k: v for k, v in box.probes.__dict__.items() if k != "box"})
+        box.probes = overlap
+        for _ in range(6):
+            box.run()
+        self.assertTrue(all("skipped: another round is still running" in o for o in outputs), outputs[:2])
+        self.assertEqual(len(stand_in.received), 1)
+        log = (box.state / "alarms.log").read_text()
+        self.assertEqual(log.count('"event": "opened"'), 1)
+
+    def test_a_round_after_a_skipped_one_runs(self):
+        box = self.box
+        box.state.mkdir()
+        import fcntl
+        with open(box.state / "lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIsNone(box.monitor().run())
+            self.assertIn("skipped", box.out.getvalue())
+            self.assertFalse((box.state / "state.json").exists())
+        self.assertIsNotNone(box.monitor().run())
+        self.assertTrue((box.state / "state.json").exists())
+
+    def test_every_command_of_a_round_ends_before_the_unit_does(self):
+        unit = int(re.search(r"(?m)^TimeoutStartSec=(\d+)$", (HERE / "agent-percent-monitor.service").read_text())[1])
+        source = (HERE / "monitor.py").read_text()
+        longest = max([int(n) for n in re.findall(r"timeout=(\d+)", source)] + [monitor.PRUNE_SECONDS, monitor.PROBE_SECONDS])
+        self.assertLessEqual(2 * longest, unit)  # two of the slowest commands, and the rest of the round, fit
+        self.assertNotRegex(source, r"timeout=(?!\d{1,3}\b)\d+")
+
+
 if __name__ == "__main__":
     unittest.main()

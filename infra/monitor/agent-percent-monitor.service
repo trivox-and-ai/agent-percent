@@ -8,4 +8,6 @@ Type=oneshot
 ExecStart=/usr/bin/python3 @CHECKOUT@/infra/monitor/monitor.py run
 Nice=10
 IOSchedulingClass=idle
+# Every command of a round is bounded by 120 s (PRUNE_SECONDS and PROBE_SECONDS in monitor.py); a test keeps this
+# time at least twice that. A round that is still running when the next minute comes makes that one skip (a lock).
 TimeoutStartSec=300

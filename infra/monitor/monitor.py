@@ -14,6 +14,7 @@ push, brief, log) is built from fixed words, a kind, a level, a number and a tim
 ever copied into one. The levels are in thresholds.toml; docs/monitoring.md describes the whole.
 """
 import argparse
+import fcntl
 import glob
 import http.client
 import json
@@ -47,6 +48,10 @@ MEANT_ON = {"active", "failed", "activating", "reloading", "deactivating"}
 LABEL = re.compile(r"[a-z][a-z0-9]{0,15}")
 TOPIC_FORM = re.compile(r"[A-Za-z0-9_-]{1,64}")
 SIZE = re.compile(r"([\d.]+)\s*([kKMGTP]?)(i?)B")
+PRUNE_SECONDS = 120  # one prune of the container daemon; two of them and the other probes stay inside the unit's TimeoutStartSec
+PROBE_SECONDS = 120  # the longest any other command may take
+STATE_MAX_BYTES = 2 * 10 ** 6  # a state file larger than this is not ours
+REQUEST_MAX_BYTES = 20_000  # a request text stops growing here: no more "seen again" lines
 
 
 def utc(seconds):
@@ -111,13 +116,129 @@ def size_of(text):
     return int(float(found[1]) * ((1024 if found[3] else 1000) ** power))
 
 
+def number(value):
+    """A finite number that is not a flag."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and abs(value) < 1e15
+
+
+def moment(value):
+    """A time the calendar can show."""
+    return number(value) and 0 <= value < 4e9
+
+
+CONFIG_SHAPE = {
+    "memory": {"warning_available_percent": number, "readings": number},
+    "load": {"warning": number},
+    "lab": {"warning_percent_of_core": number, "window_minutes": number},
+    "page": {"url": str, "timeout_seconds": number, "failures": number, "restart_grace_minutes": number,
+             "second_failure_hours": number},
+    "show": {"checkout": str, "unit": str, "container": str, "results": str, "hold_marker": str, "films": str},
+    "parts": {"interval_minutes": number, "checkouts": list},
+    "cleanup": {"scratch_roots": list, "scratch_depth": number, "scratch_age_hours": number, "build_cache_age": str,
+                "every_minutes": number},
+    "history": {"cap_mb": number, "minute_hours": number, "log_mb": number},
+    "push": {"base": str, "tries": number},
+}
+FILESYSTEM_SHAPE = {"path": str, "warning_percent": number, "critical_percent": number, "pace_hours": number,
+                    "pace_horizon_hours": number, "cleanup_margin_gb": number}
+
+
 def load_config(path=CONFIG):
+    """The levels file; a section or value of the wrong shape is named by section, never by path."""
     with open(path, "rb") as file:
         config = tomllib.load(file)
-    for label in config["filesystems"]:
+    for section, shape in CONFIG_SHAPE.items():
+        found = config.get(section)
+        if not isinstance(found, dict):
+            raise ValueError(f"the configuration has no section {section}")
+        for name, kind in shape.items():
+            ok = kind(found.get(name)) if kind is number else isinstance(found.get(name), kind)
+            if not ok:
+                raise ValueError(f"the configuration has a missing or wrong value in {section}")
+    filesystems = config.get("filesystems")
+    if not isinstance(filesystems, dict) or not filesystems:
+        raise ValueError("the configuration has no filesystems")
+    for label, settings in filesystems.items():
         if not LABEL.fullmatch(label):
             raise ValueError("a filesystem label must be a short lower-case word")
+        if not isinstance(settings, dict) or not all(
+                number(settings.get(name)) if kind is number else isinstance(settings.get(name), kind)
+                for name, kind in FILESYSTEM_SHAPE.items()) \
+                or not all(number(settings[name]) for name in ("critical_free_gb",) if name in settings):
+            raise ValueError("the configuration has a missing or wrong value in a filesystem")
     return config
+
+
+def clean_state(raw):
+    """(state, dropped): the state a file holds, each part checked for its shape. A part of the wrong shape is
+    dropped on its own, and the rest of the state stays; a file that is not a mapping at all gives an empty state."""
+    state, dropped = {}, 0
+    if not isinstance(raw, dict):
+        return state, 1
+
+    bad = object()
+
+    def keep(name, clean, value):
+        """`clean` gives the sound form of a value, or `bad`."""
+        nonlocal dropped
+        if name in raw:
+            result = clean(value)
+            if result is bad:
+                dropped += 1
+            else:
+                state[name] = result
+
+    def whole(ok):
+        return lambda value: value if ok(value) else bad
+
+    def mapping(inner, limit=50):
+        """A mapping keeps its sound entries; one that is not a mapping is dropped whole."""
+        def clean(value):
+            nonlocal dropped
+            if not isinstance(value, dict):
+                return bad
+            result = {k: v for k, v in value.items() if isinstance(k, str) and len(k) <= 64 and inner(k, v)}
+            if len(result) > limit:
+                return bad
+            dropped += len(value) - len(result)
+            return result
+        return clean
+
+    def pairs(limit):
+        return lambda value: isinstance(value, list) and len(value) <= limit and all(
+            isinstance(p, list) and len(p) == 2 and all(number(x) for x in p) for p in value)
+
+    def alarm(key, value):
+        if not (isinstance(value, dict) and value.get("kind") in KINDS and value.get("level") in ("warning", "critical")
+                and moment(value.get("since")) and number(value.get("value")) and number(value.get("threshold"))
+                and isinstance(value.get("action"), str)):
+            return False
+        for name, ok in (("fs", lambda v: isinstance(v, str) and len(v) <= 16), ("held", lambda v: isinstance(v, bool)),
+                         ("human", lambda v: isinstance(v, bool)), ("pace", lambda v: isinstance(v, bool)),
+                         ("seen_again", lambda v: isinstance(v, bool)), ("freed", number), ("restarted", moment)):
+            if name in value and not ok(value[name]):
+                del value[name]
+        return True
+
+    def push(item):
+        return isinstance(item, dict) and isinstance(item.get("title"), str) and isinstance(item.get("body"), str) \
+            and isinstance(item.get("tries"), int) and not isinstance(item["tries"], bool) and 0 <= item["tries"] < 100
+
+    keep("alarms", mapping(alarm), raw.get("alarms"))
+    keep("pace", mapping(lambda k, v: pairs(500)(v)), raw.get("pace"))
+    keep("clean", mapping(lambda k, v: isinstance(v, dict) and moment(v.get("at")) and number(v.get("freed", 0))),
+         raw.get("clean"))
+    keep("pushes", whole(lambda v: isinstance(v, list) and len(v) <= 50 and all(push(i) for i in v)), raw.get("pushes"))
+    keep("counters", mapping(lambda k, v: number(v), 200), raw.get("counters"))
+    keep("lab_samples", whole(pairs(200)), raw.get("lab_samples"))
+    keep("restarts", whole(lambda v: isinstance(v, list) and len(v) <= 20 and all(moment(t) for t in v)), raw.get("restarts"))
+    keep("cleared", mapping(lambda k, v: moment(v)), raw.get("cleared"))
+    for name in ("hold", "thinned", "costly", "last_run", "lab_lookup"):
+        keep(name, whole(moment), raw.get(name))
+    for name in ("mem_low", "page_failures"):
+        keep(name, whole(lambda v: number(v) and v >= 0), raw.get(name))
+    keep("lab_cgroup", whole(lambda v: v is None or (isinstance(v, str) and len(v) <= 200)), raw.get("lab_cgroup"))
+    return state, dropped
 
 
 class Probes:
@@ -168,7 +289,7 @@ class Probes:
             return False
         return stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
 
-    def docker(self, args, timeout=120):
+    def docker(self, args, timeout=PROBE_SECONDS):
         """(exit code, output) of the container tool, always on the user's own daemon."""
         env = dict(os.environ, DOCKER_HOST=f"unix://{self.socket()}")
         done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, env=env)
@@ -204,7 +325,7 @@ class Probes:
 
     def du(self, path):
         done = subprocess.run(["du", "-s", "-B1", "--one-file-system", str(path)], capture_output=True, text=True,
-                              timeout=600)
+                              timeout=PROBE_SECONDS)
         words = done.stdout.split()
         return int(words[0]) if words and words[0].isdigit() else None
 
@@ -255,11 +376,20 @@ class Monitor:
             self.log("monitor.log", f"probe failed: {name}")
             return None
 
-    def load_state(self):
+    def load_state(self, report=False):
+        """The state, each part checked for its shape; a damaged file or part starts from empty, and `run` says so."""
+        path = self.folder / "state.json"
         try:
-            state = json.loads((self.folder / "state.json").read_text())
-        except (OSError, ValueError):
-            state = {}
+            if path.stat().st_size > STATE_MAX_BYTES:
+                raise ValueError("too large")
+            raw = json.loads(path.read_text())
+            state, dropped = clean_state(raw)
+        except FileNotFoundError:
+            state, dropped = {}, 0
+        except (OSError, ValueError, RecursionError):
+            state, dropped = {}, 1
+        if dropped and report:
+            self.log("monitor.log", "the state file was damaged or of the wrong shape; the damaged part starts from empty")
         for key, empty in (("alarms", {}), ("pace", {}), ("clean", {}), ("pushes", []), ("counters", {}),
                            ("lab_samples", []), ("restarts", []), ("cleared", {})):
             state.setdefault(key, empty)
@@ -280,7 +410,7 @@ class Monitor:
             if info.st_uid != os.getuid() or info.st_mode & 0o022:
                 return None
             topic = self.topic_file.read_text().strip()
-        except OSError:
+        except (OSError, ValueError):
             return None
         return topic if TOPIC_FORM.fullmatch(topic) else None
 
@@ -587,7 +717,7 @@ class Monitor:
             report["skipped"] += 1
             return
         start = self.free_on(dev)
-        code, out = self.probes.docker(args, timeout=600)
+        code, out = self.probes.docker(args, timeout=PRUNE_SECONDS)
         if code == 0:
             self.tally(report, kind, sum(1 for line in out.splitlines() if counted(line)), self.free_on(dev) - start)
 
@@ -710,7 +840,10 @@ class Monitor:
                 if event != "lowered":
                     push(finding["kind"], level, alarm["value"], now if event == "raised" else alarm["since"])
             if alarm.get("human"):
-                self.outbox(key, alarm, state, now, reopened=event == "opened")
+                try:
+                    self.outbox(key, alarm, state, now, reopened=event == "opened")
+                except OSError:
+                    self.log("monitor.log", "a request text could not be written", now)
 
     def action(self, alarm):
         """What the project does about an alarm, in fixed words and numbers."""
@@ -754,7 +887,7 @@ class Monitor:
         waiting, filed = self.folder / "outbox" / f"{name}.md", self.folder / "filed" / f"{name}.md"
         existing = waiting if waiting.exists() else filed if filed.exists() else None
         if existing:
-            if reopened:
+            if reopened and existing.stat().st_size < REQUEST_MAX_BYTES:
                 with open(existing, "a", encoding="utf-8") as file:
                     file.write(f"- seen again: {utc(now).strftime('%Y-%m-%d %H:%M')} UTC\n")
                 alarm["seen_again"] = existing == filed
@@ -815,13 +948,13 @@ class Monitor:
             if not self.open_request(target, old.stem) and old.stem not in open_alarms:  # occurrence is filed again
                 old.unlink()
         scan, written = check_private.Scan(), 0
-        for text in sorted((self.folder / "outbox").glob("*.md")):
+        for text in sorted(p for p in (self.folder / "outbox").glob("*.md") if p.is_file()):
             key = text.stem
             if self.open_request(target, key):
                 text.replace(filed / text.name)
                 print(f"{key}: a request is already open", file=self.out)
                 continue
-            content = text.read_text()
+            content = text.read_text(errors="replace")
             if scan.found(content):
                 print(f"{key}: refused, the text holds something private; it stays in the outbox", file=self.out)
                 continue
@@ -837,8 +970,8 @@ class Monitor:
         return 0
 
     def open_request(self, target, key):
-        return any(re.search(r"^status: open\b", path.read_text(), re.M)
-                   for path in target.glob(f"*-server-{key}.md"))
+        return any(re.search(r"^status: open\b", path.read_text(errors="replace"), re.M)
+                   for path in target.glob(f"*-server-{key}.md") if path.is_file())
 
     # ----- pushes
 
@@ -886,56 +1019,124 @@ class Monitor:
     # ----- history
 
     def history(self, reading, state, now):
-        with open(self.folder / "readings.jsonl", "a", encoding="utf-8") as file:
-            file.write(json.dumps(reading, separators=(",", ":")) + "\n")
-        size = (self.folder / "readings.jsonl").stat().st_size
-        if now - state.get("thinned", 0) >= 3600 or size > 4 * 10 ** 6:
-            self.thin(now)
-            state["thinned"] = now
+        try:
+            with open(self.folder / "readings.jsonl", "a", encoding="utf-8") as file:
+                file.write(json.dumps(reading, separators=(",", ":")) + "\n")
+            size = (self.folder / "readings.jsonl").stat().st_size
+            limit = self.config["history"]["cap_mb"] * 10 ** 6
+            if now - state.get("thinned", 0) >= 3600 or size > min(4 * 10 ** 6, limit // 4):
+                self.thin(now)
+                state["thinned"] = now
+        except Exception:  # the history is never worth a stopped round
+            self.log("monitor.log", "the history could not be written or thinned", now)
 
     def thin(self, now):
-        """Minute readings older than the limit become hourly averages, then the folder is kept under its cap."""
+        """Minute readings older than the limit become hourly averages, then the folder is kept under its cap.
+        A line that is not a reading with a time is dropped."""
         path = self.folder / "readings.jsonl"
-        keep, hours = [], {}
+        keep, hours, dropped = [], {}, 0
         limit = now - self.config["history"]["minute_hours"] * 3600
-        with open(path, encoding="utf-8") as file:
-            for line in file:
+        room = self.config["history"]["cap_mb"] * 10 ** 6
+        with open(path, "rb") as file:
+            size = file.seek(0, 2)
+            if size > 2 * room:  # abnormal: keep the newest part only, never read all of it
+                file.seek(size - room // 2)
+                file.readline()
+            else:
+                file.seek(0)
+            lines = [raw.decode("utf-8", "replace") for raw in file]
+        for line in lines:
+            try:
+                reading = json.loads(line)
+                if not isinstance(reading, dict) or not moment(reading.get("t")):
+                    raise ValueError("not a reading")
+            except (ValueError, RecursionError):
+                dropped += 1
+                continue
+            if reading["t"] >= limit:
+                keep.append(line if line.endswith("\n") else line + "\n")
+            else:
                 try:
-                    reading = json.loads(line)
-                except ValueError:
+                    mean([reading])  # a reading too deep or odd to average is dropped on its own
+                except (RecursionError, ValueError, TypeError):
+                    dropped += 1
                     continue
-                if reading.get("t", 0) >= limit:
-                    keep.append(line)
-                else:
-                    hours.setdefault(int(reading["t"] // 3600) * 3600, []).append(reading)
+                hours.setdefault(int(reading["t"] // 3600) * 3600, []).append(reading)
         for hour, readings in sorted(hours.items()):
-            average = {"hour": iso(hour), "t": hour, "n": len(readings), **mean(readings)}
-            average.pop("probes", None)
-            with open(self.folder / f"hourly-{utc(hour).strftime('%Y-%m')}.jsonl", "a", encoding="utf-8") as file:
-                file.write(json.dumps(average, separators=(",", ":")) + "\n")
+            try:
+                average = {"hour": iso(hour), "t": hour, "n": len(readings), **mean(readings)}
+                average.pop("probes", None)
+                with open(self.folder / f"hourly-{utc(hour).strftime('%Y-%m')}.jsonl", "a", encoding="utf-8") as file:
+                    file.write(json.dumps(average, separators=(",", ":")) + "\n")
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                dropped += len(readings)
+        if dropped:
+            self.log("monitor.log", f"history: {dropped} unreadable line(s) dropped", now)
         temporary = path.with_suffix(".tmp")
         temporary.write_text("".join(keep))
         temporary.replace(path)
         self.cap()
 
+    def used(self):
+        total = 0
+        for p in self.folder.rglob("*"):
+            try:
+                total += p.stat().st_size if p.is_file() else 0
+            except OSError:
+                pass
+        return total
+
     def cap(self):
+        """The folder stays under its cap: leftovers, hourly files and old log copies first, then the oldest minute
+        readings, and only at the very end the current logs."""
         limit = self.config["history"]["cap_mb"] * 10 ** 6
-        files = [p for p in self.folder.rglob("*") if p.is_file()]
-        total = sum(p.stat().st_size for p in files)
-        victims = sorted(self.folder.glob("hourly-*.jsonl")) + sorted(self.folder.glob("*.log.2")) \
-            + sorted(self.folder.glob("*.log.1"))
+        victims = sorted(self.folder.glob("*.tmp")) + sorted(self.folder.glob("hourly-*.jsonl")) \
+            + sorted(self.folder.glob("*.log.2")) + sorted(self.folder.glob("*.log.1"))
+        total = self.used()
         while total > limit and victims:
             victim = victims.pop(0)
-            total -= victim.stat().st_size
-            victim.unlink()
+            try:
+                total -= victim.stat().st_size
+                victim.unlink()
+            except OSError:
+                pass
+        if total > limit:
+            self.trim_readings(total - limit + limit // 10)
+        if self.used() > limit:
+            for log in sorted(self.folder.glob("*.log")):
+                log.unlink(missing_ok=True)
+
+    def trim_readings(self, excess):
+        """Drop the oldest minute readings (the first lines) until `excess` bytes are gone."""
+        path = self.folder / "readings.jsonl"
+        gone, kept = 0, []
+        with open(path, "rb") as file:
+            for line in file:
+                if gone < excess:
+                    gone += len(line)
+                else:
+                    kept.append(line)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_bytes(b"".join(kept))
+        temporary.replace(path)
 
     # ----- the commands
 
     def run(self):
+        """One round, alone: a second round started while one runs says so and leaves."""
+        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(self.folder / "lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                print("skipped: another round is still running", file=self.out)
+                return None
+            return self.round()
+
+    def round(self):
         now = self.probes.now()
         daemon = self.probes.daemon_cpu()
-        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        state = self.load_state()
+        state = self.load_state(report=True)
         costly = now - state.get("costly", 0) >= self.config["parts"]["interval_minutes"] * 60 - 30
         if costly:
             state["costly"] = now
@@ -969,7 +1170,7 @@ class Monitor:
         now = self.probes.now()
         state = self.load_state()
         lines = []
-        waiting = sorted((self.folder / "outbox").glob("*.md"))
+        waiting = sorted(p for p in (self.folder / "outbox").glob("*.md") if p.is_file())
         if waiting:
             lines.append(f"- {len(waiting)} request text(s) for a person wait in the outbox: run "
                          "`python3 infra/monitor/monitor.py file-requests <checkout>` and commit them on a branch")

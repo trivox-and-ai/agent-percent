@@ -83,6 +83,9 @@ number and a time.
 ## What it keeps
 
 A state folder outside every checkout (the user's state folder), capped at 20 MB: minute readings for two days, then
-hourly averages, one file a month, the oldest removed first; its own logs rotate at 1 MB with two old copies. The hold
+hourly averages, one file a month, the oldest removed first; its own logs rotate at 1 MB with two old copies. The cap holds against odd input as well: if the minute readings alone are past it, the oldest of them go first. A file of
+the folder that holds something of the wrong shape (a damaged state, a line that is no reading) is not allowed to stop
+the monitor: the damaged part starts from empty and the log says so in plain words. One round runs at a time (a second
+one says it skipped and ends), and no single command of a round may outlast the unit's five minutes. The hold
 marker is also written in the show's results folder, which Git ignores; it is the interface for AP-22's film writer
 and AP-24's deploy.
