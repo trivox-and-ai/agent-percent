@@ -88,6 +88,9 @@ included, reaches `main` through its own pull request first; never merge such a 
    branch from `main` needs no new round when only files equal to `main` changed; `ready` decides, and any other change
    needs a new round.
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
+8. **Next ticket.** Before picking one, start the `pm` agent on a clone of `main` to re-prioritise the board
+   (`docs/workflow.md`, "Choosing the next ticket"); give it a record path outside the clone and copy the record to `runs/<KEY>/NN-pm.md` of the ticket it names. Take
+   that ticket, or the next unblocked one in its rank.
 
 When an agent returns, put the token count its task reports into `tokens_out` of its record as
 `total <n>`, and the model it ran on into `model`, until the run-log tool (AP-3) does it. `board.py ready` and

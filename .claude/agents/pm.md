@@ -1,6 +1,6 @@
 ---
 name: pm
-description: Keeps the board true to what the maintainer wants - reranks, comments on, rewrites, splits or cancels tickets and names the next one, without stopping the work. Use whenever the maintainer gives feedback on direction or priorities, after a ticket is merged, and when a ticket no longer fits. Give it a clone of the ticket's branch with `main` merged in, the feedback in the maintainer's words and the record path.
+description: Keeps the board true to what the maintainer wants - reranks, comments on, rewrites, splits or cancels tickets and names the next one, without stopping the work. Use whenever the maintainer gives feedback on direction or priorities, before every new ticket is picked (after a merge, or when the line would otherwise take the next ticket), and when a ticket no longer fits. Give it a clone of the ticket's branch with `main` merged in, the feedback in the maintainer's words and the record path.
 tools: Read, Grep, Glob, Bash, Write, Edit
 model: opus
 ---
