@@ -69,7 +69,9 @@ included, reaches `main` through its own pull request first; never merge such a 
 6. **Merge without asking**, when `python3 tools/board.py ready <KEY>` agrees, the pushed commit is the one it names
    and CI is green on it: `gh pr merge <number> --merge --delete-branch --match-head-commit <hash>
    --author-email <the address from git config user.email>`; without the address GitHub publishes the account's own.
-   Never use `--admin`. A change that needs the maintainer (`RULES.md` §4) is brought to them instead.
+   Never use `--admin`. A change that needs the maintainer (`RULES.md` §4) is brought to them instead. An update of the
+   branch from `main` needs no new round when only files equal to `main` changed; `ready` decides, and any other change
+   needs a new round.
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
 
 When an agent returns, put the token count its task reports into `tokens_out` of its record as
