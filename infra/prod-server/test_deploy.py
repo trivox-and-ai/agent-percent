@@ -507,6 +507,30 @@ class TheDeploy(unittest.TestCase):
         self.assertIn(["restart", f"{TEST_UNITS}-show.service"], [c[:2] for c in world.restarts()])
         self.assertEqual(world.records()[-1]["group"], "show")
 
+    def test_the_cutover_stops_the_page_the_show_started_itself_and_nothing_else(self):
+        world = World(self)
+        world.lab_running()
+        world.set_how(inactive=[f"{TEST_UNITS}-page.service"])
+        live = world.root / "fake-live"
+        (live / "live").mkdir(parents=True)
+        (live / "live" / "serve.py").write_text("import time\ntime.sleep(60)\n")
+        (live / "other.py").write_text("import time\ntime.sleep(60)\n")
+        page = subprocess.Popen([sys.executable, str(live / "live" / "serve.py")])
+        other = subprocess.Popen([sys.executable, str(live / "other.py")])
+        for process in (page, other):
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+        results = world.checkout / "services" / "runner" / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        (results / "page.pid").write_text(f"{page.pid}\n")
+        world.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        self.assertIsNotNone(page.poll(), "the old page was stopped by the deploy")
+        (results / "page.pid").write_text(f"{other.pid}\n")
+        world.commit("runner again", {"services/runner/x.py": "y\n"}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        self.assertIsNone(other.poll(), "a process that is not the page is never signalled")
+
     def test_a_rename_counts_on_both_sides(self):
         world = World(self)
         world.lab_running()

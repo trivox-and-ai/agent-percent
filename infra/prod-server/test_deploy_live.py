@@ -334,12 +334,12 @@ class Suite:
 
     def show_deploy(self):
         say("## 5. The cutover: the first change of the runner moves the page out of the show into its own unit and "
-            "socket; the old page goes with the show's restart, so this one deploy may have a gap (README)")
+            "socket; the stand-in answers from the old page's stop until the new page is back (condition 1)")
         target = self.commit("Merge pull request #1 from t24/agent/AP-24-show", {"services/runner/t24-note.txt": "a note\n"})
         fast, record = self.deploy_unit("show")
         check("deployed", record["result"] == "deployed" and record["target"] == target and self.head() == target)
-        say(f"the cutover's longest run of failed samples at 50 ms: {fast.longest_gap()} (allowed: the old page leaves "
-            "with the show's restart)")
+        check("the stand-in answered during the restart", "updating" in {k for _, k in fast.samples})
+        check("at most one failed sample in a row at each switch", fast.longest_gap() <= 1, fast.longest_gap())
         check("the page now runs in its own unit, on the held port",
               systemctl("is-active", f"{P}-page").stdout.strip() == "active"
               and systemctl("is-active", f"{P}-page.socket").stdout.strip() == "active")

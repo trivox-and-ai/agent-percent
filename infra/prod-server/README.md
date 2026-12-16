@@ -151,9 +151,9 @@ the steps of AP-23's setup script to take over. On this server, in this order:
     loginctl show-user "$(id -u)" --property=Linger              # Linger=yes: the timers survive a restart
 
 The page moves into its own unit at the first restart of the show after that: the next *show* deploy, or the monitor's
-remedy. Until then a change of the page alone restarts the show too, since the page still runs inside it. That first
-restart is the last with a gap: the old page holds the port until the show stops it, so the stand-in cannot take it,
-and the page answers again once the show has started (as every restart of the show did before AP-24).
+remedy. Until then a change of the page alone restarts the show too, since the page still runs inside it. In that first
+restart the deploy stops the old page itself (the process named in `results/page.pid`, only if its command line is the
+page's) just before the stand-in takes the port, so the stand-in answers through the show's restart as in every later one.
 
 Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its own `show.env`, and `SHOW_ENV`,
 `DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and
