@@ -1,7 +1,8 @@
 # `infra/monitor/` — the resource monitor (AP-40)
 
 What it does and why: `docs/monitoring.md`. Levels: `thresholds.toml`. Tests: `python3 infra/monitor/test_monitor.py`
-(fake probes, nothing real is touched). These steps install it until AP-23's setup script takes them over.
+(fake probes, nothing real is touched). Mutations: `python3 infra/monitor/seen_to_fail.py`, several minutes, longer than
+a tool call's 120 s foreground limit: run it in the background. These steps install it until AP-23's setup script takes them over.
 
 ## Install, as the project's user (no administrator rights)
 

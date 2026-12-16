@@ -14,6 +14,9 @@ is known to be good and denies the rest; a list of what is bad is never complete
 For each case it must stop, the plan names, one row per case and never one row for a group, the broken version that lets that case
 through. A refusal check
 that passes on today's code shows nothing until that version makes it fail.
+For each limit the ticket promises (a size cap, one message or request per condition, one run at a time), the plan
+lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
+shape, a clock step, two runs at once), and its check feeds each one.
 The plan names, for each Definition-of-Done item, the check that proves it before the merge. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
 ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
