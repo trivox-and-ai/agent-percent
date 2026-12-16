@@ -78,8 +78,10 @@ last run (no merge to `main` since the commit of its last `NN-pm.md` record, no 
 request), its order stands and it is not run again (admin
 session 2026-12-16, `admin/sessions/2026-12-16-pm-before-pick.md`). Then the foreman takes the
 top-ranked unblocked ticket of the highest column that has one: in-review before
-in-progress before todo before backlog, so that work in flight finishes before new work starts. One ticket in
-build at a time until there is a reason for more.
+in-progress before todo before backlog, so that work in flight finishes before new work starts. One heavy job runs
+at a time and light work, light builds included, runs beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`).
+While the maintainer is connected, a background agent keeps the page's agent thinking in short runs (`show think 15`),
+one at a time; it starts none while the maintainer is away (admin session 2026-12-16, `admin/sessions/2026-12-16-builds-and-forge.md`).
 
 Two rules go before the rank (`docs/decisions/2026-12-14-half-product-half-support.md`). An obvious bug, where the actual
 behaviour differs from the expected one, is taken first. Otherwise product and support share the finished tickets 50:50:
