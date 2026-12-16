@@ -36,6 +36,18 @@ role. The board is rendered read-only on the website, so write for a stranger.
 | `validate` | lists every inconsistency; CI runs it | |
 | `export` | writes `dist/board.json` for the website | an invalid board |
 
+**What `ready` and `move done` compare.** Each check names a commit. The tool lists the files that differ between
+that commit and the working tree, minus the board, run records and other documents (`RECORDS` in the tool). It then
+drops a file from that list when git finds it equal to the merge-base of `HEAD` and `refs/remotes/origin/main`, the
+commit of `main` the branch last merged: it exists there and `git diff` against that commit shows nothing for it, so
+content, executable bit, symlink and presence in the index all match; it is not untracked. A file deleted on the
+branch but present on `main`, a mode change, a symlink, a file taken out of the index, a file the ticket made and later
+removed, and a change to the Definition of Done all still refuse. Only `origin/main` counts, never a local `main`;
+the tool does not fetch. With no such ref, no common commit or a git error, every change counts. What this does not
+stop: a ticket that, after its checks, resets one of its own files to `main`'s version, and any content that `main`
+itself carries unchecked. Both are named in the revisit clause of
+`docs/decisions/2026-12-16-ready-ignores-files-from-main.md`.
+
 `blocked_by:` holds ticket keys or `request/<file>`, separated by commas. A ticket blocks until it is in
 `done/`, a request until its status is `answered` or `done`; a declined request keeps blocking until the
 ticket is changed. A title with a colon followed by a space is written in double quotes. The export holds raw
