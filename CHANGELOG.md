@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-16: `ready` does not count files that came unchanged from `origin/main` after a check (AP-44).
 - 2026-12-14: the first game is Freedoom (ADR-003); a script plays its first level by itself (AP-1).
 - 2026-12-14: compliance agent, and a scan for private data before every commit, push and text for GitHub (AP-14).
 - 2026-12-14: sessions and their agents stop at 80% of a plan limit (AP-17).

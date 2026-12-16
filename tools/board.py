@@ -179,7 +179,27 @@ class Board:
         if tracked.returncode or new.returncode:
             raise Refused(f"{record} names no known commit: {commit}")
         names = {name for name in (tracked.stdout + new.stdout).split("\0") if name}
-        return sorted(name for name in names if not RECORDS.fullmatch(name))
+        names = {name for name in names if not RECORDS.fullmatch(name)}
+        return sorted(names - self.from_main(names, set(new.stdout.split("\0"))))
+
+    def main_commit(self):
+        """The commit of the checked main that this branch last merged, or None. Only refs/remotes/origin/main counts: it
+        moves on a fetch, and main takes work only through a checked pull request. A local main proves nothing. No fetch."""
+        base = self.git("merge-base", "HEAD", "refs/remotes/origin/main")
+        found = base.stdout.strip()
+        return found if not base.returncode and re.fullmatch(r"[0-9a-f]{40}", found) else None
+
+    def from_main(self, names, untracked):
+        """The names that came unchanged from main: present at the main commit and, per git, equal to it in the working
+        tree (content, mode, symlink, presence in the index), and not untracked. A git error ignores nothing."""
+        found = self.main_commit()
+        if not found or not names:
+            return set()
+        diff = self.git("diff", "--name-only", "--no-renames", "-z", found, "--")
+        held = self.git("ls-tree", "-r", "--name-only", "-z", found, "--")
+        if diff.returncode or held.returncode:
+            return set()
+        return names & set(held.stdout.split("\0")) - set(diff.stdout.split("\0")) - untracked
 
     def promised(self, key, commit):
         """The texts of the Definition-of-Done items as they were at a commit; ticks do not matter."""
@@ -223,6 +243,9 @@ class Board:
         for stage, wanted in (("compliance", "clear"), ("review", "merge"), ("test", "pass")):
             latest = self.latest(key, stage, wanted)
             name = latest.path.name
+            for field in ("model", "tokens_out"):
+                if not latest.get(field):
+                    raise Refused(f"{key}: {name} has an empty {field}: (put in the model and the token count of the agent)")
             changed = self.changed_since(latest.get("commit"), name)
             if changed:
                 raise Refused(f"{key}: {', '.join(changed)} changed after {name}")

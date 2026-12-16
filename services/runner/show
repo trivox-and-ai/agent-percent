@@ -1,21 +1,30 @@
 #!/bin/sh
 # The show on this computer: the lab in its container, the page, and the agent that thinks.
 #
-#   show start           start the game and the page; they show the best attempt so far
+#   show start           start the lab, and the page once a film of the best attempt is stored
 #   show think [ideas]   the agent thinks in this terminal, so many ideas (15); it rests when the terminal goes away
 #   show open            print the address at which a viewer opens the page, and hand it to a browser if there is one
-#   show status          what is running, and the load of the lab
+#   show status          what is running, and the load of the lab (services/runner/measure measures it longer)
 #   show stop            stop everything that start began; results stay
 #   show forget          stop, and put the results away, so that the agent begins from nothing
 #   show limits          the limits of the lab: one processor and 1 GB, or lower ones from LAB_CPUS and LAB_MEMORY
+#   show check           whether this checkout may put the public show on air (services/runner/guard says why)
 #
 # The agent thinks on the login of the person in the terminal, and only while that person is connected.
 # Higher limits for the lab only with LAB_RAISE=yes beside them; whoever starts the show without settings gets safe ones.
+# The lab films each new best once, off-line, and replays it only while a page is open. The first start, and one after
+# `show forget`, waits for the first film (a few minutes) before the page is served. A second show for a test: LAB_NAME
+# and AGENT_PERCENT_PORT.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 results="$here/results"
-page="http://127.0.0.1:8018"
-name=agent-percent-lab
+port="${AGENT_PERCENT_PORT:-8018}"
+page="http://127.0.0.1:$port"
+name="${LAB_NAME:-agent-percent-lab}"
+# Seconds from the call of `show start` until the page is served with a film. On the server the user service
+# agent-percent-show runs `show start` with TimeoutStartSec=900; this stays below it, with room for `stop`, so that a
+# start is never cut half-way by the service and a start that misses it leaves nothing behind.
+FIRST_FILM=840
 
 address() {  # the public name the page answers to (the first in AGENT_PERCENT_HOST), else this computer's address
     # The VPN's public-address service serves https only and forwards to the local address.
@@ -70,19 +79,98 @@ stop_process() {  # the number of the process is kept in a file, with the progra
     fi
 }
 
-stop() {
+stop() {  # complete films stay; an unfinished render goes, with its log
     stop_process agent agent/agent.py
     stop_process page live/serve.py
-    docker rm --force "$name" >/dev/null 2>&1 || true
-    rm -f "$results"/in/* "$results/level.json" "$results/live.jpg" "$results/beat.json"
+    # The public lab is removed only from the show's own checkout (AP-41); a test show removes its own.
+    if refused=$("$here/guard" lab 2>&1); then
+        docker rm --force "$name" >/dev/null 2>&1 || true
+    else
+        echo "the lab $name is left running: ${refused#refused: }" >&2
+    fi
+    rm -f "$results"/in/* "$results/level.json" "$results/live.jpg" "$results/live.new" "$results/beat.json" \
+        "$results/watched"
+    for folder in "$results"/films/*; do
+        if [ -d "$folder" ] && [ ! -f "$folder/complete" ]; then
+            rm -rf "$folder"
+        fi
+    done
+}
+
+has_film() {
+    for mark in "$results"/films/*/complete; do
+        if [ -f "$mark" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+start_page() {
+    AGENT_PERCENT_PORT="$port" setsid nohup python3 "$here/../web/live/serve.py" >/dev/null 2>"$results/page.log" &
+    echo $! > "$results/page.pid"
+}
+
+news() {  # what the story says after byte $1: "stopped" (no film), "agent" (the agent failed), or nothing
+    python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1], "rb") as story:
+        story.seek(int(sys.argv[2]))
+        lines = story.read().splitlines()
+except FileNotFoundError:
+    lines = []
+for line in lines:
+    try:
+        event = json.loads(line)
+    except ValueError:
+        continue
+    if isinstance(event, dict) and event.get("kind") == "stopped":
+        print("stopped")
+        break
+    if isinstance(event, dict) and event.get("kind") == "rest" and event.get("why") not in ("away", "done"):
+        print("agent")
+        break
+' "$results/story.jsonl" "$1"
+}
+
+give_up() {  # $1: a short code; nothing that start began is left
+    stop
+    echo "the first film is not made ($1)" >&2
+    exit 1
+}
+
+waiting() {  # fails the start when the deadline is past, the lab is gone or the story says it failed
+    [ "$(date +%s)" -lt $((began + FIRST_FILM)) ] || give_up deadline
+    [ "$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null)" = true ] || give_up lab
+    what=$(news "$told")
+    [ -z "$what" ] || give_up "$what"
+    sleep 1
 }
 
 case "${1:-}" in
 start)
+    "$here/guard" start >/dev/null
+    began=$(date +%s)
     mkdir -p "$results"
     stop
+    told=0  # the story's length before this start: only what comes after it counts
+    if [ -f "$results/story.jsonl" ]; then
+        told=$(wc -c < "$results/story.jsonl")
+    fi
     lab=$(limits) || exit 2
-    docker build --quiet --tag "$name" "$here/lab" >/dev/null
+    # While the disk is nearly full the resource monitor holds image builds (AP-40, condition 6): the show starts from
+    # the image it has, or does not start. Without the monitor in this checkout nothing is held.
+    monitor="$here/../../infra/monitor/monitor.py"
+    if [ -f "$monitor" ] && ! python3 "$monitor" allows-build >/dev/null 2>&1; then
+        if docker image inspect "$name" >/dev/null 2>&1; then
+            echo "the disk is nearly full: the show starts from the image it has" >&2
+        else
+            refuse "the show is not started: the disk is nearly full, the monitor holds image builds and there is no image to start from"
+        fi
+    else
+        docker build --quiet --tag "$name" "$here/lab" >/dev/null
+    fi
     # Rootless Docker maps root in the container to the user who runs it; ordinary Docker needs the user named.
     case "$(docker info --format '{{.SecurityOptions}}')" in
     *rootless*) who= ;;
@@ -93,23 +181,32 @@ start)
     docker run --detach --name "$name" --hostname lab --network none --cap-drop ALL \
         --security-opt no-new-privileges $lab --pids-limit 400 \
         --read-only --tmpfs /tmp $who --volume "$results:/results" "$name" >/dev/null
-    setsid nohup python3 "$here/../web/live/serve.py" >/dev/null 2>"$results/page.log" &
-    echo $! > "$results/page.pid"
-    # Waited for while the lab's container runs, up to the lab's own bound for its screen (300 s) and a margin: on a
-    # loaded computer the lab starts more slowly than on an idle one.
-    tries=0
+    # Waited for while the lab's container runs, up to the deadline: on a loaded computer the lab starts more slowly.
     until [ -f "$results/level.json" ]; do
-        tries=$((tries + 1))
-        if [ "$tries" -gt 420 ] || [ "$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null)" != true ]; then
-            echo "the lab does not start"
-            exit 1
-        fi
-        sleep 1
+        waiting
     done
-    python3 "$here/agent/agent.py" --ideas 0 >"$results/agent.log" 2>&1
+    # The lab has deleted films of other inputs before it wrote the level. With a film stored, the page comes at once;
+    # without one, it comes once the best is flown and its film is complete.
+    shown=no
+    if has_film; then
+        start_page
+        shown=yes
+    fi
+    python3 "$here/agent/agent.py" --ideas 0 >"$results/agent.log" 2>&1 &
+    echo $! > "$results/agent.pid"
+    while [ "$shown" = no ] || kill -0 "$(cat "$results/agent.pid")" 2>/dev/null; do
+        if [ "$shown" = no ] && has_film; then
+            start_page
+            shown=yes
+            continue
+        fi
+        waiting
+    done
+    rm -f "$results/agent.pid"
     echo "The show is on: $(address)"
     ;;
 think)
+    "$here/guard" start >/dev/null
     [ -f "$results/level.json" ] || { echo "the show is not on: show start"; exit 1; }
     stop_process agent agent/agent.py
     echo $$ > "$results/agent.pid"
@@ -131,11 +228,13 @@ status)
             echo "$part: not running"
         fi
     done
-    docker stats --no-stream --format 'lab: running, processor {{.CPUPerc}}, memory {{.MemUsage}}' "$name" 2>/dev/null \
-        || echo "lab: not running"
+    "$here/measure" now --lab "$name" 2>/dev/null || echo "lab: not running"
     ;;
 limits)
     limits
+    ;;
+check)
+    exec "$here/guard" start
     ;;
 stop)
     stop
@@ -149,7 +248,7 @@ forget)
     echo "stopped, and the results are put away"
     ;;
 *)
-    sed -n '2,15s/^# \{0,1\}//p' "$0"
+    sed -n '2,/^set /s/^# \{0,1\}//p' "$0"
     exit 1
     ;;
 esac

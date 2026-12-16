@@ -11,19 +11,40 @@ Before the build there is a plan, `runs/<KEY>/NN-plan.md`, and the `compliance` 
 still in `backlog` or `todo` is the skip this check exists for.
 The plan of a guard or gate says what it must stop, what it does not stop and what covers that instead. It allows what
 is known to be good and denies the rest; a list of what is bad is never complete and needs a reason.
+For each case it must stop, the plan names, one row per case and never one row for a group, the broken version that lets that case
+through. A refusal check
+that passes on today's code shows nothing until that version makes it fail.
+For each limit the ticket promises (a size cap, one message or request per condition, one run at a time), the plan
+lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
+shape, a clock step, two runs at once), and its check feeds each one.
+The plan names, for each Definition-of-Done item, the check that proves it before the merge. An item that only a deploy
+or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
+ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
+ticket; and
+the plan is not approved while it holds such an item. Every figure the plan's pass rests on (a threshold, a time, a
+rate) is given with its present value, measured on the machine where the item is judged. A figure not measured is
+marked as an estimate, and the decider does not approve a plan whose pass rests on one. A plan that changes a running
+server is written for the agent's shell: every command stands alone, with values written as literals and nothing
+carried in variables; a step that can outlast the command timeout runs detached and writes its exit code to a file;
+processes are found by their pid file, never by `pgrep -f` or `pkill -f`; and each step that touches a checkout,
+service or folder other than the ticket's own is marked, so that whoever owns it can refuse before the decision.
 
 Runs after the build of `<KEY>` is committed on its branch with a build record. The session that built the ticket
 runs these steps but never writes a verdict, a test result, a compliance result or the retro itself.
 
 Every commit on the branch holds only this ticket's work and records. Other tickets and decisions that travel along
-get a commit of their own.
+get a commit of their own. The branch starts from `main`. Work on another unmerged branch, the ticket's own text
+included, reaches `main` through its own pull request first; never merge such a branch into a ticket branch.
 
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Commit, push, open the pull request.
+   Wait for CI on that commit before step 2. A red CI is a failed build: fix the kind of fault as in step 2 and push
+   again. No check starts on a commit CI has not passed.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
    describe the change to any of them. When an item can be proven only by a running service, tell the tester it may
-   run one instance of its own while the shared computer can bear it: today by stopping the service and starting it
-   again afterwards, once `show` takes its names from the environment (AP-36) under a name of its own.
+   run one test show of its own (`LAB_NAME=agent-percent-lab-<suffix>` and a port of its own), never the live one.
+   When an item is proven by files the tester puts in `runs/<KEY>/` (screenshots, recordings), the tester runs alone
+   first; its record and those files are committed, and compliance and review then start on that commit.
 
    Each agent gets a clone of its own in the scratch directory and never learns the path of the real checkout:
 
@@ -63,11 +84,14 @@ get a commit of their own.
 6. **Merge without asking**, when `python3 tools/board.py ready <KEY>` agrees, the pushed commit is the one it names
    and CI is green on it: `gh pr merge <number> --merge --delete-branch --match-head-commit <hash>
    --author-email <the address from git config user.email>`; without the address GitHub publishes the account's own.
-   Never use `--admin`. A change that needs the maintainer (`RULES.md` §4) is brought to them instead.
+   Never use `--admin`. A change that needs the maintainer (`RULES.md` §4) is brought to them instead. An update of the
+   branch from `main` needs no new round when only files equal to `main` changed; `ready` decides, and any other change
+   needs a new round.
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
 
 When an agent returns, put the token count its task reports into `tokens_out` of its record as
-`total <n>` until the run-log tool (AP-3) does it.
+`total <n>`, and the model it ran on into `model`, until the run-log tool (AP-3) does it. `board.py ready` and
+`move done` refuse a latest compliance, review or test record whose `model:` or `tokens_out:` is empty.
 
 If the named agent type is not available in the session, start a general-purpose agent with the model named in
 the agent's file and tell it to follow `.claude/agents/<name>.md`.

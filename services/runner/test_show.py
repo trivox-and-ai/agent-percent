@@ -1,8 +1,12 @@
 """Checks of the show that need neither the game nor a model."""
+import contextlib
 import http.client
+import inspect
+import io
 import ipaddress
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -11,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
@@ -24,31 +29,400 @@ import serve  # noqa: E402
 from pilot import Attempt, read_route, route_text  # noqa: E402
 
 PATH = "/ho" + "me/x/file"  # in pieces, because this file is scanned like any other
-GAME = '     0x200003 "dsda-doom 0.29.0": ("dsda-doom" "dsda-doom")  960x720+0+0  +0+0\n'
-OTHER = '     0x400001 "notes - editor": ("editor" "Editor")  300x200+0+0  +0+0\n'
+FILM = {"level": 2, "steps": [bytes(4)] * 70, "first": 0, "id": 1, "path": [[0, 0]], "total": 2.0}
+ENGINE = "dsda-doom 0.29.0+dfsg-1"
+
+# A stand-in for the engine: it writes what dsda-doom writes (the ` adding` lines, the film through the encoder), as
+# much as the demo asks for, and notes what it was given. `behaviour.json` beside it makes it misbehave.
+FAKE_ENGINE = r'''#!/usr/bin/env python3
+import json, os, struct, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+how = json.loads((here / "behaviour.json").read_text()) if (here / "behaviour.json").exists() else {}
+arguments = sys.argv[1:]
+(here / "ran.json").write_text(json.dumps({"arguments": arguments, "environment": sorted(os.environ),
+                                           "config_writable": os.access("capture.cfg", os.W_OK),
+                                           "nice": os.nice(0)}))
+iwad = arguments[arguments.index("-iwad") + 1]
+lines = [" adding " + iwad, " adding " + os.environ.get("FAKE_ENGINE_WAD", str(here / "dsda-doom.wad"))]
+demo = Path("run.lmp").read_bytes()
+end = demo.index(b"\x80", 13)
+if b"-file " in demo[end:]:  # a footer that names a file: the engine would load it
+    lines.append(" adding " + demo[end:].split(b"-file ")[1].split()[0].decode())
+lines += [" adding " + name for name in how.get("more", [])]
+print("\n".join(lines), flush=True)
+steps = (end - 13) // 4 - int(arguments[arguments.index("-skiptic") + 1])
+count = steps * 24 // 35 + how.get("frames", 0)
+width, height = how.get("size", [960, 720])
+with open("film.mjpeg", "wb") as film:
+    for number in range(count):
+        film.write(b"\xff\xd8\xff\xfe" + struct.pack(">H", 6) + struct.pack(">I", number)
+                   + b"\xff\xc0\x00\x11\x08" + struct.pack(">HH", height, width) + bytes(12) + b"\xff\xd9")
+sys.exit(how.get("exit", 0))
+'''
 
 
-class Picture(unittest.TestCase):
-    def test_only_the_game_may_be_on_the_screen(self):
-        head = "xwininfo: Window id: 0x50b (the root window)\n\n     1 child:\n"
-        self.assertEqual(film.foreign(head + GAME), [])
-        self.assertEqual(len(film.foreign(head + GAME + OTHER)), 1)
+class Engine:
+    """Points film.py at a stand-in engine and stand-in files, each pinned as the real ones are."""
 
-    def test_a_window_that_only_mentions_the_game_is_foreign(self):
-        self.assertEqual(len(film.foreign('     0x400001 "how to play "dsda-doom": ("editor" "Editor")  9x9+0+0  +0+0\n')), 1)
+    def __init__(self, case, **behaviour):
+        folder = tempfile.TemporaryDirectory()
+        case.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.program = self.folder / "dsda-doom"
+        self.program.write_text(FAKE_ENGINE)
+        self.program.chmod(0o755)
+        (self.folder / "freedoom1.wad").write_bytes(b"IWAD freedoom")
+        (self.folder / "dsda-doom.wad").write_bytes(b"PWAD engine")
+        self.config = self.folder / "capture.cfg"
+        shutil.copyfile(film.CONFIG, self.config)
+        if behaviour:
+            (self.folder / "behaviour.json").write_text(json.dumps(behaviour))
+        pins = {"freedoom1.wad": film.sha256(self.folder / "freedoom1.wad"),
+                "dsda-doom.wad": film.sha256(self.folder / "dsda-doom.wad"), "capture.cfg": film.sha256(self.config)}
+        for patch in (mock.patch("film.PROGRAM", str(self.program)), mock.patch("film.WAD", str(self.folder / "freedoom1.wad")),
+                      mock.patch("film.ENGINE_WAD", str(self.folder / "dsda-doom.wad")),
+                      mock.patch("film.CONFIG", self.config), mock.patch.dict("film.PINS", pins),
+                      mock.patch("film.refused_screen", return_value=None)):
+            patch.start()
+            case.addCleanup(patch.stop)
+        self.results = self.folder / "results"
+        (self.results / "films").mkdir(parents=True)
+        (self.results / "live.jpg").write_bytes(b"the picture before")
+
+    def ran(self):
+        path = self.folder / "ran.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def render(self, attempt=FILM, **hook):
+        return film.render(attempt, self.results / "films", ENGINE, **hook)
 
 
-    def test_a_frame_with_something_else_on_the_screen_is_not_shown(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch("film.time.sleep"):
-            frame = Path(folder, "frame.jpg")
-            frame.write_bytes(b"picture")
-            projector = film.Projector(folder, lambda *_, **__: None)
-            with mock.patch("film.windows", return_value=GAME + OTHER):
-                self.assertFalse(projector.publish(frame))
-            self.assertFalse(Path(folder, "live.jpg").exists())
-            with mock.patch("film.windows", return_value=GAME):
-                self.assertTrue(projector.publish(frame))
-            self.assertTrue(Path(folder, "live.jpg").exists())
+class InputGuard(unittest.TestCase):
+    """The engine gets only what is pinned, and a film is stored only when the picture says it got only that."""
+
+    def refused(self, engine, code, **hook):
+        with self.assertRaises(film.Refused) as refusal:
+            engine.render(**hook)
+        self.assertEqual(refusal.exception.code, code)
+        self.assertEqual(list((engine.results / "films").iterdir()), [], "a refused render leaves nothing behind")
+        self.assertEqual((engine.results / "live.jpg").read_bytes(), b"the picture before")
+
+    def test_a_whole_film_is_stored_with_its_pins_and_marked_complete_last(self):
+        engine = Engine(self)
+        stored, _ = engine.render()
+        frames = sorted(stored.glob("*.jpg"))
+        self.assertEqual(len(frames), (70 + 3 * 35) * 24 // 35)
+        self.assertEqual([path.name for path in frames[:3]], ["0000000.jpg", "0000041.jpg", "0000083.jpg"])
+        self.assertTrue((stored / "complete").exists())
+        told = json.loads((stored / "film.json").read_text())
+        self.assertEqual(told["pins"], {**film.PINS, "engine": ENGINE})
+        self.assertNotIn("steps", told["film"])
+        self.assertEqual(sorted(path.name for path in stored.iterdir() if path.suffix != ".jpg"), ["complete", "film.json"])
+        self.assertEqual([path.name for path in (engine.results / "films").iterdir()], [stored.name])
+
+    def test_the_engine_runs_at_nice_10_with_no_display_and_a_read_only_config(self):
+        engine = Engine(self)
+        engine.render()
+        ran = engine.ran()
+        self.assertEqual(film.NICE, 10)
+        self.assertEqual(ran["nice"], min(19, os.nice(0) + 10))  # 19 is the most there is
+        self.assertEqual(film.command(5)[:3], ["nice", "-n", "10"])
+        self.assertNotIn("DISPLAY", ran["environment"])
+        self.assertFalse(ran["config_writable"])
+        for option in ("-file", "-deh", "-bex", "-merge", "-pwad", "-aa", "-af", "-as"):
+            self.assertNotIn(option, ran["arguments"])
+
+    def test_an_added_input_is_refused_before_the_engine_runs(self):
+        engine = Engine(self)
+        self.refused(engine, "input", added=["-file", str(engine.folder / "freedoom2.wad")])
+        self.refused(engine, "input", added=["-deh", "x.deh"])
+        self.assertIsNone(engine.ran())
+
+    def test_a_changed_byte_of_any_pinned_file_is_refused(self):
+        for name in ("freedoom1.wad", "dsda-doom.wad", "capture.cfg"):
+            engine = Engine(self)
+            path = engine.folder / name
+            data = bytearray(path.read_bytes())
+            data[0] ^= 1
+            path.write_bytes(bytes(data))
+            self.refused(engine, "pin")
+            self.assertIsNone(engine.ran(), name)
+
+    def test_the_pins_are_the_projects_capture_config_and_full_hashes(self):
+        self.assertEqual(film.sha256(Path(film.__file__).with_name("capture.cfg")), film.PINS["capture.cfg"])
+        for value in film.PINS.values():
+            self.assertRegex(value, r"^[0-9a-f]{64}$")
+            self.assertNotEqual(value, "0" * 64)
+
+    def test_a_display_or_an_x_server_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sockets, processes = Path(folder, "x11"), Path(folder, "proc")
+            (processes / "12").mkdir(parents=True)
+            (processes / "12" / "comm").write_text("python3\n")
+            self.assertIsNone(film.refused_screen({}, sockets, processes))
+            self.assertEqual(film.refused_screen({"DISPLAY": ":9"}, sockets, processes), "screen")
+            self.assertEqual(film.refused_screen({"WAYLAND_DISPLAY": "w"}, sockets, processes), "screen")
+            sockets.mkdir()
+            (sockets / "X9").write_text("")
+            self.assertEqual(film.refused_screen({}, sockets, processes), "screen")
+            (sockets / "X9").unlink()
+            (processes / "13").mkdir()
+            (processes / "13" / "comm").write_text("Xvfb\n")
+            self.assertEqual(film.refused_screen({}, sockets, processes), "screen")
+
+    def test_a_display_in_the_lab_stops_the_render(self):
+        engine = Engine(self)
+        with mock.patch("film.refused_screen", return_value="screen"):
+            self.refused(engine, "screen")
+        self.assertIsNone(engine.ran())
+
+    def test_a_third_file_in_the_log_is_refused(self):
+        self.refused(Engine(self, more=["/tmp/x.wad"]), "log")
+
+    def test_a_demo_footer_that_names_a_file_is_refused(self):
+        engine = Engine(self)
+        self.refused(engine, "log", footer=b"DSDA -file " + str(engine.folder / "freedoom2.wad").encode() + b" \n")
+
+    def test_a_film_cut_short_by_more_than_the_tolerance_is_refused(self):
+        self.assertLessEqual(film.FRAME_TOLERANCE, 3)
+        self.refused(Engine(self, frames=-film.FRAME_TOLERANCE - 1), "frames")
+        Engine(self, frames=-film.FRAME_TOLERANCE).render()  # the engine's own shortfall passes
+
+    def test_a_padded_film_is_refused(self):
+        self.refused(Engine(self, frames=2), "frames")
+
+    def test_a_frame_of_another_size_is_refused(self):
+        self.refused(Engine(self, size=[640, 480]), "size")
+
+    def test_an_engine_that_fails_is_refused(self):
+        self.refused(Engine(self, exit=1), "exit")
+
+    def test_the_hook_is_given_by_nothing_in_the_lab(self):
+        defaults = {name: value.default for name, value in inspect.signature(film.render).parameters.items()}
+        self.assertEqual((defaults["added"], defaults["footer"]), ((), b""))
+        for path in (HERE / "lab" / "lab.py", HERE / "show", HERE / "lab" / "Dockerfile"):
+            text = path.read_text()
+            self.assertNotIn("added", text, path.name)
+            self.assertNotIn("footer", text, path.name)
+        self.assertNotIn("environ", inspect.getsource(film.render))
+        projector = film.Projector(tempfile.mkdtemp(), lambda *_, **__: None, ENGINE)
+        self.addCleanup(shutil.rmtree, projector.folder)
+        projector.films.mkdir()
+        projector.show(FILM, best=True)
+        with mock.patch("film.render", return_value=(projector.films, 1.0)) as render:
+            projector.render_turn()
+        self.assertEqual(set(render.call_args.kwargs), {"stop"})
+        self.assertEqual(len(render.call_args.args), 3)
+
+
+def told():
+    said = []
+    return said, lambda kind, **facts: said.append((kind, facts))
+
+
+def watching(folder, now=True):
+    path = Path(folder, "watched")
+    path.write_text("watched")
+    if not now:
+        os.utime(path, (time.time() - 60, time.time() - 60))
+
+
+def stored_film(films, name="a", pins=None, frames=(0, 10, 20), at=None):
+    folder = Path(films, name)
+    folder.mkdir(parents=True)
+    for ms in frames:
+        (folder / f"{ms:07d}.jpg").write_bytes(b"frame %d" % ms)
+    (folder / "film.json").write_text(json.dumps({"pins": pins or {**film.PINS, "engine": ENGINE},
+                                                  "film": {"id": 7, "level": 2, "first": 0}}))
+    (folder / "complete").write_text("")
+    if at:
+        os.utime(folder / "complete", (at, at))
+    return folder
+
+
+class Resting(unittest.TestCase):
+    """At rest nothing runs for nobody; each best is rendered once, within the bounds, and replayed from its frames."""
+
+    def projector(self, folder):
+        said, tell = told()
+        found = film.Projector(folder, tell, ENGINE)
+        found.films.mkdir(exist_ok=True)
+        return found, said
+
+    def test_nothing_is_replayed_while_nobody_watches(self):
+        for now in (None, False):  # never watched, or not for a minute
+            with tempfile.TemporaryDirectory() as folder, mock.patch("film.subprocess.Popen") as start, \
+                    mock.patch("film.time.sleep") as wait:
+                if now is not None:
+                    watching(folder, now)
+                projector, said = self.projector(folder)
+                stored_film(projector.films)
+                projector.prepare()
+                projector.turn()
+                start.assert_not_called()
+                wait.assert_called_with(film.CHECK)
+                self.assertFalse(Path(folder, "live.jpg").exists())
+                self.assertEqual(said, [])
+
+    def test_a_stored_film_is_replayed_without_a_process(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("film.subprocess.Popen") as start, \
+                mock.patch("film.subprocess.run") as run:
+            watching(folder)
+            projector, said = self.projector(folder)
+            stored_film(projector.films)
+            projector.prepare()
+            projector.turn()
+            start.assert_not_called()
+            run.assert_not_called()
+            self.assertEqual(Path(folder, "live.jpg").read_bytes(), b"frame 20")
+            self.assertEqual([(kind, facts["best"], facts["id"]) for kind, facts in said], [("film", True, 7)])
+
+    def test_at_start_unfinished_films_and_films_of_other_inputs_go_and_the_newest_is_shown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            projector, _ = self.projector(folder)
+            stored_film(projector.films, "old", at=1000)
+            newest = stored_film(projector.films, "new", at=2000)
+            stored_film(projector.films, "other", pins={**film.PINS, "engine": "dsda-doom 0.30"}, at=3000)
+            Path(projector.films, "cut.part").mkdir()
+            Path(projector.films, "started").write_text("5")
+            projector.prepare()
+            self.assertEqual(sorted(path.name for path in projector.films.iterdir()), ["new", "started"])
+            self.assertEqual(projector.present[0], newest)
+
+    def test_only_a_new_best_gets_a_film_and_a_stored_one_is_not_made_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            projector, _ = self.projector(folder)
+            projector.show(FILM, best=False)
+            self.assertIsNone(projector.wanted)
+            projector.show(FILM, best=True)
+            self.assertEqual(projector.wanted[1], FILM)
+            stored_film(projector.films, film.film_name(FILM, ENGINE))
+            projector.show(dict(FILM, id=9), best=True)
+            self.assertIsNone(projector.wanted)
+            self.assertEqual(projector.present[1]["id"], 9)
+
+    def test_one_render_start_in_five_minutes_also_across_restarts(self):
+        self.assertEqual(film.RENDER_EVERY, 300)
+        with tempfile.TemporaryDirectory() as folder, mock.patch("film.render", return_value=(Path(folder), 1.0)) as render:
+            projector, _ = self.projector(folder)
+            projector.show(FILM, best=True)
+            projector.render_turn()
+            self.assertEqual(render.call_count, 1)
+            again, _ = self.projector(folder)  # a restart: the time of the last start is kept in films/started
+            again.show(dict(FILM, steps=[bytes(4)] * 71), best=True)
+            with mock.patch("film.time.sleep") as wait:
+                again.render_turn()
+            self.assertEqual(render.call_count, 1)
+            self.assertGreater(wait.call_args.args[0], 0)
+            later = time.time() + film.RENDER_EVERY + 1
+            with mock.patch("film.time.time", return_value=later):
+                again.render_turn()
+            self.assertEqual(render.call_count, 2)
+
+    def test_no_film_is_rendered_while_the_monitor_holds_writes_and_it_is_made_after(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("film.render", return_value=(Path(folder), 1.0)) as render:
+            projector, _ = self.projector(folder)
+            projector.show(FILM, best=True)
+            (Path(folder) / "disk-hold").write_text("")
+            with mock.patch("film.time.sleep"):
+                projector.render_turn()
+            self.assertEqual(render.call_count, 0)
+            self.assertFalse((projector.films / "started").exists(), "a held turn does not count as a render start")
+            self.assertIsNotNone(projector.wanted, "the best waits for its film")
+            (Path(folder) / "disk-hold").unlink()
+            projector.render_turn()
+            self.assertEqual(render.call_count, 1)
+
+    def test_the_lab_and_the_monitor_name_the_same_marker_in_the_same_place(self):
+        import tomllib
+        config = tomllib.loads((HERE.parents[1] / "infra" / "monitor" / "thresholds.toml").read_text())["show"]
+        self.assertEqual(config["hold_marker"], f"{config['results']}/{film.HOLD}")
+        self.assertEqual(config["results"], "services/runner/results")
+
+    def test_a_render_under_way_is_cut_when_the_hold_comes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            projector, _ = self.projector(folder)
+            projector.show(FILM, best=True)
+            seen = []
+
+            def render(film, films, engine, stop):
+                seen.append(stop())
+                (Path(folder) / "disk-hold").write_text("")
+                seen.append(stop())
+                raise film_module.Cut()
+
+            film_module = film
+            with mock.patch("film.render", side_effect=render):
+                projector.render_turn()
+            self.assertEqual(seen, [False, True])
+            self.assertIsNotNone(projector.wanted)
+
+    def test_a_newer_best_stops_the_render_and_its_output_goes(self):
+        engine = Engine(self)
+        slow = engine.folder / "dsda-doom"
+        slow.write_text(FAKE_ENGINE.replace("import json,", "import time; time.sleep(30)\nimport json,"))
+        projector, said = self.projector(engine.results)
+        projector.show(FILM, best=True)
+        turn = threading.Thread(target=projector.render_turn)
+        turn.start()
+        for _ in range(100):
+            if list(projector.films.glob("*.part")):
+                break
+            time.sleep(0.02)
+        projector.show(dict(FILM, steps=[bytes(4)] * 71), best=True)
+        turn.join(5)
+        self.assertFalse(turn.is_alive())
+        self.assertEqual(list(projector.films.glob("*.part")), [])
+        self.assertEqual([kind for kind, _ in said], [])
+
+    def test_only_one_render_runs_at_a_time(self):
+        self.assertEqual(len([name for name in dir(film.Projector) if name == "rendering"]), 1)
+        with tempfile.TemporaryDirectory() as folder:
+            projector, _ = self.projector(folder)
+            running, most = [0], [0]
+
+            def render(*_, **__):
+                running[0] += 1
+                most[0] = max(most[0], running[0])
+                time.sleep(0.05)
+                running[0] -= 1
+                return Path(folder), 1.0
+            with mock.patch("film.render", side_effect=render), mock.patch("film.RENDER_EVERY", 0):
+                projector.start()
+                for number in range(5):
+                    projector.show(dict(FILM, steps=[bytes(4)] * (71 + number)), best=True)
+                    time.sleep(0.03)
+                time.sleep(0.3)
+            self.assertEqual(most[0], 1)
+
+    def test_at_most_two_film_folders(self):
+        self.assertEqual(film.KEEP, 2)
+        engine = Engine(self)
+        projector, _ = self.projector(engine.results)
+        for number in range(4):
+            stored_film(projector.films, f"old{number}", at=1000 + number)
+        Path(projector.films, "cut.part").mkdir()
+        projector.prepare()
+        with mock.patch("film.RENDER_EVERY", 0):
+            for number in range(3):
+                projector.show(dict(FILM, steps=[bytes(4)] * (70 + number)), best=True)
+                projector.render_turn()
+                self.assertLessEqual(len([path for path in projector.films.iterdir() if path.is_dir()]), 2)
+        with mock.patch.object(film.shutil, "rmtree"), self.assertRaises(RuntimeError):
+            Path(projector.films, "stray").mkdir()
+            projector.tidy()
+
+    def test_a_refused_render_is_not_tried_again_and_says_only_a_code(self):
+        engine = Engine(self, exit=1)
+        projector, said = self.projector(engine.results)
+        with mock.patch("film.RENDER_EVERY", 0):
+            projector.show(FILM, best=True)
+            projector.render_turn()
+            projector.show(FILM, best=True)
+        self.assertIsNone(projector.wanted)
+        self.assertEqual(said, [("stopped", {"why": "the film is refused (exit)"})])
+        self.assertIsNone(projector.present)
 
 
 class Prompt(unittest.TestCase):
@@ -205,7 +579,9 @@ class Server(unittest.TestCase):
         self.results = Path(folder.name)
         (self.results / "agent.log").write_text("inner words")
         (self.results / "story.jsonl").write_text('{"kind": "start"}\n{"kind": "half')
-        page = type("Page", (serve.Page,), {"results": self.results, "timeout": 0.5})
+        self.presence = serve.Presence(self.results, every=0.05, story_for=0.3)
+        threading.Thread(target=self.presence.run, daemon=True).start()
+        page = type("Page", (serve.Page,), {"results": self.results, "timeout": 0.5, "presence": self.presence})
         self.server = serve.server(page, 0)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -221,7 +597,8 @@ class Server(unittest.TestCase):
     def test_it_listens_on_the_loopback_address_only(self):
         # The server that `serve.py` starts, not a constant beside it.
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
-        with mock.patch.object(serve, "ThreadingHTTPServer") as made:
+        with mock.patch.object(serve, "Server") as made, mock.patch.object(serve, "Presence"), \
+                mock.patch.object(serve.Page, "presence", None):
             serve.main([])
         self.assertEqual(made.call_args.args[0], ("127.0.0.1", serve.PORT))
         self.assertEqual(self.get("/")[0], 200)
@@ -242,6 +619,45 @@ class Server(unittest.TestCase):
             status, text = self.get(path)
             self.assertEqual(status, 404, path)
             self.assertNotIn(b"inner words", text)
+
+    def test_the_three_screens_have_an_address_each(self):
+        index = (serve.HERE / "index.html").read_bytes()
+        for path in ("/", "/lab", "/cv", "/lab?x=1"):
+            line = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+            self.addCleanup(line.close)
+            line.request("GET", path, headers={"Host": "127.0.0.1"})
+            answer = line.getresponse()
+            self.assertEqual(answer.status, 200, path)
+            self.assertEqual(answer.read(), index, path)
+            self.assertEqual(answer.getheader("X-Content-Type-Options"), "nosniff", path)
+            self.assertEqual(answer.getheader("Cache-Control"), "no-store", path)
+            self.assertIn("default-src 'self'", answer.getheader("Content-Security-Policy"), path)
+
+    def test_only_the_named_addresses_answer_with_the_page(self):
+        cases = {
+            "a prefix of a named path": ("/labs", "/lab/x", "/cv.html"),
+            "another case or a trailing slash": ("/LAB", "/Cv", "/lab/", "/cv/"),
+            "a file next to the page": ("/serve.py", "/index.html", "/lab/../serve.py", "/%2e%2e/serve.py"),
+        }
+        for kind, paths in cases.items():
+            for path in paths:
+                with self.subTest(kind=kind, path=path):
+                    status, text = self.get(path)
+                    self.assertEqual(status, 404)
+                    self.assertNotIn(b"Agent", text)  # neither the page nor the source of a file next to it
+                    self.assertNotIn(b"import ", text)
+
+    def test_the_new_addresses_are_not_answered_under_an_unknown_host(self):
+        for path in ("/", "/lab", "/cv"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(path, "example.org")[0], 403)
+
+    def test_the_page_alone_does_not_wake_the_lab(self):
+        # Not the proof of the item (the browser run is): only that the server's page branch never touches presence.
+        for path in ("/lab", "/cv"):
+            self.get(path)
+        time.sleep(self.presence.story_for + 0.3)
+        self.assertFalse((self.results / "watched").exists())
 
     def raw(self, request):
         line = socket.create_connection(self.server.server_address, timeout=5)
@@ -291,6 +707,143 @@ class Server(unittest.TestCase):
         story = json.loads(self.get("/story")[1])
         self.assertEqual([event["kind"] for event in story["events"]], ["start"])
         self.assertEqual(json.loads(self.get(f"/story?after={story['next']}")[1])["events"], [])
+
+    def test_watched_is_touched_while_a_picture_is_sent_and_not_after(self):
+        watched = self.results / "watched"
+        line = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        line.request("GET", "/picture", headers={"Host": "127.0.0.1"})
+        answer = line.getresponse()  # kept: the stream stays open while the answer is held
+        time.sleep(0.5)  # longer than the story counts: only the open picture keeps it fresh
+        first = watched.stat().st_mtime_ns
+        time.sleep(0.2)
+        self.assertGreater(watched.stat().st_mtime_ns, first)
+        answer.close()
+        line.close()
+        time.sleep(0.5)
+        left = watched.stat().st_mtime_ns
+        time.sleep(0.3)
+        self.assertEqual(watched.stat().st_mtime_ns, left)
+
+    def test_watched_holds_no_address(self):
+        self.get("/story")
+        text = (self.results / "watched").read_text()
+        self.assertEqual(text, "watched")
+        self.assertFalse(any(sign.isdigit() or sign == ":" for sign in text))
+
+    def test_a_failing_request_prints_no_address(self):
+        written = io.StringIO()
+        with mock.patch.object(serve.Page, "answer", side_effect=RuntimeError("broken")), \
+                contextlib.redirect_stderr(written):
+            line = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+            self.addCleanup(line.close)
+            line.request("GET", "/", headers={"Host": "127.0.0.1"})
+            with contextlib.suppress(http.client.HTTPException, OSError):
+                line.getresponse()
+            port = str(line.sock.getsockname()[1]) if line.sock else None
+            time.sleep(0.2)
+        self.assertIn("RuntimeError", written.getvalue())
+        self.assertNotIn("127.0.0.1", written.getvalue())
+        if port:
+            self.assertNotIn(port, written.getvalue())
+
+
+README = HERE.parents[1] / "README.md"
+
+
+class Parts(HTMLParser):
+    """The served page cut into its screens: for each part (the three screens and what lies outside them) the `href`s, the
+    text and the attribute values, the tags, with what is inside <style> and <script> left out."""
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        self.parts = {name: {"hrefs": [], "text": [], "tags": []} for name in ("live", "lab", "cv", "outside", "nav")}
+        self.screen, self.depth, self.skip, self.nav = None, 0, 0, False
+        self.feed(page)
+
+    def handle_starttag(self, tag, attributes):
+        attributes = dict(attributes)
+        if tag in ("style", "script"):
+            self.skip += 1
+            return
+        if tag == "section" and "data-screen" in attributes and self.screen is None:
+            self.screen, self.depth = attributes["data-screen"], 0
+        if tag == "section":
+            self.depth += 1
+        if tag == "nav":
+            self.nav = True
+        part = self.parts["nav" if self.nav else self.screen or "outside"]
+        part["tags"].append(tag)
+        if "href" in attributes:
+            part["hrefs"].append(attributes["href"])
+        part["text"] += [value or "" for name, value in attributes.items() if name != "href"] + [attributes.get("href") or ""]
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script"):
+            self.skip -= 1
+        if tag == "nav":
+            self.nav = False
+        if tag == "section":
+            self.depth -= 1
+            if not self.depth:
+                self.screen = None
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts["nav" if self.nav else self.screen or "outside"]["text"].append(data)
+
+
+class Screens(unittest.TestCase):
+    """The page's three screens, read from the file as it is served."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.page = (HERE.parent / "web" / "live" / "index.html").read_text()
+        cls.parts = Parts(cls.page).parts
+        cls.script = cls.page.split("<script>")[1].split("</script>")[0]
+
+    def test_every_screen_has_a_link_to_all_three(self):
+        self.assertEqual(self.parts["nav"]["hrefs"], ["/", "/lab", "/cv"])
+        self.assertEqual(len(re.findall(r"<nav\b", self.page)), 1)  # one nav, above every screen, outside the three
+        self.assertEqual(re.findall(r'<section data-screen="(\w+)"', self.page), ["live", "lab", "cv"])
+
+    def test_the_lab_and_the_cv_say_that_they_are_being_built(self):
+        for name, title in (("lab", "The Agentic Lab is being built"), ("cv", "The CV is being built")):
+            with self.subTest(screen=name):
+                self.assertIn(title, " ".join(self.parts[name]["text"]))
+                self.assertEqual(self.parts[name]["tags"].count("h2"), 1)
+
+    def test_the_cv_carries_only_the_two_public_links_of_the_readme(self):
+        readme = re.findall(r"\]\((https://(?:github\.com|www\.linkedin\.com)/[^)\s]+)\)", README.read_text())
+        self.assertEqual(len(readme), 2)
+        self.assertEqual(sorted(self.parts["cv"]["hrefs"]), sorted(readme))
+
+    def test_nothing_personal_on_the_cv_or_outside_the_screens(self):
+        for name in ("cv", "outside", "nav"):
+            text = " ".join(self.parts[name]["text"])
+            with self.subTest(screen=name):
+                self.assertNotIn("@", text)
+                self.assertNotIn("tel:", text.lower())
+                self.assertNotIn("mailto:", text.lower())
+                self.assertIsNone(re.search(r"\d{7,}", text.replace(" ", "")))
+                self.assertNotIn("img", self.parts[name]["tags"])
+
+    def test_the_links_outside_the_screens_are_the_nav_and_the_known_licence(self):
+        self.assertEqual(self.parts["outside"]["hrefs"], ["https://github.com/freedoom/freedoom/blob/master/COPYING.adoc"])
+        self.assertEqual(self.parts["live"]["hrefs"], [])
+        self.assertEqual(self.parts["lab"]["hrefs"], [])
+
+    def test_the_live_part_starts_only_in_start_live_and_only_once(self):
+        start = self.script.index("function startLive()")
+        end = self.script.index("\n}\n", start) + 3
+        body, rest = self.script[start:end], self.script[:start] + self.script[end:]
+        self.assertIn("listen()", body)
+        self.assertIn("if (started) return;", body)
+        self.assertIn('.src = "/picture"', body)
+        self.assertIsNone(re.search(r"(?<!function )\blisten\(\)", rest))  # not at load, not on a click
+        self.assertIsNone(re.search(r"\.src\s*=", rest))
+        self.assertIsNone(re.search(r"\bdraw\(\)", rest.replace("function draw()", "")))
+        self.assertEqual(len(re.findall(r"\bstartLive\(\)", rest)), 1)  # shown once for the live screen, from show()
+        self.assertNotRegex(self.page, r'<img[^>]*\bsrc=')  # the markup does not ask for the picture
 
 
 class Clock:
@@ -483,42 +1036,50 @@ class Lab(unittest.TestCase):
         self.assertEqual(lab.workers(None, 2), 1)
 
     def test_a_film_that_fails_never_stops_the_projector(self):
-        played, done = [], threading.Event()
+        turns, renders, done = [], [], threading.Event()
 
-        def play(film, number, again):
-            played.append(number)
-            if number == 1:
-                raise RuntimeError("the camera")
+        def turn():
+            turns.append(1)
+            if len(turns) == 1:
+                raise RuntimeError("the disk")
             done.set()
-            threading.Event().wait()  # the second film plays on; the projector stays here until the tests end
+            threading.Event().wait()
+
+        def render_turn():
+            renders.append(1)
+            if len(renders) == 1:
+                raise RuntimeError("the engine")
+            threading.Event().wait()
 
         def tell(*_, **__):
             raise OSError("the disk is full")
         with tempfile.TemporaryDirectory() as folder, mock.patch("film.time.sleep"):
-            projector = film.Projector(folder, tell)
-            with mock.patch.object(projector, "play", side_effect=play):
+            projector = film.Projector(folder, tell, ENGINE)
+            with mock.patch.object(projector, "turn", side_effect=turn), \
+                    mock.patch.object(projector, "render_turn", side_effect=render_turn):
                 projector.start()
-                projector.show({"id": 1})
+                self.assertTrue(done.wait(2), turns)
                 for _ in range(100):
-                    if played:
+                    if len(renders) > 1:
                         break
                     threading.Event().wait(0.01)
-                projector.show({"id": 2})
-                self.assertTrue(done.wait(2), played)
+                self.assertEqual(len(renders), 2)
 
-    def test_the_screen_is_waited_for_while_it_starts(self):
-        screen = mock.Mock()
-        screen.poll.return_value = None
-        answers = [mock.Mock(returncode=1)] * 80 + [mock.Mock(returncode=0)]
-        with mock.patch("film.subprocess.Popen", return_value=screen), \
-                mock.patch("film.subprocess.run", side_effect=answers), mock.patch("film.time.sleep"):
-            self.assertIs(film.start_screen(), screen)
-        screen.poll.return_value = 1
-        with mock.patch("film.subprocess.Popen", return_value=screen), \
-                mock.patch("film.subprocess.run", return_value=mock.Mock(returncode=1)) as run, \
-                mock.patch("film.time.sleep"), self.assertRaises(RuntimeError):
-            film.start_screen()
-        self.assertLessEqual(run.call_count, 1)
+    def test_only_a_better_attempt_is_given_for_a_film(self):
+        with tempfile.TemporaryDirectory() as folder:
+            laboratory = self.laboratory(folder)
+            self.attempt(laboratory, {"id": 1})
+            self.assertTrue(laboratory.projector.show.call_args.kwargs["best"])
+            self.attempt(laboratory, {"id": 2, "against": [2, -100]})
+            self.assertFalse(laboratory.projector.show.call_args.kwargs["best"])
+
+    def test_the_lab_has_no_screen(self):
+        for path, words in ((HERE / "lab" / "lab.py", ("Xvfb", "DISPLAY", "start_screen", "xwininfo")),
+                            (HERE / "lab" / "film.py", ('["Xvfb"', "x11grab", "xwininfo", "start_screen", "Gate", "windows(")),
+                            (HERE / "lab" / "Dockerfile", ("xvfb", "x11-utils"))):
+            text = path.read_text()
+            for word in words:
+                self.assertFalse(word in text, f"{path.name}: {word}")
 
 
 class Ideas(unittest.TestCase):
@@ -616,7 +1177,8 @@ const make = () => { const e = { textContent: "", hidden: false, style: {}, clas
   clientHeight: 0, classList: { toggle() {} }, replaceChildren(...c) { e.children = c; }, append(...c) { e.children.push(...c); },
   getContext: () => new Proxy({}, { get: () => () => {} }) }; return e; };
 const elements = {}, mind = make(); mind.children = [make(), make(), make()]; elements.mind = mind;
-const context = { document: { getElementById: id => elements[id] ||= make(), createElement: make, documentElement: {} },
+const context = { document: { getElementById: id => elements[id] ||= make(), createElement: make, documentElement: {},
+    querySelectorAll: () => [], addEventListener() {} }, addEventListener() {}, history: {},
   getComputedStyle: () => ({ getPropertyValue: () => "" }), requestAnimationFrame: () => 0, setTimeout: () => 0,
   fetch: () => new Promise(() => {}), devicePixelRatio: 1, location: {} };
 vm.createContext(context);
@@ -693,6 +1255,357 @@ class Limits(unittest.TestCase):
         self.assertEqual(serve.viewers("10"), 10)
         for text in ("1000", "-1", "0", "many"):
             self.assertEqual(serve.viewers(text), 40, text)
+
+
+FAKE_DOCKER = r'''#!/usr/bin/env python3
+"""Stands in for docker: notes each call, and plays a lab that starts, writes its level and begins a render."""
+import os, sys
+from pathlib import Path
+state = Path(os.environ["FAKE_STATE"])
+with open(state / "calls", "a") as calls:
+    calls.write(sys.argv[1] + "\n")
+what = sys.argv[1]
+if what == "info":
+    print("rootless")
+elif what == "run":
+    results = Path(next(part.split(":")[0] for part in sys.argv if part.endswith(":/results")))
+    (state / "lab").write_text("running")
+    (results / "level.json").write_text("{}")
+    (results / "films" / "begun.part").mkdir(parents=True, exist_ok=True)  # a render under way, as the lab would
+elif what == "image":  # `docker image inspect`: the image exists only when the test says so
+    sys.exit(0 if os.environ.get("FAKE_IMAGE") == "yes" else 1)
+elif what == "inspect":
+    print("true" if (state / "lab").exists() else "false")
+elif what == "rm":
+    (state / "lab").unlink(missing_ok=True)
+'''
+
+# The agent with --ideas 0 flies the best; this one notes that it ran and does what FAKE_AGENT says.
+FAKE_AGENT = r'''import json, os, sys, time
+from pathlib import Path
+state, results = Path(os.environ["FAKE_STATE"]), Path(__file__).resolve().parents[1] / "results"
+with open(state / "calls", "a") as calls:  # whether the page was served before the agent began
+    calls.write("agent-after-page\n" if (results / "page.pid").exists() else "agent-before-page\n")
+how = os.environ.get("FAKE_AGENT", "")
+time.sleep(0.5)
+if how == "film":
+    (results / "films" / "done").mkdir(parents=True, exist_ok=True)
+    (results / "films" / "done" / "complete").write_text("")
+if how == "stopped":
+    with open(results / "story.jsonl", "a") as story:
+        story.write(json.dumps({"kind": "stopped", "why": "the film is refused (pin)"}) + "\n")
+time.sleep(float(os.environ.get("FAKE_AGENT_STAYS", "0")))
+'''
+
+FAKE_PAGE = r'''import os, time
+from pathlib import Path
+with open(Path(os.environ["FAKE_STATE"]) / "calls", "a") as calls:
+    calls.write("page\n")
+time.sleep(60)
+'''
+
+
+TEST_SHOW = {"AGENT_PERCENT_PORT": "8099", "LAB_NAME": "agent-percent-lab-test"}  # never the public page or lab
+
+
+class Start(unittest.TestCase):
+    """`show start` serves the page only once a film is stored, within its deadline, and leaves nothing on failure."""
+
+    def show(self, deadline=4, stored=False, hold=False, **settings):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        runner, state, binaries = root / "services" / "runner", root / "state", root / "bin"
+        monitor = root / "infra" / "monitor"
+        for path in (runner / "lab", runner / "agent", root / "services" / "web" / "live", state, binaries, monitor):
+            path.mkdir(parents=True)
+        text = (HERE / "show").read_text()
+        self.assertIn("FIRST_FILM=840\n", text)
+        (runner / "show").write_text(text.replace("FIRST_FILM=840\n", f"FIRST_FILM={deadline}\n"))
+        shutil.copy(HERE / "guard", runner / "guard")  # show runs it first; a temporary folder may hold a test show only
+        (runner / "agent" / "agent.py").write_text(FAKE_AGENT)
+        (root / "services" / "web" / "live" / "serve.py").write_text(FAKE_PAGE)
+        # The monitor's answer: 1 while it holds builds, as `monitor.py allows-build` does.
+        (monitor / "monitor.py").write_text(f"import sys\nsys.exit({1 if hold else 0})\n")
+        (binaries / "docker").write_text(FAKE_DOCKER)
+        (binaries / "docker").chmod(0o755)
+        results = runner / "results"
+        if stored:
+            (results / "films" / "kept").mkdir(parents=True)
+            (results / "films" / "kept" / "complete").write_text("")
+            (results / "films" / "killed.part").mkdir()  # left by a render that was killed
+        environment = {key: value for key, value in os.environ.items() if not key.startswith(("LAB_", "FAKE_"))}
+        environment |= {"PATH": f"{binaries}:{os.environ['PATH']}", "FAKE_STATE": str(state), **TEST_SHOW} | settings
+        began = time.monotonic()
+        done = subprocess.run(["sh", str(runner / "show"), "start"], env=environment, capture_output=True, text=True,
+                              timeout=60)
+        self.took = time.monotonic() - began
+        self.addCleanup(subprocess.run, ["sh", str(runner / "show"), "stop"], env=environment, capture_output=True)
+        calls = (state / "calls").read_text().split()
+        return done, calls, results, state
+
+    def left_behind(self, results, state):
+        self.assertFalse((state / "lab").exists(), "the lab is still there")
+        self.assertFalse((results / "page.pid").exists(), "the page is still there")
+        self.assertEqual(list((results / "films").glob("*.part")), [], "an unfinished render is still there")
+
+    def test_the_deadline_is_below_the_timeout_of_the_unit_that_runs_start(self):
+        text = (HERE / "show").read_text()
+        deadline = int(re.search(r"^FIRST_FILM=(\d+)$", text, re.M)[1])
+        timeout = int(re.search(r"TimeoutStartSec=(\d+)", text)[1])
+        self.assertEqual(deadline, 840)
+        self.assertLessEqual(deadline + 30, timeout)  # and room for `stop` after it
+
+    def test_a_missed_deadline_leaves_no_page_no_lab_and_no_unfinished_render(self):
+        done, calls, results, state = self.show(deadline=3)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the first film is not made (deadline)", done.stderr)
+        self.assertIn("agent-before-page", calls)
+        self.assertNotIn("The show is on", done.stdout)
+        self.left_behind(results, state)
+
+    def test_without_a_film_the_page_starts_once_the_first_one_is_complete(self):
+        done, calls, results, _ = self.show(deadline=30, FAKE_AGENT="film")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("agent-before-page", calls)
+        self.assertTrue((results / "page.pid").exists())
+        self.assertIn("The show is on", done.stdout)
+        self.assertTrue((results / "films" / "done" / "complete").exists())
+
+    def test_with_a_stored_film_the_page_starts_before_the_best_is_flown(self):
+        done, calls, results, _ = self.show(deadline=30, stored=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("agent-after-page", calls)
+        self.assertTrue((results / "films" / "kept" / "complete").exists(), "a complete film is kept across a start")
+        self.assertFalse((results / "films" / "killed.part").exists(), "an unfinished render goes at start")
+
+    def test_a_build_is_made_when_the_monitor_allows_it(self):
+        done, calls, results, _ = self.show(deadline=30, stored=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("build", calls)
+
+    def test_under_hold_the_show_starts_from_the_image_it_has_and_builds_none(self):
+        done, calls, results, _ = self.show(deadline=30, stored=True, hold=True, FAKE_IMAGE="yes")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("build", calls)
+        self.assertIn("run", calls)
+        self.assertIn("starts from the image it has", done.stderr)
+
+    def test_under_hold_without_an_image_the_show_refuses_in_plain_words_and_leaves_nothing(self):
+        done, calls, results, state = self.show(deadline=30, stored=True, hold=True)
+        self.assertEqual(done.returncode, 2)
+        self.assertNotIn("build", calls)
+        self.assertNotIn("run", calls)
+        self.assertIn("the disk is nearly full", done.stderr)
+        self.assertIn("no image to start from", done.stderr)
+        self.assertFalse((state / "lab").exists())
+
+    def test_a_refused_film_ends_the_wait_at_once_with_a_short_code(self):
+        done, calls, results, state = self.show(deadline=40, FAKE_AGENT="stopped", FAKE_AGENT_STAYS="20")
+        self.assertEqual(done.returncode, 1)
+        self.assertLess(self.took, 15)
+        self.assertEqual(done.stderr.strip().splitlines()[-1], "the first film is not made (stopped)")
+        self.left_behind(results, state)
+
+    def test_stop_keeps_complete_films_and_deletes_unfinished_ones(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "runner").mkdir()
+            shutil.copy(HERE / "show", root / "runner" / "show")
+            shutil.copy(HERE / "guard", root / "runner" / "guard")
+            films = root / "runner" / "results" / "films"
+            for name in ("whole", "cut.part", "cut"):
+                (films / name).mkdir(parents=True)
+            (films / "whole" / "complete").write_text("")
+            (films / "started").write_text("1")
+            binaries = root / "bin"
+            binaries.mkdir()
+            (binaries / "docker").write_text("#!/bin/sh\nexit 0\n")
+            (binaries / "docker").chmod(0o755)
+            done = subprocess.run(["sh", str(root / "runner" / "show"), "stop"], capture_output=True, text=True,
+                                  env=os.environ | {"PATH": f"{binaries}:{os.environ['PATH']}", **TEST_SHOW}, timeout=30)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(sorted(path.name for path in films.iterdir()), ["started", "whole"])
+
+
+class Guard(unittest.TestCase):
+    """The public show goes on air only from the show's own checkout at a commit of main (AP-41).
+
+    Each case runs `show` and `guard` in a throw-away clone of a throw-away repository in a temporary directory, with
+    `docker` replaced by a stub that only writes down how it was called, and with no git settings of the user.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = Path(folder.name)
+        (cls.folder / "gitconfig").write_text("")
+        stubs = cls.folder / "bin"
+        stubs.mkdir()
+        (stubs / "docker").write_text('#!/bin/sh\necho "$*" >> "$DOCKER_CALLS"\n')
+        (stubs / "docker").chmod(0o755)
+        cls.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR")}
+        cls.env.update(PATH=f"{stubs}:{os.environ['PATH']}", GIT_CONFIG_GLOBAL=str(cls.folder / "gitconfig"),
+                       GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.org",
+                       GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.org")
+        work = cls.folder / "work"
+        cls.git("init", "--quiet", "--initial-branch=main", str(work))
+        runner = work / "services" / "runner"
+        runner.mkdir(parents=True)
+        for script in ("show", "guard"):
+            shutil.copy2(HERE / script, runner / script)
+        (work / ".gitignore").write_text("services/runner/results*/\n")
+        cls.git("-C", str(work), "add", ".")
+        cls.git("-C", str(work), "commit", "--quiet", "-m", "first")
+        cls.older = cls.git("-C", str(work), "rev-parse", "HEAD").strip()
+        (work / "README").write_text("second\n")
+        cls.git("-C", str(work), "add", "README")
+        cls.git("-C", str(work), "commit", "--quiet", "-m", "second")
+        cls.origin = cls.folder / "origin.git"
+        cls.git("clone", "--quiet", "--bare", str(work), str(cls.origin))
+
+    @classmethod
+    def git(cls, *args):
+        return subprocess.run(["git", *args], env=cls.env, check=True, capture_output=True, text=True).stdout
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(dir=self.folder)
+        self.addCleanup(folder.cleanup)
+        self.calls = Path(folder.name) / "docker-calls"
+        self.clone = Path(folder.name) / "clone"
+        self.git("clone", "--quiet", str(self.origin), str(self.clone))
+
+    def mark(self):
+        self.git("-C", str(self.clone), "config", "agent-percent.checkout", "show")
+
+    def show(self, *args, where=None, **settings):
+        env = dict(self.env, DOCKER_CALLS=str(self.calls), **settings)
+        return subprocess.run(["sh", str((where or self.clone) / "services" / "runner" / "show"), *args], env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def docker(self):
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def assertAllowed(self, done):
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("allowed", done.stdout)
+
+    def assertRefused(self, done, reason):
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn(reason, done.stderr)
+
+    def test_the_shows_own_checkout_at_main_is_allowed(self):
+        self.mark()
+        self.assertAllowed(self.show("check"))
+
+    def test_an_older_commit_of_main_is_allowed_for_a_rollback(self):
+        self.mark()
+        self.git("-C", str(self.clone), "checkout", "--quiet", "--detach", self.older)
+        self.assertAllowed(self.show("check"))
+
+    def test_results_and_other_ignored_files_are_not_local_changes(self):
+        self.mark()
+        (self.clone / "services" / "runner" / "results").mkdir()
+        (self.clone / "services" / "runner" / "results" / "best.json").write_text("{}")
+        self.assertAllowed(self.show("check"))
+
+    def test_a_development_checkout_is_refused(self):
+        self.assertRefused(self.show("check"), "this is a development checkout")
+
+    def test_a_worktree_of_the_shows_checkout_is_refused(self):
+        self.mark()
+        tree = self.clone.parent / "tree"
+        self.git("-C", str(self.clone), "worktree", "add", "--quiet", "--detach", str(tree))
+        self.assertRefused(self.show("check", where=tree), "a worktree of the show's clone")
+
+    def test_a_changed_file_is_refused(self):
+        self.mark()
+        with open(self.clone / "README", "a") as file:
+            file.write("changed\n")
+        self.assertRefused(self.show("check"), "has local changes")
+
+    def test_an_untracked_file_is_refused(self):
+        self.mark()
+        (self.clone / "services" / "runner" / "new.py").write_text("")
+        self.assertRefused(self.show("check"), "has local changes")
+
+    def test_a_commit_not_on_main_is_refused(self):
+        self.mark()
+        (self.clone / "README").write_text("not merged\n")
+        self.git("-C", str(self.clone), "commit", "--quiet", "-am", "not merged")
+        self.assertRefused(self.show("check"), "is on a commit that is not on main")
+
+    def test_start_and_think_are_refused_before_anything_runs(self):
+        for command in ("start", "think"):
+            self.assertRefused(self.show(command), "this is a development checkout")
+        self.assertEqual(self.docker(), [])
+        self.assertFalse((self.clone / "services" / "runner" / "results").exists())
+
+    def test_a_test_show_needs_its_own_port_and_its_own_lab(self):
+        self.assertAllowed(self.show("check", AGENT_PERCENT_PORT="8028", LAB_NAME="agent-percent-lab-test"))
+        for settings in ({"AGENT_PERCENT_PORT": "8028"}, {"LAB_NAME": "agent-percent-lab-test"},
+                         {"AGENT_PERCENT_PORT": "8028", "LAB_NAME": "agent-percent-lab"},
+                         {"AGENT_PERCENT_PORT": "8018", "LAB_NAME": "agent-percent-lab-test"}):
+            self.assertRefused(self.show("check", **settings), "a test show needs both")
+
+    # Ports that a reader of numbers takes for 8018, or that are no port at all. serve.py reads the port with int(),
+    # Docker and git read names and paths in their own ways: the guard must not compare a spelling that its consumer
+    # reads as the public identity, so it takes only one strict form of each and refuses every other.
+    ODD_PORTS = ("08018", " 8018", "8018 ", "+8018", "8_018", "8018\n", "0x1f52", "٨٠١٨", "0", "65536", "8028a", "-1")
+    ODD_NAMES = ("/agent-percent-lab", "agent-percent-lab/", "Agent-Percent-Lab", " agent-percent-lab",
+                 "agent-percent-lab ", "agent-percent-lab-", "agent-percent-lab-Test", "agent-percent-lab-a b",
+                 "agent-percent-lab-a/b", "abc123", "x")
+
+    def test_a_port_in_any_other_spelling_than_plain_digits_is_refused(self):
+        for port in self.ODD_PORTS:
+            done = self.show("check", AGENT_PERCENT_PORT=port, LAB_NAME="agent-percent-lab-test")
+            self.assertEqual(done.returncode, 2, repr(port))
+            self.assertNotIn("allowed", done.stdout, repr(port))
+
+    def test_a_lab_name_in_any_other_form_is_refused(self):
+        for name in self.ODD_NAMES:
+            done = self.show("check", AGENT_PERCENT_PORT="8028", LAB_NAME=name)
+            self.assertEqual(done.returncode, 2, repr(name))
+            self.assertNotIn("allowed", done.stdout, repr(name))
+
+    def test_no_odd_lab_name_removes_a_lab_from_a_development_checkout(self):
+        for name in self.ODD_NAMES:
+            self.assertEqual(self.show("stop", LAB_NAME=name).returncode, 0, repr(name))
+        self.assertEqual([call for call in self.docker() if call.startswith("rm")], [])
+
+    def test_the_page_reads_the_port_as_strictly_as_the_guard(self):
+        self.assertEqual([serve.page_port(text) for text in (None, "", "8028", "65535", "1")], [8018, 8018, 8028, 65535, 1])
+        for port in self.ODD_PORTS:
+            with self.assertRaises(SystemExit, msg=repr(port)):
+                serve.page_port(port)
+
+    def test_git_settings_in_the_environment_do_not_point_the_guard_at_another_checkout(self):
+        self.mark()
+        development = self.clone.parent / "development"
+        self.git("clone", "--quiet", str(self.origin), str(development))
+        clone, git = str(self.clone), "GIT_"
+        for settings in ({git + "DIR": f"{clone}/.git", git + "WORK_TREE": clone}, {git + "DIR": f"{clone}/.git"},
+                         {git + "COMMON_DIR": f"{clone}/.git"},
+                         {git + "CONFIG_COUNT": "1", git + "CONFIG_KEY_0": "agent-percent.checkout",
+                          git + "CONFIG_VALUE_0": "show"},
+                         {git + "CONFIG_PARAMETERS": "'agent-percent.checkout'='show'"}):
+            self.assertRefused(self.show("check", where=development, **settings), "this is a development checkout")
+
+    def test_the_public_lab_is_not_removed_from_a_development_checkout(self):
+        for command in ("stop", "forget"):
+            done = self.show(command)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("the lab agent-percent-lab is left running", done.stderr)
+        self.assertNotIn("rm --force agent-percent-lab", self.docker())
+
+    def test_the_shows_own_checkout_and_a_test_show_stop_their_own_lab(self):
+        self.mark()
+        self.assertEqual(self.show("stop").returncode, 0)
+        development = self.clone.parent / "development"
+        self.git("clone", "--quiet", str(self.origin), str(development))
+        self.assertEqual(self.show("stop", where=development, LAB_NAME="agent-percent-lab-test").returncode, 0)
+        self.assertEqual(self.docker(), ["rm --force agent-percent-lab", "rm --force agent-percent-lab-test"])
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 title: Agent% status
 status: active
 owner: the maintainer
-last_updated: 2026-12-15
+last_updated: 2026-12-16
 ---
 
 # Status
@@ -12,11 +12,11 @@ last_updated: 2026-12-15
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
-**Next:** the backlog in rank: the live show runs from its own checkout of `main`, not
-from a development checkout (AP-41, a bug against ADR-002), the load of a resting show (AP-22), a monitor that warns
-before the shared server's disk or memory runs out and cleans up the project's own files (AP-40), the maintainer's
-fixes to the page (AP-21), the development system's state on the page (AP-25). After that product and support take
-turns, and an obvious bug goes before both: the server deploys from `main` (AP-24), the page gets three screens, the
+**Next:** the resource monitor is built (AP-40, done; AP-24's deploy installs it), the page has three screens (AP-27)
+and the live show runs from its own checkout of `main` (AP-42, AP-43); then the backlog in rank:
+the maintainer's fixes to the page (AP-21), the development system's state on the page with the monitor's alarms
+(AP-25). After that product and support take turns, and an obvious bug goes before both: the server deploys from
+`main` and installs the monitor (AP-24), the page gets three screens, the
 live search first, the Agentic Lab and a CV placeholder (AP-27), the server is set up by script (AP-23), the Agentic
 Lab lists the backlog (AP-28). The order is the rank of the tickets in `board/backlog/`; the Agentic Lab is EPIC-07.
 
@@ -41,9 +41,12 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       Agentic Lab (AP-38). Merging each ticket to `main` stays as it is.
 - [ ] Ideas from published guides, demo files and videos of runs (AP-39): priority to be estimated by AP-29 and AP-30;
       the terms of each source kind are read before use, and a doubt goes to the maintainer as a request.
-- [ ] The shared server's disk was 84 % used on 2026-12-15, up from 78 % the same morning: a resource monitor with
-      alarms and a clean-up of the project's own files (AP-40, ranked second). Whether alarms are also pushed to the
-      maintainer's devices, and by which channel: `admin/requests/2026-12-15-alarm-push-channel.md`.
+- [ ] The shared server's disk was 86 % used on 2026-12-15, up from 78 % the same morning: the resource monitor
+      (AP-40, `docs/monitoring.md`) is built in `infra/monitor/` and not installed yet. Its alarms show at the start of
+      every session, in request texts that a session files into `admin/requests/`, and through ntfy once the
+      maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the film writer's hold and the
+      show's build check are in; AP-24's deploy installs it and measures its cost, and holds its own builds; the page
+      line is AP-25's and AP-32's.
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.
@@ -53,4 +56,6 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 
 - First game: Freedoom, level E1M2 on the lowest difficulty; the time to reach is 55.49 s (ADR-003).
 - GitHub account: `trivox-and-ai`.
+- The public show runs only from its own checkout of `main`, `~/show/agent-percent`, brought to a newer `main` by
+  `infra/prod-server/show-checkout` (AP-41); the user service starts it from there since the cutover (AP-42).
 - Ticket keys: `AP-n`, next free number in `board/README.md`.
