@@ -46,8 +46,9 @@ removed, and a change to the Definition of Done all still refuse. Only `origin/m
 the tool does not fetch. With no such ref, no common commit or a git error, every change counts. What this does not
 stop: a ticket that, after its checks, resets one of its own files to `main`'s version, and any content that `main`
 itself carries unchecked. Nor does it stop a deliberate way around it: `git update-index --skip-worktree` on an
-edited file, or moving `refs/remotes/origin/main` by hand (AP-44's test showed both); no agent's work needs either. All
-of these are named in the revisit clause of `docs/decisions/2026-12-16-ready-ignores-files-from-main.md`.
+edited file, or moving `refs/remotes/origin/main` by hand (AP-44's test showed both); no agent's work needs either. The
+decision (`docs/decisions/2026-12-16-ready-ignores-files-from-main.md`) names none of these one by one; each is a
+change its checks never saw, and if one is found in use, that decision is revisited.
 
 `blocked_by:` holds ticket keys or `request/<file>`, separated by commas. A ticket blocks until it is in
 `done/`, a request until its status is `answered` or `done`; a declined request keeps blocking until the
