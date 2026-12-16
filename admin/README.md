@@ -13,3 +13,8 @@ maintainer's own session.
 What the dialogue is for: asking how and why a ticket went the way it did; adding, tuning or deleting rules;
 discussing real-world needs and suggestions; opening tickets. A rule changed here names the session in its
 reason line.
+
+**Server alarms come first.** Every session in this repository starts with the resource monitor's brief (a
+`SessionStart` hook, `docs/monitoring.md`): request texts waiting in its outbox, then the open alarms. It prints
+nothing when all is well. The session files the waiting texts with `python3 infra/monitor/monitor.py file-requests .`
+on a branch, and commits them to `requests/` through a pull request; the monitor itself never writes into a checkout.

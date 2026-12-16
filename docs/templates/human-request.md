@@ -1,7 +1,7 @@
 ---
 title:
 status: open          # open | answered | done | declined
-kind:                 # money | account | legal | public-content | rule-loosening
+kind:                 # money | account | legal | public-content | rule-loosening | server
 raised_by:            # role and ticket
 blocks:               # ticket KEYs
 created: YYYY-MM-DD

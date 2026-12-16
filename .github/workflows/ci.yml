@@ -20,6 +20,8 @@ jobs:
         run: python3 -m unittest discover -s tools/tests -p test_usage_guard.py
       - name: Show tests
         run: python3 services/runner/test_show.py
+      - name: Resource monitor tests
+        run: python3 infra/monitor/test_monitor.py
       - name: Show checkout tests (its hook and its infra script)
         run: |
           python3 -m unittest discover -s tools/tests -p test_show_checkout_hook.py
