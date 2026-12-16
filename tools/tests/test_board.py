@@ -310,7 +310,6 @@ class BoardTest(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         (self.root / "tool.py").write_text("old")
         (self.root / "twin.txt").write_text("new")
-        (self.root / "gone.py").write_text("x")
         (self.root / ".gitignore").write_text("kept.txt\n")
         (self.root / "kept.txt").write_text("new")
         self.commit()
@@ -318,6 +317,7 @@ class BoardTest(unittest.TestCase):
         self.git("commit", "-q", "-m", "kept")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("checkout", "-q", "-b", "ticket")
+        (self.root / "fresh.py").write_text("the ticket's own file")
         self.reviewed("AP-1")
         if close:
             self.ok("move", "AP-1", "done")
@@ -344,7 +344,7 @@ class BoardTest(unittest.TestCase):
             self.git("rm", "-q", "tool.py")
 
         def vanished():
-            (self.root / "gone.py").unlink()
+            (self.root / "fresh.py").unlink()
 
         def dod():
             self.edit("done/001-AP-1.md", "it stops", "it slows down")
@@ -360,15 +360,13 @@ class BoardTest(unittest.TestCase):
             self.git("rm", "-q", "--cached", "kept.txt")
 
         cases = [("a", edited, "AP-1: tool.py changed after"), ("b", lambda: edited("other.py", "again"), "AP-1: other.py changed after"),
-                 ("c", deleted, "AP-1: tool.py changed after"), ("d", vanished, "AP-1: gone.py changed after"),
+                 ("c", deleted, "AP-1: tool.py changed after"), ("d", vanished, "AP-1: fresh.py changed after"),
                  ("e", dod, "AP-1: the Definition of Done changed after"), ("f", executable, "AP-1: tool.py changed after"),
                  ("g", symlink, "AP-1: tool.py changed after"), ("h", unindexed, "AP-1: kept.txt changed after")]
         for case, change, reason in cases:
             with self.subTest(case=case):
                 self.setUp()
                 self.merged_main(change={"other.py": "from main"} if case == "b" else None)
-                if case == "d":
-                    self.git("checkout", "-q", "ticket")
                 change()
                 self.commit()
                 self.refused(reason, "ready", "AP-1")
