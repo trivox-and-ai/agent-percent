@@ -15,7 +15,9 @@ For each case it must stop, the plan names, one row per case and never one row f
 through. A refusal check
 that passes on today's code shows nothing until that version makes it fail.
 The plan names, for each Definition-of-Done item, the check that proves it before the merge. An item that only a deploy
-or a run on the server after the merge can prove is moved word for word to a follow-up ticket before the build, and
+or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
+ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
+ticket; and
 the plan is not approved while it holds such an item. Every figure the plan's pass rests on (a threshold, a time, a
 rate) is given with its present value, measured on the machine where the item is judged. A figure not measured is
 marked as an estimate, and the decider does not approve a plan whose pass rests on one. A plan that changes a running
@@ -32,6 +34,8 @@ get a commit of their own. The branch starts from `main`. Work on another unmerg
 included, reaches `main` through its own pull request first; never merge such a branch into a ticket branch.
 
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Commit, push, open the pull request.
+   Wait for CI on that commit before step 2. A red CI is a failed build: fix the kind of fault as in step 2 and push
+   again. No check starts on a commit CI has not passed.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
    describe the change to any of them. When an item can be proven only by a running service, tell the tester it may
@@ -83,7 +87,8 @@ included, reaches `main` through its own pull request first; never merge such a 
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
 
 When an agent returns, put the token count its task reports into `tokens_out` of its record as
-`total <n>`, and, when `model:` is empty, the model it ran on, until the run-log tool (AP-3) does it.
+`total <n>`, and the model it ran on into `model`, until the run-log tool (AP-3) does it. `board.py ready` and
+`move done` refuse a latest compliance, review or test record whose `model:` or `tokens_out:` is empty.
 
 If the named agent type is not available in the session, start a general-purpose agent with the model named in
 the agent's file and tell it to follow `.claude/agents/<name>.md`.

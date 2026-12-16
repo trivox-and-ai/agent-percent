@@ -61,10 +61,10 @@ class BoardTest(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", "x")
         return self.git("rev-parse", "HEAD")
 
-    def record(self, key, name, result, commit=None):
+    def record(self, key, name, result, commit=None, model="sonnet", tokens="total 100"):
         folder = self.root / "runs" / key
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(f"---\nticket: {key}\nresult: {result}\ncommit: {commit or self.commit()}\n---\n\n## Summary\n")
+        (folder / name).write_text(f"---\nticket: {key}\nresult: {result}\ncommit: {commit or self.commit()}\nmodel: {model}\ntokens_out: {tokens}\n---\n\n## Summary\n")
 
     def planned(self, key):
         """The compliance agent has cleared the plan."""
@@ -301,6 +301,29 @@ class BoardTest(unittest.TestCase):
         (self.root / "tool.py").write_text("slipped in")
         self.commit()
         self.refused("tool.py changed after", "ready", "AP-1")
+
+    def test_ready_refuses_a_record_without_model_or_tokens(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.reviewed("AP-1")
+        for stage, result in (("compliance", "clear"), ("review", "merge"), ("test", "pass")):
+            name = f"{'03' if stage == 'test' else '02'}-{stage}.md"
+            for field, empty in (("model", dict(model="")), ("tokens_out", dict(tokens=""))):
+                with self.subTest(record=name, field=field):
+                    self.record("AP-1", name, result, **empty)
+                    self.refused(f"{name} has an empty {field}:", "move", "AP-1", "done")
+            self.record("AP-1", name, result)
+        self.ok("move", "AP-1", "done")
+        self.record("AP-1", "03-test.md", "pass", tokens="")
+        self.commit()
+        self.refused("03-test.md has an empty tokens_out:", "ready", "AP-1")
+
+    def test_ready_looks_only_at_the_latest_record_of_a_stage(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.reviewed("AP-1")
+        self.record("AP-1", "01-review.md", "merge", model="", tokens="")
+        self.ok("move", "AP-1", "done")
+        self.commit()
+        self.ok("ready", "AP-1")
 
     def merged_main(self, publish=True, change=None, close=True):
         """A ticket whose checks passed at a commit, then an update from main: main gets a commit that changes tool.py

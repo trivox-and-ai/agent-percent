@@ -243,6 +243,9 @@ class Board:
         for stage, wanted in (("compliance", "clear"), ("review", "merge"), ("test", "pass")):
             latest = self.latest(key, stage, wanted)
             name = latest.path.name
+            for field in ("model", "tokens_out"):
+                if not latest.get(field):
+                    raise Refused(f"{key}: {name} has an empty {field}: (put in the model and the token count of the agent)")
             changed = self.changed_since(latest.get("commit"), name)
             if changed:
                 raise Refused(f"{key}: {', '.join(changed)} changed after {name}")
