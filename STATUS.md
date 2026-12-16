@@ -33,6 +33,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] An account on a streaming platform: the maintainer's action, after AP-1 and AP-4. Videos are hosted on the
       project's own website (AP-20); the maintainer adds a video platform later.
 - [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
+- [ ] Whether one heavy build may run with light builds beside it, replacing "one ticket in build at a time":
+      `admin/requests/2026-12-16-heavy-and-light-builds.md`. Until then no third build starts.
 - [ ] The list of private values is empty, so names and streets are not checked:
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
