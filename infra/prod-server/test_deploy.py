@@ -991,6 +991,12 @@ class Viewer(unittest.TestCase):
         data = self.ask(b"GET /" + b"a" * 5000 + b" HTTP/1.1\r\n\r\n")
         self.assertTrue(data.startswith(b"HTTP/1.1 400 "), data[:40])
 
+    def test_a_head_over_its_cap_is_refused_however_it_arrives(self):
+        head = b"GET / HTTP/1.1\r\nX-Pad: " + b"a" * 9000 + b"\r\n\r\n"
+        self.assertTrue(self.ask(head).startswith(b"HTTP/1.1 400 "), "a 9 KB head sent at once")
+        self.assertTrue(self.ask(b"GET / HTTP/1.1\r\nX-Pad: " + b"a" * 8000 + b"\r\n\r\n").startswith(b"HTTP/1.1 200 "),
+                        "a head under the cap is answered")
+
     def test_the_stand_in_answers_never_with_a_server_error(self):
         for path in (b"/", b"/lab", b"/cv", b"/story", b"/level"):
             self.assertTrue(self.ask(b"GET " + path + b" HTTP/1.1\r\n\r\n").startswith(b"HTTP/1.1 200 "), path)
@@ -1387,6 +1393,104 @@ class Rollback(unittest.TestCase):
             state.add("good", world.head())
             state.add("good", "e" * 40)
             self.assertEqual(module.last_good(state, "1" * 40), world.head())
+
+
+class Damaged(unittest.TestCase):
+    """Round 2 (14-test.md, row 43): every file the deploy reads that a crash, a full disk or a person could damage
+    survives any bytes (empty, cut short, not UTF-8, the wrong shape of JSON): read as nothing, or repaired with an
+    alarm, never a crash. One test per reader."""
+
+    BAD = b"\xff\xfe\x00 not text \xc3("
+
+    def test_damaged_commit_lists_neither_stop_the_deploy_nor_bring_a_failed_commit_back(self):
+        world = World(self)
+        world.lab_running()
+        good = world.commit("Merge pull request #1 from trivox-and-ai/agent/AP-80-good", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        failed = world.commit("Merge pull request #2 from trivox-and-ai/agent/AP-81-bad", {"broken": "1\n",
+                              "services/runner/x.py": "x\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 1)
+        for name in ("good", "failed"):
+            with open(world.state / name, "ab") as damaged:
+                damaged.write(self.BAD + b"\n" + b"c" * 17)  # bad bytes, then a commit cut short by a crash
+        code, text = world.deploy("auto")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(world.head(), good, "the failed commit is still in its list and is not tried again")
+        self.assertEqual((world.state / "failed").read_bytes().decode("ascii").split(), [failed], "repaired when read")
+        brief = world.deploy("brief")[1]
+        self.assertIn("damaged", brief)
+        newer = world.commit("Merge pull request #3 from trivox-and-ai/agent/AP-82-fix", {"docs/b.md": "b\n"},
+                             removed=["broken"], push=True)
+        code, text = world.deploy(newer)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(world.head(), newer)
+        listed = (world.state / "good").read_bytes().decode("ascii").split()
+        self.assertEqual(listed[-2:], [good, newer], "the good list repaired when read, its commits kept")
+        self.assertIn("damaged", world.deploy("brief")[1], "the alarm stays through the deploy that found the damage")
+
+    def test_damaged_or_misshapen_json_files_of_the_state_are_taken_as_empty(self):
+        world = World(self)
+        world.lab_running()
+        module = world.load()
+        world.state.mkdir(mode=0o700, exist_ok=True)
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            state = module.State(module.Settings())
+            for name, default, wrong in (("held.json", {}, b"[1]"), ("alarms.json", [], b"{}"), ("recent.json", [], b'"x"')):
+                for data in (self.BAD, b"", b"[" * 100000, wrong):
+                    (world.state / name).write_bytes(data)
+                    self.assertEqual(state.read(name, default), default, (name, data[:10]))
+        (world.state / "alarms.json").write_bytes(self.BAD)
+        (world.state / "recent.json").write_bytes(b"{}")
+        (world.state / "held.json").write_bytes(b"[1]")
+        world.commit("Merge pull request #4 from trivox-and-ai/agent/AP-83-docs", {"docs/c.md": "c\n"}, push=True)
+        code, text = world.deploy("auto")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(world.deploy("brief")[0], 0)
+
+    def test_a_damaged_installed_unit_or_settings_file_is_written_again(self):
+        world = World(self, page=False)
+        self.assertEqual(world.deploy("install")[0], 0)
+        unit = world.home / ".config" / "systemd" / "user" / f"{TEST_UNITS}-page.service"
+        settings = world.home / "deploy.env"
+        good_unit, good_settings = unit.read_bytes(), settings.read_bytes()
+        unit.write_bytes(self.BAD)
+        settings.write_bytes(self.BAD)
+        code, text = world.deploy("install")
+        self.assertEqual(code, 0, text)
+        self.assertEqual((unit.read_bytes(), settings.read_bytes()), (good_unit, good_settings))
+        self.assertNotIn("\xff", text)
+        unit.write_bytes(self.BAD)
+        module = world.load()
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            self.assertTrue(module.install_units_needed(module.Settings(), world.head()))
+
+    def test_damaged_files_of_the_show_are_read_as_nothing(self):
+        world = World(self)
+        module = world.load()
+        results = world.checkout / "services" / "runner" / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        for data in (self.BAD, b"\xff" * 20, b"", b"12\xff"):
+            (results / "agent.pid").write_bytes(data)
+            (results / "page.pid").write_bytes(data)
+            (results / "ideas.jsonl").write_bytes(b'{"end": "done"}\n' + data)
+            (results / "updating").write_bytes(data)
+            with mock.patch.dict(os.environ, world.env, clear=True):
+                self.assertFalse(module.agent_alive(), data)
+                self.assertFalse(module.idea_open(), data)
+                self.assertEqual(module.wait_for_idea(), "none")
+                self.assertEqual(module.read_marker(), {}, data)
+                self.assertIsNone(module.retire_old_page(module.Settings()))
+        (results / "updating").write_bytes(b"[" * 100000)
+        self.assertEqual(module.read_marker(), {})
+        thresholds = world.checkout / "infra" / "monitor" / "thresholds.toml"
+        thresholds.write_bytes(self.BAD)
+        self.assertEqual(module.critical_free_gb(), 3.0)
+        marker = REPO / "services" / "runner" / "results" / "updating"
+        with mock.patch.object(updating, "MARKER", results / "updating"):
+            for data in (self.BAD, b"[" * 100000):
+                (results / "updating").write_bytes(data)
+                self.assertFalse(updating.failed(), "a damaged marker is read as being updated")
+        self.assertFalse(marker.exists() and marker.read_bytes() == self.BAD)
 
 
 class Records(unittest.TestCase):

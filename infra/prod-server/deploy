@@ -15,6 +15,7 @@ only on others. It prints fixed words, a part's letter, numbers and short commit
 response body or a raw error. Exit: 0 done or nothing to do, 1 failed (rolled back or not), 2 refused, 3 held by the
 disk, 4 another deploy is running, 5 the public repository did not answer.
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -225,6 +226,7 @@ class State:
         self.folder = settings.state
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock_fd = None
+        self.damaged = False
 
     def lock(self):
         """The deploy's lock; the kernel lets it go when the holder dies. Its descriptor is never inherited."""
@@ -238,11 +240,20 @@ class State:
         return True
 
     def commits(self, name):
+        """The commits of a list. Any bytes are read (a crash, a full disk or a person may have damaged the file): what
+        is not a commit is dropped, the list is written again clean, and an alarm says so once."""
         try:
-            text = (self.folder / name).read_text()[:LIST_CAP * 50]
+            data = (self.folder / name).read_bytes()[:LIST_CAP * 50]
         except OSError:
             return []
-        return [line for line in text.split() if COMMIT.fullmatch(line)]
+        words = data.decode("ascii", "replace").split()
+        found = [word for word in words if COMMIT.fullmatch(word)]
+        if len(found) != len(words) or (data and not data.endswith(b"\n")):
+            with contextlib.suppress(OSError):
+                write(self.folder / name, "".join(c + "\n" for c in found))
+                alarm(self, "warning", "state-damaged")
+            self.damaged = True
+        return found
 
     def add(self, name, commit, keep=None):
         found = [c for c in self.commits(name) if c != commit] + [commit]
@@ -252,10 +263,20 @@ class State:
         write(self.folder / name, "".join(c + "\n" for c in found))
 
     def read(self, name, default):
+        """A JSON file of the state, or the default when it is missing, damaged (any bytes) or of another shape."""
         try:
-            return json.loads((self.folder / name).read_text()[:2 ** 20])
-        except (OSError, ValueError):
+            value = json.loads((self.folder / name).read_bytes()[:2 ** 20])
+        except (OSError, ValueError, RecursionError):
             return default
+        return value if isinstance(value, type(default)) else default
+
+
+def read_bytes(path):
+    """A file as bytes, or None when it cannot be read: a comparison then finds it different and writes it again."""
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 def write(path, text, mode=None):
@@ -353,6 +374,8 @@ ALARM_WORDS = {
     "failed-no-target": "the deploy of {commit}{ticket} failed its health check and there is no commit to roll back to: "
                         "the page says that the update failed, and nothing more is tried",
     "half-way": "an earlier deploy stopped half-way (to {commit}); it was finished or rolled back",
+    "state-damaged": "a list of the deploy's state (the good or the failed commits) was damaged and was written again "
+                     "with what could be read; a failed commit it named may be tried once more",
 }
 
 
@@ -502,7 +525,7 @@ def install_units(settings, commit):
         name, kind = role.split(".")
         target = settings.unit_dir / f"{settings.unit(name)}.{kind}"
         new = render(text, settings)
-        if target.is_file() and target.read_text() == new:
+        if target.is_file() and read_bytes(target) == new.encode():
             continue
         write(target, new)
         touched = True
@@ -615,9 +638,9 @@ def idea_open():
 
 def agent_alive():
     try:
-        number = (RESULTS / "agent.pid").read_text()[:20].strip()
-        return number.isdigit() and b"agent/agent.py" in Path(f"/proc/{number}/cmdline").read_bytes()
-    except OSError:
+        number = (RESULTS / "agent.pid").read_bytes()[:20].strip()
+        return number.isdigit() and b"agent/agent.py" in Path(f"/proc/{int(number)}/cmdline").read_bytes()
+    except (OSError, ValueError):
         return False
 
 
@@ -640,8 +663,8 @@ def write_marker(before, target, failed=False):
 
 def read_marker():
     try:
-        data = json.loads((RESULTS / "updating").read_text()[:4096])
-    except (OSError, ValueError):
+        data = json.loads((RESULTS / "updating").read_bytes()[:4096])
+    except (OSError, ValueError, RecursionError):
         return {} if (RESULTS / "updating").exists() else None
     return data if isinstance(data, dict) else {}
 
@@ -795,7 +818,7 @@ def retire_old_page(settings):
     Only a process whose command line is the page's is signalled; nothing is started here. Returns once the port is
     free or the process gone, within 5 s."""
     try:
-        number = int((RESULTS / "page.pid").read_text()[:20].strip())
+        number = int((RESULTS / "page.pid").read_bytes()[:20].strip())
         if b"live/serve.py" not in Path(f"/proc/{number}/cmdline").read_bytes():
             return
         os.kill(number, signal.SIGTERM)
@@ -913,7 +936,7 @@ def install_units_needed(settings, commit):
         text = git("show", f"{commit}:{path}", check=False)
         name, kind = role.split(".")
         target = settings.unit_dir / f"{settings.unit(name)}.{kind}"
-        if text and (not target.is_file() or target.read_text() != render(text, settings)):
+        if text and (not target.is_file() or read_bytes(target) != render(text, settings).encode()):
             return True
     return False
 
@@ -956,7 +979,9 @@ def switch_and_check(settings, state, fields, before, target, group, units, lab)
             fields["public_check"] = int(line) if code == 0 and re.fullmatch(r"\d{3}", line) else None
             (RESULTS / "updating").unlink(missing_ok=True)
             docker("image", "prune", "--force", "--filter", "label=agent-percent.project=1", seconds=120)
-            write(state.folder / "alarms.json", "[]")
+            # a deploy that passed clears the alarms, except a damaged list found in this run, which waits for a session
+            kept = [a for a in state.read("alarms.json", []) if isinstance(a, dict) and a.get("kind") == "state-damaged"]
+            write(state.folder / "alarms.json", json.dumps(kept[-1:] if state.damaged else []))
         record(state, fields)
         say(f"{fields['result']}: {short(fields.get('before'))} -> {short(fields.get('after'))}")
         return outcome
@@ -1056,8 +1081,8 @@ def install(settings):
     text = "".join(f"{k}={values[k]}\n" for k in SETTINGS_KEYS if k in values)
     if any(c in text.replace("\n", "") for c in "\r\0"):
         raise Refused("the show's settings hold a value a settings file cannot carry")
-    old = settings.deploy_env.read_text() if settings.deploy_env.is_file() else None
-    if old != text:
+    old = read_bytes(settings.deploy_env) if settings.deploy_env.is_file() else None
+    if old != text.encode():
         fd = os.open(settings.deploy_env.with_name(settings.deploy_env.name + ".new"),
                      os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
         os.fchmod(fd, 0o600)

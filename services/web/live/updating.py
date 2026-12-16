@@ -47,7 +47,7 @@ def failed():
         with open(MARKER, "rb") as marker:
             data = json.loads(marker.read(MARKER_BYTES))
         return isinstance(data, dict) and data.get("failed") is True
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
 
 
@@ -112,6 +112,9 @@ class Handler(socketserver.BaseRequestHandler):
             data += chunk
             if b"\n" not in data and len(data) > LINE_BYTES:
                 return None
+        ends = [i + len(mark) for mark in (b"\r\n\r\n", b"\n\n") if (i := data.find(mark)) >= 0]
+        if min(ends) > HEAD_BYTES:  # the cap holds for the head however it arrived, also in its last piece
+            return None
         line = data.split(b"\n", 1)[0].rstrip(b"\r")
         if len(line) > LINE_BYTES:
             return None

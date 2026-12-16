@@ -126,14 +126,14 @@ MUTATIONS = [
      "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
     ("DoD: the timers not enabled", D, [('        if not systemctl("enable", "--now", f"{wanted.unit(name)}.{kind}"):', "        if not True:")],
      "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
-    ("DoD: a second install doubles the units", D, [("        if target.is_file() and target.read_text() == new:\n            continue\n        write(target, new)",
+    ("DoD: a second install doubles the units", D, [("        if target.is_file() and read_bytes(target) == new.encode():\n            continue\n        write(target, new)",
                                                      '        write(target, (target.read_text() if target.is_file() else "") + new)')],
      "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
     ("04 cond. 8: every line of the show's settings copied", D, [("        if sep and key.strip() in SETTINGS_KEYS:", "        if sep:"),
                                                                  ('    text = "".join(f"{k}={values[k]}\\n" for k in SETTINGS_KEYS if k in values)',
                                                                   '    text = "".join(f"{k}={v}\\n" for k, v in values.items())')],
      "Install.test_install_writes_the_settings_and_the_units_and_enables_the_timers_once"),
-    ("cond. 12: a changed value not written again", D, [("    if old != text:", "    if old is None:")],
+    ("cond. 12: a changed value not written again", D, [("    if old != text.encode():", "    if old is None:")],
      "Install.test_a_changed_value_of_the_shows_settings_is_written_again"),
     ("cond. 16 (compliance 2): a refusal that prints the value", D,
      [('raise Refused("AGENT_PERCENT_PORT must be a plain port number such as 8028")',
@@ -252,6 +252,33 @@ MUTATIONS = [
                                      "        if commit != besides:")],
      "Rollback.test_the_lists_are_capped_and_a_gone_commit_is_skipped"),
     # ----- the record, L6, L10, compliance 1
+    # ----- round 2: every file the deploy reads survives any bytes (14-test.md, row 43)
+    ("round 2: a commit list read as UTF-8 text", D,
+     [('        words = data.decode("ascii", "replace").split()', '        words = data.decode().split()')], "Damaged.test_damaged_commit_lists_neither_stop_the_deploy_nor_bring_a_failed_commit_back"),
+    ("round 2: a damaged commit list repaired without an alarm", D,
+     [('                alarm(self, "warning", "state-damaged")\n', "")], "Damaged.test_damaged_commit_lists_neither_stop_the_deploy_nor_bring_a_failed_commit_back"),
+    ("round 2: the damage alarm cleared by the deploy that found it", D,
+     [('json.dumps(kept[-1:] if state.damaged else [])', '"[]"')], "Damaged.test_damaged_commit_lists_neither_stop_the_deploy_nor_bring_a_failed_commit_back"),
+    ("round 2: a state JSON file of the wrong shape taken as it is", D,
+     [("        return value if isinstance(value, type(default)) else default", "        return value")], "Damaged.test_damaged_or_misshapen_json_files_of_the_state_are_taken_as_empty"),
+    ("round 2: a deeply nested state JSON file", D,
+     [("        except (OSError, ValueError, RecursionError):\n            return default\n        return value if",
+       "        except (OSError, ValueError):\n            return default\n        return value if")], "Damaged.test_damaged_or_misshapen_json_files_of_the_state_are_taken_as_empty"),
+    ("round 2: an installed unit file read as text", D,
+     [("        if target.is_file() and read_bytes(target) == new.encode():",
+       "        if target.is_file() and target.read_text() == new:")], "Damaged.test_a_damaged_installed_unit_or_settings_file_is_written_again"),
+    ("round 2: an installed unit file read as text when deciding to install", D,
+     [("        if text and (not target.is_file() or read_bytes(target) != render(text, settings).encode()):",
+       "        if text and (not target.is_file() or target.read_text() != render(text, settings)):")], "Damaged.test_a_damaged_installed_unit_or_settings_file_is_written_again"),
+    ("round 2: the deploy's settings file read as text", D,
+     [("    old = read_bytes(settings.deploy_env) if settings.deploy_env.is_file() else None\n    if old != text.encode():",
+       "    old = settings.deploy_env.read_text() if settings.deploy_env.is_file() else None\n    if old != text:")], "Damaged.test_a_damaged_installed_unit_or_settings_file_is_written_again"),
+    ("round 2: the agent's pid file read as text (the code before round 2)", D,
+     [('        number = (RESULTS / "agent.pid").read_bytes()[:20].strip()\n        return number.isdigit() and b"agent/agent.py" in Path(f"/proc/{int(number)}/cmdline").read_bytes()\n    except (OSError, ValueError):',
+       '        number = (RESULTS / "agent.pid").read_text()[:20].strip()\n        return number.isdigit() and b"agent/agent.py" in Path(f"/proc/{number}/cmdline").read_bytes()\n    except OSError:')],
+     "Damaged.test_damaged_files_of_the_show_are_read_as_nothing"),
+    ("round 2, L12: the head's cap checked only before its last piece", U,
+     [("        if min(ends) > HEAD_BYTES:", "        if False:")], "Viewer.test_a_head_over_its_cap_is_refused_however_it_arrives"),
     ("L6: a stub's error text on the console", D, [('    code, _ = run(["systemctl", "--user", *args], SYSTEMCTL_SECONDS if seconds is None else seconds, check=False)\n    return code == 0',
                                                    '    done = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=60)\n'
                                                    "    say(done.stderr.strip())\n    return done.returncode == 0")],
@@ -318,6 +345,11 @@ MUTATIONS = [
 
 # Cases of the limits table and the conditions without a mutation of their own, and why.
 NOT_MUTATED = [
+    ("round 2: a deeply nested marker (the deploy's and the stand-in's reading)",
+     "both read at most 4 KB of it, which the decoder takes without running out of stack (the test feeds 100 000 "
+     "brackets and 4 KB arrive), so dropping their RecursionError catch changes nothing a test can see; the catch stays "
+     "as a defence. The state's JSON files are read up to 1 MB, where it does fire: mutation 'a deeply nested state "
+     "JSON file'"),
     ("L1: a merge during a running deploy is taken by the first poll after it",
      "the same code as a held lock and auto's comparison: their mutations (L1: a held lock ignored; DoD: auto without the "
      "comparison) break it, and ByItself.test_a_merge_during_a_deploy_is_taken_by_the_first_poll_after_it runs it"),
