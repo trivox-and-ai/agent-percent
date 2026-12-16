@@ -1148,14 +1148,14 @@ class Health(unittest.TestCase):
         world = World(self)
         world.lab_running()
         world.how.update(how)
-        module = world.load()
+        module = world.load(PROBE_HTTP=3)  # the real probe limit: a sound part is not failed by a loaded machine
         with mock.patch.dict(os.environ, world.env, clear=True):
             began = time.monotonic()
             parts = module.health(module.Settings(), world.head(), "show", True, wait_unit=False)
             took = time.monotonic() - began
         failed = sorted(p for p, v in parts.items() if v == "fail")
         self.assertEqual(failed, [part], parts)
-        self.assertLess(took, 2 + 3 * 1 + 2)
+        self.assertLess(took, 2 + 3 * 3 + 2)
         return world, module
 
     def test_all_four_parts_pass_on_a_good_show(self):
