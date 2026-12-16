@@ -15,7 +15,7 @@ ended: 2026-12-15
 
 The monitor is built in `infra/monitor/`: measuring, levels for each filesystem, the state folder with capped history,
 alarms (session brief, request outbox and the `file-requests` command, ntfy with a neutral client) and the clean-up
-with every safety check. There are 46 tests with fake probes, and all 43 deliberate mutations are caught. Not
+with every safety check. There are 45 tests with fake probes, and all 41 deliberate mutations are caught. Not
 installed, and the clean-up was never run for real. The hooks into AP-22's film writer, AP-41's show and the page line
 wait for those tickets. The interface they will use is the hold marker `services/runner/results/disk-hold`.
 
@@ -28,7 +28,7 @@ Built to `01-plan.md`, under conditions 1 to 9 and the rulings of `03-plan-decis
 |---|---|
 | `d5e3ecd` | `monitor.py`, `thresholds.toml`, `test_monitor.py`, the user service and timer (written, not installed), the `SessionStart` hook in `.claude/settings.json`, the `server` kind in `docs/templates/human-request.md` |
 | `930048b` | `docs/monitoring.md`, `infra/monitor/README.md` (install steps until AP-23), `infra/README.md`, `admin/README.md`, `STATUS.md`, a CI step for the tests |
-| `b9a0352` | `infra/monitor/seen_to_fail.py`: 43 mutations, each with the tests that must catch it |
+| `b9a0352` | `infra/monitor/seen_to_fail.py`: 41 mutations, each with the tests that must catch it |
 | `676ef53` | (the coordinator's merge of the board branch, carrying main with AP-18; no conflict) |
 | `6feebd7` | the no-model grep leaves out the two test files, which name a model client on purpose |
 
@@ -59,9 +59,10 @@ plan. Where the build chose a detail:
 
 ```
 $ python3 infra/monitor/test_monitor.py            (on the merged tree, after 676ef53)
-Ran 46 tests ... OK
+Ran 45 tests ... OK
 $ python3 infra/monitor/seen_to_fail.py
-43 mutations, 0 not caught
+41 mutations, 0 not caught
+(Counts corrected in round 2: the review of round 1 found 45 tests and 41 mutations here, not 46 and 43.)
 $ python3 tools/check_private.py files             rc=0
 $ python3 tools/board.py validate                   board is valid: 41 tickets
 ```
