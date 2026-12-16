@@ -3,7 +3,7 @@ ticket: none (admin session 2026-12-16-pm-before-pick)
 stage: review
 role: reviewer
 result: merge
-commit: 6edbcae
+commit: 6edbcae68c45680c92340400f1dc76f2471c0bb6
 model: claude-sonnet-5-5
 tokens_out: total 22100
 started: 2026-12-16
