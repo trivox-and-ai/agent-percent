@@ -1094,6 +1094,8 @@ elif what == "run":
     (state / "lab").write_text("running")
     (results / "level.json").write_text("{}")
     (results / "films" / "begun.part").mkdir(parents=True, exist_ok=True)  # a render under way, as the lab would
+elif what == "image":  # `docker image inspect`: the image exists only when the test says so
+    sys.exit(0 if os.environ.get("FAKE_IMAGE") == "yes" else 1)
 elif what == "inspect":
     print("true" if (state / "lab").exists() else "false")
 elif what == "rm":
@@ -1131,19 +1133,22 @@ TEST_SHOW = {"AGENT_PERCENT_PORT": "8099", "LAB_NAME": "agent-percent-lab-test"}
 class Start(unittest.TestCase):
     """`show start` serves the page only once a film is stored, within its deadline, and leaves nothing on failure."""
 
-    def show(self, deadline=4, stored=False, **settings):
+    def show(self, deadline=4, stored=False, hold=False, **settings):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        runner, state, binaries = root / "runner", root / "state", root / "bin"
-        for path in (runner / "lab", runner / "agent", root / "web" / "live", state, binaries):
+        runner, state, binaries = root / "services" / "runner", root / "state", root / "bin"
+        monitor = root / "infra" / "monitor"
+        for path in (runner / "lab", runner / "agent", root / "services" / "web" / "live", state, binaries, monitor):
             path.mkdir(parents=True)
         text = (HERE / "show").read_text()
         self.assertIn("FIRST_FILM=840\n", text)
         (runner / "show").write_text(text.replace("FIRST_FILM=840\n", f"FIRST_FILM={deadline}\n"))
         shutil.copy(HERE / "guard", runner / "guard")  # show runs it first; a temporary folder may hold a test show only
         (runner / "agent" / "agent.py").write_text(FAKE_AGENT)
-        (root / "web" / "live" / "serve.py").write_text(FAKE_PAGE)
+        (root / "services" / "web" / "live" / "serve.py").write_text(FAKE_PAGE)
+        # The monitor's answer: 1 while it holds builds, as `monitor.py allows-build` does.
+        (monitor / "monitor.py").write_text(f"import sys\nsys.exit({1 if hold else 0})\n")
         (binaries / "docker").write_text(FAKE_DOCKER)
         (binaries / "docker").chmod(0o755)
         results = runner / "results"
@@ -1195,6 +1200,27 @@ class Start(unittest.TestCase):
         self.assertIn("agent-after-page", calls)
         self.assertTrue((results / "films" / "kept" / "complete").exists(), "a complete film is kept across a start")
         self.assertFalse((results / "films" / "killed.part").exists(), "an unfinished render goes at start")
+
+    def test_a_build_is_made_when_the_monitor_allows_it(self):
+        done, calls, results, _ = self.show(deadline=30, stored=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("build", calls)
+
+    def test_under_hold_the_show_starts_from_the_image_it_has_and_builds_none(self):
+        done, calls, results, _ = self.show(deadline=30, stored=True, hold=True, FAKE_IMAGE="yes")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("build", calls)
+        self.assertIn("run", calls)
+        self.assertIn("starts from the image it has", done.stderr)
+
+    def test_under_hold_without_an_image_the_show_refuses_in_plain_words_and_leaves_nothing(self):
+        done, calls, results, state = self.show(deadline=30, stored=True, hold=True)
+        self.assertEqual(done.returncode, 2)
+        self.assertNotIn("build", calls)
+        self.assertNotIn("run", calls)
+        self.assertIn("the disk is nearly full", done.stderr)
+        self.assertIn("no image to start from", done.stderr)
+        self.assertFalse((state / "lab").exists())
 
     def test_a_refused_film_ends_the_wait_at_once_with_a_short_code(self):
         done, calls, results, state = self.show(deadline=40, FAKE_AGENT="stopped", FAKE_AGENT_STAYS="20")
