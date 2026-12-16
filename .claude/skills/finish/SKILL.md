@@ -11,7 +11,8 @@ Before the build there is a plan, `runs/<KEY>/NN-plan.md`, and the `compliance` 
 still in `backlog` or `todo` is the skip this check exists for.
 The plan of a guard or gate says what it must stop, what it does not stop and what covers that instead. It allows what
 is known to be good and denies the rest; a list of what is bad is never complete and needs a reason.
-For each case it must stop, the plan names the broken version that lets exactly that case through. A refusal check
+For each case it must stop, the plan names, one row per case and never one row for a group, the broken version that lets that case
+through. A refusal check
 that passes on today's code shows nothing until that version makes it fail.
 The plan names, for each Definition-of-Done item, the check that proves it before the merge. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word to a follow-up ticket before the build, and
@@ -34,8 +35,9 @@ included, reaches `main` through its own pull request first; never merge such a 
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
    describe the change to any of them. When an item can be proven only by a running service, tell the tester it may
-   run one instance of its own while the shared computer can bear it: today by stopping the service and starting it
-   again afterwards, once `show` takes its names from the environment (AP-36) under a name of its own.
+   run one test show of its own (`LAB_NAME=agent-percent-lab-<suffix>` and a port of its own), never the live one.
+   When an item is proven by files the tester puts in `runs/<KEY>/` (screenshots, recordings), the tester runs alone
+   first; its record and those files are committed, and compliance and review then start on that commit.
 
    Each agent gets a clone of its own in the scratch directory and never learns the path of the real checkout:
 
