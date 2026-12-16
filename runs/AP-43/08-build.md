@@ -65,3 +65,16 @@ Three files (`test_checks.py`, `test_show_checkout.py`, `test_readme_commands.py
 - with HOME an empty temporary folder (as CI sees it): 50 tests, OK
 
 The live service, `~/show`, port 8018 and the lab container were not touched or read.
+
+## Two faults of `downtime` (from the tester's notes on 7f47eac)
+
+- The "still down" message printed an empty number when the first sample of the log was already down (`total` was
+  never set) and "1 outages". It now prints `total + 0` and "1 outage" / "N outages".
+- A blank line, or CRLF line endings, made the log "not a probe log" (exit 2). A trailing carriage return is now cut
+  and an empty line skipped; a line that really is not a sample still exits 2.
+
+Each has a test in `test_checks.py` (`test_the_still_down_message_has_a_number_and_the_right_plural`,
+`test_a_trailing_blank_line_and_windows_line_endings_are_read`), both seen to fail on the old script first. The
+success line ("1 outages" there too) is unchanged: its wording is asserted by the README's checks.
+
+After this change, the three files: 52 tests OK as the user, 52 tests OK with an empty temporary HOME.
