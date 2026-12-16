@@ -34,10 +34,46 @@ nothing. The page is down only between the stop and the start. Its first run onl
 builds; it does not touch the service, which is what the cutover below is for. GIT_* variables in the environment are
 dropped, so they cannot point it, or the guard, at another repository.
 
+A later run goes on only from a clone that has `services/runner/results`, the show's films and best attempt; a clone
+with none would start an empty show, so it is refused before the image build and before any `systemctl` call, with the
+two ways forward: `--move-from <old checkout>` (the cutover below) or `--fresh`, which starts from nothing on purpose
+(a new server, AP-23). The refusal does not catch results that exist but are wrong (`results-check` below does), or a
+shell command that deletes them (AP-23's operational user). The script always acts on the lab `agent-percent-lab` and on
+the page port it is given: it is never run outside the show's own checkout, and a test deploy beside the show waits for
+AP-24, which names the lab from the show's settings.
+
 The unit reads its settings from `~/show.env`, which is not in the repository. Neither the script nor these steps
 print it; never `cat` it on the server, the screen may be on air.
 
+## Checks that print no public name and no home path (AP-43)
+
+Every command of this README that prints is safe on a screen that may be on air. Each of these reads what it needs and
+prints a number or a verdict, and `test_readme_commands.py` runs every command of this README against test values and
+fails when one appears:
+
+| Command | Prints |
+|---|---|
+| `infra/prod-server/public-check` | the HTTP code the page answers with under its public name (read from `~/show.env`, never printed, not even by an error); `name not set` when there is none |
+| `infra/prod-server/downtime <log>` | seconds the page was down, from the watcher's log: any code but `200` is down, every outage counts from its first failed sample to the next good one, a log across midnight is right, and a log that ends down exits 1 with `still down` |
+| `infra/prod-server/results-check <old> <new>` | `ok` and counts, or `FAILED` and names of files: every old file is in the new folder unchanged, each `.jsonl` is the start of the new one, and the best attempt is an event of the whole `story.jsonl` (the page's `/story?after=0` shows only the last 400 events, so a check on the page would give another answer an hour later) |
+| `infra/prod-server/show-log [lines]` | the service's state and the last lines of its journal, without the lines that hold the public name, with `~` for the home folder |
+
+The hook that keeps a session out of the show's checkout is loaded from `.claude/settings.json`. Its exact command, with
+an Edit of a file in the show's clone as input, prints the exit code: 0 where the hook file does not exist (the
+development checkout before AP-41), 2 where it does:
+
+    echo '{"tool_name":"Edit","tool_input":{"file_path":"~/show/agent-percent/README.md"}}' | CLAUDE_PROJECT_DIR=~/work/agent-percent sh -c 'f="$CLAUDE_PROJECT_DIR/.claude/hooks/show_checkout.py"; [ ! -f "$f" ] || python3 "$f"' 2>/dev/null; echo $?
+
+The command in `.claude/settings.json` is the `sh -c` text above, and `test_readme_commands.py` fails when they differ.
+
 ## The cutover from the development checkout, once (AP-42)
+
+**It ran once, in AP-42 (`runs/AP-42/04-deploy.md`), and is not repeated on this server:** `show-checkout --move-from`
+refuses once the clone has results ("the move is done once"). The commands stay, corrected after that run, as the record
+of the move and for a new server (AP-23). What was proven here: the corrected commands, run in this order against a
+stand-in (a scratch clone, a stub unit, a stand-in page on a test port, synthetic results), in AP-43's build record. The
+procedure on a live service is not proven again, and no ticket claims to prove it; a deploy through `show-checkout`
+uses the checks above, and its record shows their output.
 
 Needs AP-41 merged to `main`. **No step runs the show from the development checkout, and none depends on the commit
 that checkout is on:** it may still be at the `main` from before AP-41, or already hold the guard, and its show may be
@@ -50,18 +86,19 @@ fail" line is run before the step that makes it pass, and its output goes into A
 
     # 0. Before: the seen-to-fail half of AP-42's items 1 and 3
     systemctl --user cat agent-percent-show | grep ^Exec      # names %h/work/agent-percent: the development checkout
-    ls ~/show/agent-percent                                    # no such file or directory
+    [ -e ~/show/agent-percent ]; echo $?                       # 1: no such folder
 
     # 1. While the old show still runs: clone from main, mark, check out, build the lab's image. The service is not
-    #    touched, and the development checkout is only asked for main's copy of the script.
+    #    touched, and the development checkout is only asked for main's copy of the script. Run it once: with the
+    #    clone there, a second run is refused until step 3 has moved the results (or --fresh says to start from nothing).
     git -C ~/work/agent-percent fetch --quiet origin main
     git -C ~/work/agent-percent show origin/main:infra/prod-server/show-checkout | sh -s
     ~/show/agent-percent/services/runner/show check            # allowed: the show's own checkout, at <hash> on main
-    ROLLBACK=$(git -C ~/show/agent-percent rev-parse --short \
-        "$(git -C ~/show/agent-percent rev-list --first-parent -1 origin/main -- services/runner/guard)^1")
-    echo "$ROLLBACK"                                           # main just before AP-41's merge
-    diff -r ~/work/agent-percent/services/runner/results ~/show/agent-percent/services/runner/results
-                                                               # seen to fail: Only in ...: results
+    # The commit just before AP-41's merge, written as the literal: computing it from the guard's last commit is right
+    # only straight after that merge, and gives a commit that already holds AP-41 once the guard changes again.
+    ROLLBACK=31feace
+    git -C ~/show/agent-percent merge-base --is-ancestor "$ROLLBACK" origin/main; echo $?   # 0: it is on main
+    [ -d ~/show/agent-percent/services/runner/results ]; echo $?    # 1: no results yet, which step 3 corrects
 
     # 2. Keep the old unit as the record of what ran before. It is not a way back: it runs the show from the
     #    development checkout, which the guard refuses once that checkout holds it.
@@ -75,10 +112,12 @@ fail" line is run before the step that makes it pass, and its output goes into A
         done ) > /tmp/cutover-page.log 2>&1 & watcher=$!
     ~/show/agent-percent/infra/prod-server/show-checkout --move-from ~/work/agent-percent
     until curl -s -o /dev/null http://127.0.0.1:8018/; do sleep 1; done; sleep 2; kill $watcher
-    grep -c ' 000$' /tmp/cutover-page.log                      # seconds without a page: the downtime
+    ~/show/agent-percent/infra/prod-server/downtime /tmp/cutover-page.log
+                                                               # N seconds down in K outages; a 502 counts, a hang counts
 
 If step 3 stops with "The show is stopped, and nothing was copied or started: ...", end what it names and run step 3
-again; nothing was copied, so it starts from the same state.
+again; nothing was copied, so it starts from the same state. If the start fails after the copy, its hint names the
+rollback commit of step 1 (`$ROLLBACK`), not the commit just started, and `infra/prod-server/show-log` says why.
 
 **Between the merge and the cutover** the old unit still starts the show from the development checkout. If `main` is
 pulled there and the service restarts by itself (a reboot, a crash), its start is refused and the page is down, while
@@ -93,22 +132,28 @@ old unit.
    no development session works in it.*
 
         systemctl --user cat agent-percent-show | grep ^Exec     # names %h/show/agent-percent
-        tr '\0' ' ' < /proc/$(cat ~/show/agent-percent/services/runner/results/page.pid)/cmdline; echo
+        tr '\0' ' ' < /proc/$(cat ~/show/agent-percent/services/runner/results/page.pid)/cmdline | sed "s#$HOME#~#g"; echo
                                                                  # python3 ~/show/agent-percent/.../serve.py
         git -C ~/show/agent-percent config --local agent-percent.checkout          # show
         git -C ~/show/agent-percent merge-base --is-ancestor HEAD origin/main; echo $?   # 0
         git -C ~/show/agent-percent status --porcelain                              # empty
-        git -C ~/work/agent-percent worktree list                                   # does not list ~/show
+        git -C ~/work/agent-percent worktree list | sed "s#$HOME#~#g"              # does not list ~/show
+        echo '{"tool_name":"Edit","tool_input":{"file_path":"~/show/agent-percent/README.md"}}' | CLAUDE_PROJECT_DIR=~/work/agent-percent sh -c 'f="$CLAUDE_PROJECT_DIR/.claude/hooks/show_checkout.py"; [ ! -f "$f" ] || python3 "$f"' 2>/dev/null; echo $?
+                                                                 # 0: before the pull, the hook file is not there
         git -C ~/work/agent-percent pull --ff-only               # safe now: the show no longer runs from here
+        echo '{"tool_name":"Edit","tool_input":{"file_path":"~/show/agent-percent/README.md"}}' | CLAUDE_PROJECT_DIR=~/work/agent-percent sh -c 'f="$CLAUDE_PROJECT_DIR/.claude/hooks/show_checkout.py"; [ ! -f "$f" ] || python3 "$f"' 2>/dev/null; echo $?
+                                                                 # 2: after it, the hook refuses the Edit
         ~/work/agent-percent/services/runner/show think 0; echo $?   # refused: this is a development checkout; 2
 
-   `show think` from the show's checkout, in a terminal the maintainer is connected to, and its process line from a
-   second terminal while it thinks (then Ctrl-C in the first):
+   `show think` from the show's checkout needs no terminal and no model call to be proven: with `0` ideas the same
+   `agent.py` of the same checkout replays the best for about a minute, and its pid file holds its own process. It
+   takes the place of the service's agent (it ends the one the service started), so run it only when that is wanted:
 
-        ~/show/agent-percent/services/runner/show think 1
-        tr '\0' ' ' < /proc/$(cat ~/show/agent-percent/services/runner/results/agent.pid)/cmdline; echo
-                                                                 # python3 ~/show/agent-percent/services/runner/agent/agent.py --ideas 1
-                                                                 # (show writes its own pid there and execs the agent)
+        ~/show/agent-percent/services/runner/show think 0 >/dev/null 2>&1 &
+        sleep 2
+        tr '\0' ' ' < /proc/$(cat ~/show/agent-percent/services/runner/results/agent.pid)/cmdline | sed "s#$HOME#~#g"; echo
+                                                                 # python3 ~/show/agent-percent/services/runner/agent/agent.py --ideas 0
+        kill $(cat ~/show/agent-percent/services/runner/results/agent.pid)
 
    A session's Edit of a file under `~/show/agent-percent` is denied by `.claude/hooks/show_checkout.py` (its tests,
    `tools/tests/test_show_checkout_hook.py`).
@@ -116,7 +161,7 @@ old unit.
 2. *The page answers under its host name as before, and the tests of the live show pass against it.*
 
         curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8018/            # 200
-        curl -s -o /dev/null -w '%{http_code}\n' https://<the public name>/          # 200, the name from the README
+        ~/show/agent-percent/infra/prod-server/public-check                         # 200, the name is not printed
         cd ~/show/agent-percent
         nice python3 -m unittest services/runner/test_show.py                       # OK
         nice python3 infra/prod-server/test_show_checkout.py                        # OK
@@ -126,25 +171,18 @@ old unit.
 3. *The results, films and state stay where the show finds them; the best attempt is still shown; nothing published
    is deleted.*
 
-        diff -r -x level.json -x live.jpg -x live.new -x watched -x in -x '*.pid' -x '*.log' -x beat.json \
+        ~/show/agent-percent/infra/prod-server/results-check \
             ~/work/agent-percent/services/runner/results ~/show/agent-percent/services/runner/results
-                                                                 # only what the new show wrote since the copy
-        curl -s 'http://127.0.0.1:8018/story?after=0' | python3 -c '
-        import json, sys
-        best = json.load(open(sys.argv[1]))
-        shown = [e for e in json.load(sys.stdin)["events"] if isinstance(e, dict) and e.get("better")]
-        print("page:", shown[-1].get("time") if shown else None, shown[-1].get("reached") if shown else None)
-        print("best.json:", best.get("time"), best.get("reached"))' ~/show/agent-percent/services/runner/results/best.json
-                                                                 # the two lines agree
-        ls -d ~/work/agent-percent/services/runner/results       # the old folder is still there
+                                                                 # ok: counts; the same an hour later
+        [ -d ~/work/agent-percent/services/runner/results ]; echo $?   # 0: the old folder is still there
 
 **Rollback** if step 3 or a proof fails, from the show's own checkout and never through the old unit:
 
-    git -C ~/show/agent-percent show origin/main:infra/prod-server/show-checkout | sh -s -- "$ROLLBACK"
+    git -C ~/show/agent-percent show origin/main:infra/prod-server/show-checkout | sh -s -- 31feace
     ~/show/agent-percent/services/runner/show status          # page: running
-    git -C ~/show/agent-percent rev-parse --short HEAD         # $ROLLBACK
+    git -C ~/show/agent-percent rev-parse --short HEAD         # 31feace
 
-It stops the show, keeps the unit (the commit from before AP-41 has none of its own), puts the clone at `$ROLLBACK`
+It stops the show, keeps the unit (the commit from before AP-41 has none of its own), puts the clone at `31feace`
 and starts the old show there, with the moved results. When the new `main` is only partly broken, an earlier commit of
 `main` that holds AP-41 works the same way. Forward again: `git -C ~/show/agent-percent show
 origin/main:infra/prod-server/show-checkout | sh -s`. The old results in the development checkout are never touched;
