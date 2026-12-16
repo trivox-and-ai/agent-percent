@@ -45,7 +45,7 @@ compliance, reviewer and tester agree on the same code; `tools/board.py` refuses
 | `reviewer` | missing and extra, against the DoD and the plan | fixes what it finds |
 | `decider` | decides on another agent's proposal and records why | proposes |
 | `supervisor` | the retro; improves the process | judges anything but the process |
-| `foreman` | chooses the next ticket, starts `/run`, deploys | decides inside a stage |
+| `foreman` | takes the ticket the `pm` names before each pick, starts `/run`, deploys | decides inside a stage |
 
 ## The decider
 
@@ -65,7 +65,9 @@ written into the request file and the block is lifted there.
 
 Before every new ticket is picked, the `pm` agent re-prioritises: in a clone of `main` it reads every open ticket,
 the open requests in `admin/requests/` and the latest run records, reranks the backlog by the rules below and names the
-ticket to take (admin session 2026-12-16, `admin/sessions/2026-12-16-pm-before-pick.md`). Then the foreman takes the
+ticket to take; its record goes into that ticket's kitchen as `runs/<KEY>/NN-pm.md`. When nothing changed since its
+last run (no merge, no new or changed ticket, no feedback, no request), its order stands and it is not run again (admin
+session 2026-12-16, `admin/sessions/2026-12-16-pm-before-pick.md`). Then the foreman takes the
 top-ranked unblocked ticket of the highest column that has one: in-review before
 in-progress before todo before backlog, so that work in flight finishes before new work starts. One ticket in
 build at a time until there is a reason for more.

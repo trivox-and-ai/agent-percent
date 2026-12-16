@@ -16,6 +16,8 @@ last_updated: 2026-12-16
 - **Decided:** before every new ticket is picked, the `pm` agent re-prioritises the board in a clone of `main`: it
   reads every open ticket, the open requests and the latest records, reranks by the rules of "Choosing the next
   ticket", and names the ticket to take. The line takes that ticket, if it is unblocked, or the next unblocked one in
-  the new rank. A ticket already in progress is not part of a pick.
+  the new rank. A ticket already in progress is not part of a pick. The `pm`'s record of a pick goes into the kitchen of the ticket it
+  names, as `runs/<KEY>/NN-pm.md`. When nothing changed since its last run (no merge, no new or changed ticket, no
+  feedback, no request), its order stands and it is not run again.
 - **Changed:** `.claude/rules/RULES.md` §3, `docs/workflow.md` ("Choosing the next ticket"), `.claude/agents/pm.md`,
-  `.claude/skills/finish/SKILL.md` step 7. This adds a step and loosens nothing.
+  `.claude/skills/finish/SKILL.md` step 8. This adds a step and loosens nothing.
