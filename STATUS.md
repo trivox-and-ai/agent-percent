@@ -35,6 +35,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] A separate build machine, the forge, that the project's server reaches over SSH with a key, for the heavy jobs:
       `admin/requests/2026-12-16-forge-build-pc.md`, the maintainer's action. Once it exists, AP-49 moves image builds,
       test shows, browser runs and the testers' real-Docker cases there; the live show and the page stay where they are.
+- [ ] Whether the usage guard lets a few read-only checks through while it pauses the line:
+      `admin/requests/2026-12-16-read-only-checks-in-a-pause.md`, the maintainer's decision (it loosens a guard).
 - [ ] The list of private values is empty, so names and streets are not checked:
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
