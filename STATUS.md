@@ -13,13 +13,13 @@ through the maintainer's VPN; the page is public there and linked from the READM
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
 **Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43,
-deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). The backlog in rank: the edges
-the deploy checks of AP-43 get wrong (AP-45, an obvious bug), the maintainer's fixes to the page (AP-21, waiting for
-the maintainer's notes), the development system's state on the page with the monitor's alarms (AP-25), the server
-deploys from `main` and installs the monitor (AP-24), the first live deploy (AP-46), the Agentic Lab lists the backlog
-(AP-28), the server is set up by script (AP-23). One heavy job (real docker, the show, a deploy) runs at a time and
-light work runs beside it: AP-24 then AP-46 in the heavy slot, AP-45, AP-25 and AP-28 beside them. Product
-and support take turns, and an obvious bug goes before both; the pm re-applies these rules at every pick. The order is
+deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). AP-24 (the server deploys from `main` and installs the monitor) is in build. The backlog in rank: the edges
+the deploy checks of AP-43 get wrong (AP-45, an obvious bug, next), the maintainer's fixes to the page (AP-21, waiting for
+the maintainer's notes), the development system's state on the page with the monitor's alarms (AP-25), the Agentic Lab
+lists the backlog (AP-28), the first live deploy (AP-46), then AP-47 and the server set up by script (AP-23). One ticket
+is built at a time until the maintainer answers `admin/requests/2026-12-16-heavy-and-light-builds.md`; the next
+ticket's plan is written and checked while the build runs. Product and support take turns, and an obvious bug goes
+before both; the pm re-applies these rules at every pick. The order is
 the rank of the tickets in `board/backlog/`; the pm keeps it; the Agentic Lab is EPIC-07.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
