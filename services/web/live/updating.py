@@ -10,6 +10,7 @@ services/runner/results/updating: when the marker says that the update failed, t
 import json
 import os
 import socket
+import signal
 import socketserver
 import sys
 import threading
@@ -162,7 +163,11 @@ def server(number, bind_seconds=BIND_SECONDS):
 def main():
     stand_in = server(port(os.environ.get("AGENT_PERCENT_PORT")))
     print("the stand-in answers", flush=True)
+    # On SIGTERM it accepts nothing more and lets the requests under way finish: a request not yet taken stays queued
+    # on the page's socket for the page.
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=stand_in.shutdown, daemon=True).start())
     stand_in.serve_forever()
+    time.sleep(0.3)
 
 
 if __name__ == "__main__":

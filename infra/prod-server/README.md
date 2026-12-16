@@ -95,7 +95,7 @@ routes with fixed bodies, every other path a fixed 404, reads a request within 5
 request anywhere. The page runs in a unit of its own (`agent-percent-page`); the two units conflict, so starting one
 stops the other. Neither binds the port itself under its unit: the socket unit `agent-percent-page.socket` holds it, and
 both take it from the service manager, so a request that comes while one hands over to the other waits in the queue and
-is answered by the next one, never refused. `show stop` closes the port with the page, except while the deploy updates
+is answered by the next one, never refused; on its stop each takes no new request and finishes the ones under way. `show stop` closes the port with the page, except while the deploy updates
 the show (`results/updating`), when the stand-in keeps it. `show start` restarts the page's unit once a film is stored, so the monitor's remedy for a dead page
 (a restart of the show) reaches the page; while that unit is not installed, `show start` starts the page itself as
 before. While `results/updating` is there, the monitor restarts nothing.

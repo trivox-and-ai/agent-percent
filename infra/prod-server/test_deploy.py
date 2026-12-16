@@ -1549,6 +1549,65 @@ class Cutover(unittest.TestCase):
                 break
         return data
 
+    def handing_over(self, script):
+        """One server on a held port is stopped while a request is under way; the next one takes the queue."""
+        held = socket.socket()
+        held.bind(("127.0.0.1", 0))
+        held.listen(16)
+        self.addCleanup(held.close)
+        port = held.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("LISTEN_", "AGENT_PERCENT"))}
+        env |= {"AGENT_PERCENT_PORT": str(port + 1 if port < 65535 else port - 1), "LISTEN_FDS": "1"}
+
+        def start():
+            server = subprocess.Popen(["sh", "-c", f'LISTEN_PID=$$ exec "$0" "$1" 3<&{held.fileno()}', sys.executable,
+                                       str(script)], pass_fds=(held.fileno(),), env=env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(server.wait)
+            self.addCleanup(server.kill)
+            return server
+
+        def read(connection):
+            connection.settimeout(10)
+            data = b""
+            with contextlib.suppress(OSError):
+                while chunk := connection.recv(65536):
+                    data += chunk
+                    if b"\r\n\r\n" in data:
+                        break
+            return data
+
+        first = start()
+        probe = socket.create_connection(("127.0.0.1", port), timeout=10)
+        probe.sendall(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        self.assertRegex(read(probe), rb"^HTTP/1\.[01] 200")
+        probe.close()
+        under_way = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.addCleanup(under_way.close)
+        under_way.sendall(b"GET / HTTP/1.0\r\n")  # taken by the first server, which waits for the rest of the head
+        time.sleep(0.5)
+        first.send_signal(signal.SIGTERM)
+        time.sleep(0.05)
+        under_way.sendall(b"Host: 127.0.0.1\r\n\r\n")
+        answered = read(under_way)
+        self.assertEqual(first.wait(10), 0)
+        queued = socket.create_connection(("127.0.0.1", port), timeout=10)  # between the two: waits in the queue
+        self.addCleanup(queued.close)
+        queued.sendall(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        time.sleep(0.3)
+        start()
+        return answered, read(queued)
+
+    def test_the_page_finishes_a_request_under_way_when_stopped_and_the_next_takes_the_queue(self):
+        answered, queued = self.handing_over(REPO / "services" / "web" / "live" / "serve.py")
+        self.assertRegex(answered, rb"^HTTP/1\.[01] 200", "the request under way at the stop is answered")
+        self.assertRegex(queued, rb"^HTTP/1\.[01] 200", "the request that came between the two is answered by the next")
+
+    def test_the_stand_in_finishes_a_request_under_way_when_stopped_and_the_next_takes_the_queue(self):
+        answered, queued = self.handing_over(REPO / "services" / "web" / "live" / "updating.py")
+        self.assertRegex(answered, rb"^HTTP/1\.[01] 200", "the request under way at the stop is answered")
+        self.assertRegex(queued, rb"^HTTP/1\.[01] 200", "the request that came between the two is answered by the next")
+
     def test_the_page_answers_on_the_port_it_is_handed_with_the_queued_request(self):
         data = self.handed_over(REPO / "services" / "web" / "live" / "serve.py")
         self.assertRegex(data, rb"^HTTP/1\.[01] 200")

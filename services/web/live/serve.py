@@ -7,6 +7,7 @@ import json
 import os
 import re
 import select
+import signal
 import socket
 import sys
 import threading
@@ -265,14 +266,23 @@ def server(page=Page, port=PORT):
     return made
 
 
+def serve_until_stopped(made, settle=0.3):
+    """Serves until SIGTERM; then accepts nothing more and lets the requests under way finish (AP-24). Under the page's
+    socket unit a request not yet taken stays queued for the stand-in or the next page, so a hand-over refuses none."""
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=made.shutdown, daemon=True).start())
+    made.serve_forever()
+    time.sleep(settle)
+
+
 def main(arguments):
     print(f"http://{ADDRESS}:{PORT}", flush=True)
     Page.presence = Presence(RESULTS)
     threading.Thread(target=Page.presence.run, daemon=True).start()
     try:
-        server().serve_forever()
+        serve_until_stopped(server())
     except KeyboardInterrupt:
         return 0
+    return 0
 
 
 if __name__ == "__main__":
