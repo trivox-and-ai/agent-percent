@@ -210,10 +210,10 @@ class Page(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         path = self.path.split("?")[0]
-        if how.get("slow") == path:
+        if how.get("slow") == path:  # 20 s in all, well past the probe's 3 s and the health window's bound
             self.send_response(200)
             self.end_headers()
-            for _ in range(40):
+            for _ in range(80):
                 self.wfile.write(b" ")
                 self.wfile.flush()
                 time.sleep(0.25)
