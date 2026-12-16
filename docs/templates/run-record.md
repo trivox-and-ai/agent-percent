@@ -1,8 +1,8 @@
 ---
 ticket: AP-n
-stage:                # product-review | architecture | design | test-intent | plan | compliance-plan | build | compliance | review | test | deploy | retro
+stage:                # product-review | architecture | design | test-intent | plan | compliance-plan | plan-decision | build | compliance | review | test | deploy | retro
 role:
-result:               # compliance: clear | block; review: merge | change | park; test: pass | fail; others: done | fail | blocked | skipped
+result:               # compliance: clear | block; review: merge | change | park; test: pass | fail; decider: approved | approved-with-conditions | sent-back; others: done | fail | blocked | skipped
 commit:               # compliance, review and test only: the full hash that was checked
 model:
 tokens_out:

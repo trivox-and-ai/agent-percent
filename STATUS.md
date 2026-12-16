@@ -13,13 +13,13 @@ through the maintainer's VPN; the page is public there and linked from the READM
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
 **Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43,
-deployed at 12aa399). The backlog in rank: the monitor writes its alarm file whole (AP-48, an obvious bug), the edges
-the deploy checks of AP-43 get wrong (AP-45, an obvious bug), the maintainer's fixes to the page (AP-21, waiting for
-the maintainer's notes), the development system's state on the page with the monitor's alarms (AP-25), the server
-deploys from `main` and installs the monitor (AP-24), the first live deploy (AP-46), the Agentic Lab lists the backlog
-(AP-28), the server is set up by script (AP-23). One heavy job (real docker, the show, a deploy) runs at a time and
-light work runs beside it: AP-24 then AP-46 in the heavy slot, AP-48, AP-45, AP-25 and AP-28 beside them. Product
-and support take turns, and an obvious bug goes before both; the pm re-applies these rules at every pick. The order is
+deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). AP-24 (the server deploys from `main` and installs the monitor) is in build. The backlog in rank: the edges
+the deploy checks of AP-43 get wrong (AP-45, an obvious bug, next), the maintainer's fixes to the page (AP-21, waiting for
+the maintainer's notes), the development system's state on the page with the monitor's alarms (AP-25), the Agentic Lab
+lists the backlog (AP-28), the first live deploy (AP-46), then AP-47 and the server set up by script (AP-23). One ticket
+is built at a time until the maintainer answers `admin/requests/2026-12-16-heavy-and-light-builds.md`; the next
+ticket's plan is written and checked while the build runs. Product and support take turns, and an obvious bug goes
+before both; the pm re-applies these rules at every pick. The order is
 the rank of the tickets in `board/backlog/`; the pm keeps it; the Agentic Lab is EPIC-07.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
@@ -33,6 +33,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] An account on a streaming platform: the maintainer's action, after AP-1 and AP-4. Videos are hosted on the
       project's own website (AP-20); the maintainer adds a video platform later.
 - [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
+- [ ] Whether one heavy build may run with light builds beside it, replacing "one ticket in build at a time":
+      `admin/requests/2026-12-16-heavy-and-light-builds.md`. Until then no third build starts.
 - [ ] The list of private values is empty, so names and streets are not checked:
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
@@ -54,7 +56,7 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       trademark registers are not searched yet.
 - [ ] Technical design of the two run modes, and the ceilings in `docs/token-budget.md`: AP-10.
 - [ ] Before the builds of AP-24 and AP-25, the decider had three tickets filed (2026-12-16): the monitor's in-place
-      write of `alarms-public.json`, a Bug ranked first (AP-48); the first live deploy, which installs the monitor on
+      write of `alarms-public.json`, a Bug ranked first (AP-48, done); the first live deploy, which installs the monitor on
       the show's checkout and proves it and the deploy on the live show, right after AP-24 (AP-46); and the
       development state reaching the page from the installed exporter and monitor, after AP-24 and AP-25 (AP-47).
 

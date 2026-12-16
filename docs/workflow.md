@@ -66,7 +66,8 @@ written into the request file and the block is lifted there.
 Before every new ticket is picked, the `pm` agent re-prioritises: in a clone of `main` it reads every open ticket,
 the open requests in `admin/requests/` and the latest run records, reranks the backlog by the rules below and names the
 ticket to take; its record goes into that ticket's kitchen as `runs/<KEY>/NN-pm.md`. When nothing changed since its
-last run (no merge, no new or changed ticket, no feedback, no request), its order stands and it is not run again (admin
+last run (no merge to `main` since the commit of its last `NN-pm.md` record, no new or changed ticket, no feedback, no
+request), its order stands and it is not run again (admin
 session 2026-12-16, `admin/sessions/2026-12-16-pm-before-pick.md`). Then the foreman takes the
 top-ranked unblocked ticket of the highest column that has one: in-review before
 in-progress before todo before backlog, so that work in flight finishes before new work starts. One ticket in

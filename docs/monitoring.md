@@ -89,3 +89,8 @@ the monitor: the damaged part starts from empty and the log says so in plain wor
 one says it skipped and ends), and no single command of a round may outlast the unit's five minutes. The hold
 marker is also written in the show's results folder, which Git ignores; it is the interface for AP-22's film writer
 and AP-24's deploy.
+
+A file another program reads (`alarms-public.json`, `state.json`, the request texts in the outbox and the files filed in
+`admin/requests/`) is written whole or not at all: `write_whole` writes `<name>.tmp` beside it and renames it, so a
+reader meets the previous file or the new one, never half of one (AP-48). Appends and the hold markers are not written
+this way; `runs/AP-48/07-build.md` says why.
