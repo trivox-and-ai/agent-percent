@@ -13,12 +13,14 @@ through the maintainer's VPN; the page is public there and linked from the READM
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
 **Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43,
-deployed at 12aa399). The backlog in rank: the monitor writes its alarm file whole (AP-48, an obvious bug), the
-maintainer's fixes to the page (AP-21, waiting for the maintainer's notes), the development system's state on the page
-with the monitor's alarms (AP-25), the server deploys from `main` and installs the monitor (AP-24), the first live
-deploy (AP-46), the server is set up by script (AP-23), the Agentic Lab lists the backlog (AP-28). Product and support
-take turns, and an obvious bug goes before both. The order is the rank of the tickets in `board/backlog/`; the pm
-keeps it; the Agentic Lab is EPIC-07.
+deployed at 12aa399). The backlog in rank: the monitor writes its alarm file whole (AP-48, an obvious bug), the edges
+the deploy checks of AP-43 get wrong (AP-45, an obvious bug), the maintainer's fixes to the page (AP-21, waiting for
+the maintainer's notes), the development system's state on the page with the monitor's alarms (AP-25), the server
+deploys from `main` and installs the monitor (AP-24), the first live deploy (AP-46), the Agentic Lab lists the backlog
+(AP-28), the server is set up by script (AP-23). One heavy job (real docker, the show, a deploy) runs at a time and
+light work runs beside it: AP-24 then AP-46 in the heavy slot, AP-48, AP-45, AP-25 and AP-28 beside them. Product
+and support take turns, and an obvious bug goes before both; the pm re-applies these rules at every pick. The order is
+the rank of the tickets in `board/backlog/`; the pm keeps it; the Agentic Lab is EPIC-07.
 
 Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `docs/adr/`.
 
@@ -41,10 +43,10 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       Agentic Lab (AP-38). Merging each ticket to `main` stays as it is.
 - [ ] Ideas from published guides, demo files and videos of runs (AP-39): priority to be estimated by AP-29 and AP-30;
       the terms of each source kind are read before use, and a doubt goes to the maintainer as a request.
-- [ ] The shared server's disk was 86 % used on 2026-12-15, up from 78 % the same morning: the resource monitor
-      (AP-40, `docs/monitoring.md`) is built in `infra/monitor/` and not installed yet. Its alarms show at the start of
-      every session, in request texts that a session files into `admin/requests/`, and through ntfy once the
-      maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the film writer's hold and the
+- [ ] The shared server's disk was 86 % used on 2026-12-15, up from 78 % the same morning, and 87 % (4.7 GB free) on
+      2026-12-16: the resource monitor (AP-40, `docs/monitoring.md`) is built in `infra/monitor/` and not installed
+      yet. Its alarms show at the start of every session, in request texts that a session files into
+      `admin/requests/`, and through ntfy once the maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the film writer's hold and the
       show's build check are in; AP-24's deploy installs it and holds its own builds, AP-46 measures its cost on the
       live show; the page line is AP-25's and AP-32's.
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
