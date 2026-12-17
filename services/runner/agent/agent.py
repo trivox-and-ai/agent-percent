@@ -82,6 +82,10 @@ class Stop(Exception):
 
 
 def away(*_):
+    # The deploy writes results/updating before it stops the show (AP-24): an idea cut off then is kept with this
+    # reason, the page tells it, and the next idea reads it in the notes.
+    if (RESULTS / "updating").exists():
+        raise Stop("Cut off by an update.", "update")
     raise Stop("The maintainer left.", "away")
 
 

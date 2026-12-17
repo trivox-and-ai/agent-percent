@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -604,6 +605,21 @@ class Page(Case):
         box.run()
         self.assertNotIn("page", box.state_json()["alarms"])
 
+    def test_no_restart_while_the_deploy_updates_the_show(self):
+        # AP-24, condition 5 of runs/AP-24/07-plan-decision.md: with the deploy's marker the monitor restarts nothing.
+        box = self.box
+        marker = box.monitor().show_path("results") / "updating"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("{}")
+        box.probes.unit, box.probes.page_ok = "active", False
+        for _ in range(4):
+            box.run()
+        self.assertEqual(box.probes.restarts, 0)
+        marker.unlink()
+        box.run()
+        box.run()
+        self.assertEqual(box.probes.restarts, 1)
+
     def test_a_show_stopped_on_purpose_is_no_alarm(self):
         box = self.box
         box.probes.unit, box.probes.page_ok = "inactive", False
@@ -1126,6 +1142,171 @@ class Limits(Case):
         longest = max([int(n) for n in re.findall(r"timeout=(\d+)", source)] + [monitor.PRUNE_SECONDS, monitor.PROBE_SECONDS])
         self.assertLessEqual(2 * longest, unit)  # two of the slowest commands, and the rest of the round, fit
         self.assertNotRegex(source, r"timeout=(?!\d{1,3}\b)\d+")
+
+
+class Kill(BaseException):
+    """What a killed program leaves behind: no clean-up runs, because it is not an Exception."""
+
+
+class Whole(Case):
+    """AP-48: a file another program reads is whole under its final name or not there. A write is stopped half-way
+    by a stand-in for `Path.write_text`: it writes half of the text to whatever file of the stopped kind it is asked to
+    write (the final name or any temporary name) and raises. It counts how often it fired, and every test asserts
+    that it did, so a test cannot pass with nothing stopped."""
+
+    def attempt(self, call, match, folder, error):
+        real, fired = Path.write_text, []
+
+        def stopped(path, data, *args, **kwargs):
+            if match in path.name and (folder is None or path.parent.name == folder):
+                real(path, data[:len(data) // 2], *args, **kwargs)
+                fired.append(path.name)
+                raise error("stopped half-way")
+            return real(path, data, *args, **kwargs)
+
+        with mock.patch.object(Path, "write_text", stopped):
+            try:
+                call()
+            except (OSError, Kill):
+                pass
+        self.assertGreaterEqual(len(fired), 1, "the stop never fired: nothing was tested")
+        return fired
+
+    def others(self, folder, final):
+        return sorted(p.name for p in Path(folder).iterdir() if p.name != final and final.split(".")[0] in p.name)
+
+    def test_alarms_public_is_whole_when_the_write_is_stopped(self):
+        box = self.box
+        final = box.state / "alarms-public.json"
+        box.set_main(99)
+        box.run()
+        before = final.read_bytes()
+        self.assertTrue(json.loads(before)["lines"])
+        box.set_main(50)
+        self.attempt(box.run, "alarms-public", None, OSError)
+        self.assertEqual(final.read_bytes(), before)
+        box.run()
+        self.assertNotEqual(final.read_bytes(), before)
+        self.assertEqual(json.loads(final.read_text())["lines"], [])
+
+    def test_alarms_public_after_a_kill(self):
+        box = self.box
+        final = box.state / "alarms-public.json"
+        box.set_main(99)
+        box.run()
+        before = final.read_bytes()
+        box.set_main(50)
+        self.attempt(box.run, "alarms-public", None, Kill)
+        self.assertTrue(self.others(box.state, "alarms-public.json") or final.read_bytes() != before,
+                        "the kill left nothing")
+        self.assertEqual(final.read_bytes(), before)  # a leftover is only beside the file, never in its place
+        json.loads(final.read_text())
+        box.run()
+        self.assertEqual(json.loads(final.read_text())["lines"], [])
+        self.assertEqual(self.others(box.state, "alarms-public.json"), [])
+        self.assertEqual(list(box.state.glob("*.tmp")), [])
+
+    def test_state_json_is_whole_when_the_write_is_stopped(self):
+        box = self.box
+        final = box.state / "state.json"
+        box.run()
+        before = final.read_bytes()
+        self.attempt(box.run, "state", None, OSError)
+        self.assertEqual(final.read_bytes(), before)
+        json.loads(before)
+        box.run()
+        self.assertNotEqual(final.read_bytes(), before)
+
+    def test_state_json_after_a_kill(self):
+        box = self.box
+        final = box.state / "state.json"
+        box.run()
+        before = final.read_bytes()
+        self.attempt(box.run, "state", None, Kill)
+        self.assertEqual(final.read_bytes(), before)
+        box.run()
+        json.loads(final.read_text())
+        self.assertNotEqual(final.read_bytes(), before)
+        self.assertEqual(self.others(box.state, "state.json"), [])
+        self.assertEqual(list(box.state.glob("*.tmp")), [])
+
+    def test_a_request_text_is_whole_when_the_write_is_stopped(self):
+        box = self.box
+        box.set_main(99)
+        self.attempt(box.run, "disk-main", "outbox", OSError)  # the round carries on: a failed text is logged
+        self.assertEqual(list((box.state / "outbox").iterdir()), [])
+        self.assertEqual(box.monitor().file_requests(box.checkout), 0)
+        self.assertEqual(list((box.checkout / "admin" / "requests").iterdir()), [])
+        box.run()
+        self.assertEqual([p.name for p in (box.state / "outbox").iterdir()], ["disk-main.md"])
+
+    def test_a_request_text_after_a_kill_is_never_filed_half(self):
+        box = self.box
+        requests = box.checkout / "admin" / "requests"
+        box.set_main(99)
+        self.attempt(box.run, "disk-main", "outbox", Kill)
+        self.assertEqual(box.monitor().file_requests(box.checkout), 0)
+        self.assertEqual(list(requests.iterdir()), [])
+        self.assertNotIn("written:", box.out.getvalue())
+        box.run()
+        outbox = box.state / "outbox"
+        self.assertEqual([p.name for p in outbox.iterdir()], ["disk-main.md"])
+        text = (outbox / "disk-main.md").read_text()
+        self.assertTrue(text.rstrip().endswith("## Seen again"))
+        box.monitor().file_requests(box.checkout)
+        filed = list(requests.iterdir())
+        self.assertEqual(len(filed), 1)
+        self.assertEqual(filed[0].read_text(), text)
+
+    def test_the_request_file_is_whole_when_the_write_is_stopped(self):
+        for error in (OSError, Kill):
+            with self.subTest(error=error.__name__):
+                self.tearDown()
+                self.setUp()
+                box = self.box
+                requests = box.checkout / "admin" / "requests"
+                box.set_main(99)
+                box.run()
+                waiting = box.state / "outbox" / "disk-main.md"
+                text = waiting.read_text()
+                self.attempt(lambda: box.monitor().file_requests(box.checkout), "server-disk-main", "requests", error)
+                self.assertEqual(list(requests.glob("*.md")), [])  # nothing under a final name
+                self.assertEqual(waiting.read_text(), text)  # the text is still waiting
+                box.out.truncate(0)
+                self.assertEqual(box.monitor().file_requests(box.checkout), 0)
+                filed = list(requests.glob("*.md"))
+                self.assertEqual(len(filed), 1)
+                self.assertEqual(filed[0].read_text(), text)
+                self.assertEqual([p.name for p in requests.iterdir()], [filed[0].name])
+                self.assertFalse(waiting.exists())
+
+    def test_a_stopped_write_leaves_no_temporary_file_behind(self):
+        box = self.box
+        box.set_main(99)
+        box.run()
+        box.set_main(50)
+        self.attempt(box.run, "alarms-public", None, OSError)
+        self.attempt(box.run, "state", None, OSError)
+        self.attempt(lambda: box.monitor().file_requests(box.checkout), "server-disk-main", "requests", OSError)
+        left = [str(p.relative_to(box.root)) for p in box.root.rglob("*") if p.is_file() and p.name.endswith(".tmp")]
+        self.assertEqual(left, [])
+        box.state.joinpath("outbox", "gone.md").unlink(missing_ok=True)
+        self.assertEqual(self.others(box.state, "alarms-public.json"), [])
+
+    def test_an_old_leftover_in_the_outbox_is_deleted_and_a_new_one_is_not(self):
+        box = self.box
+        box.set_main(99)
+        box.run()
+        outbox = box.state / "outbox"
+        old, new = outbox / "disk-main.md.tmp", outbox / "memory-main.md.tmp"
+        old.write_text("half"), new.write_text("half")
+        long_ago = time.time() - 3600
+        os.utime(old, (long_ago, long_ago))
+        box.monitor().file_requests(box.checkout)
+        self.assertFalse(old.exists())
+        self.assertTrue(new.exists())  # a write may be under way
+        self.assertEqual(sorted(p.name for p in (box.checkout / "admin" / "requests").iterdir()),
+                         [p.name for p in (box.checkout / "admin" / "requests").glob("*-server-disk-main.md")])
 
 
 if __name__ == "__main__":

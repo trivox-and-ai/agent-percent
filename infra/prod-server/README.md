@@ -1,7 +1,8 @@
 # `infra/prod-server/` — the operational space
 
-What the public show needs on the server, apart from the code it runs (ADR-002). Until AP-24 gives a deploy command
-and AP-23 sets the server up by script, this folder holds the one written step that brings the show to a newer `main`.
+What the public show needs on the server, apart from the code it runs (ADR-002): the show's unit, the deploy that brings
+a merged `main` to it by itself (AP-24, below), and the checks of AP-43. Until AP-23 sets the server up by script, the
+install steps are written here for its script to take over.
 
 ## Where the show runs from (AP-41)
 
@@ -39,24 +40,152 @@ with none would start an empty show, so it is refused before the image build and
 two ways forward: `--move-from <old checkout>` (the cutover below) or `--fresh`, which starts from nothing on purpose
 (a new server, AP-23). The refusal does not catch results that exist but are wrong (`results-check` below does), or a
 shell command that deletes them (AP-23's operational user). The script always acts on the lab `agent-percent-lab` and on
-the page port it is given: it is never run outside the show's own checkout, and a test deploy beside the show waits for
-AP-24, which names the lab from the show's settings.
+the page port it is given: it is never run outside the show's own checkout. Since AP-24, `show-checkout` is used once more,
+for the cutover to the deploy below, and the deploy takes every later step; a test deploy beside the show uses the deploy,
+which names the lab from the show's settings.
 
 The unit reads its settings from `~/show.env`, which is not in the repository. Neither the script nor these steps
 print it; never `cat` it on the server, the screen may be on air.
+
+One optional setting there is for the CV screen (AP-33): `AGENT_PERCENT_CV`, the absolute path of a folder outside every
+clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It has no default; without it
+the screen shows its placeholder. Its value is never written in this repository, in a record or on a screen.
+
+## The deploy: `deploy` (AP-24)
+
+A merged change reaches the show by itself. The user timer `agent-percent-deploy.timer` looks at the public repository
+every five minutes (`git ls-remote`, no credential, no prompt) and runs `deploy auto`, which deploys the newest `main`
+when it is new and has not failed before. By hand, from the show's own checkout:
+
+    ~/show/agent-percent/infra/prod-server/deploy                # the newest main
+    ~/show/agent-percent/infra/prod-server/deploy <commit>       # a commit of main, or a tag on main
+    ~/show/agent-percent/infra/prod-server/deploy health         # the four health parts against the running show
+    ~/show/agent-percent/infra/prod-server/deploy brief          # its open alarms (the admin session shows them at its start)
+
+One deploy, in order: take the lock (a second run says "busy" and ends; the kernel frees the lock when a deploy dies);
+refuse a clone that is not marked, is a worktree, has a local change, or whose mark does not fit its names; fetch;
+refuse a target that is not on `main`; group the changed paths (`git diff --no-renames --name-only -z`) into
+*nothing* (documents, board, runs, tools, the monitor, the deploy's own script), *page* (`services/web/`) or *show*
+(`services/runner/`, the units, any path not listed); when `services/runner/lab/` changed, ask the monitor
+(`monitor.py allows-build`; any answer but 0 is a hold) and check the room for the build (free space above the monitor's
+`critical_free_gb` plus 1.5 times the lab's image), then build the lab's image with the labels `agent-percent.project=1`
+and `agent-percent.lab-tree=<tree>` and `--pull=false` while the old show runs, the old image kept as `:previous`;
+copy the results for `results-check` (every entry is copied, skipped as `results-check` skips it, or named as not copied; a file is opened without following a link or waiting, large ones are linked only after they open); write `results/updating`; wait for an idea under way, up to `IDEA_LIMIT` (10 min),
+after which the stop ends it and the agent keeps it as "Cut off by an update."; install the units of the target and
+`daemon-reload` when one changed; switch the clone; restart through units only (*show*: stop the page, start the
+stand-in, restart the show, start the page; *page*: start the stand-in, restart the page; *nothing*: none); check the four
+health parts within 120 s; then record, prune the project's dangling images (`--filter label=agent-percent.project=1`)
+and close old alarms, or roll back.
+
+**Health**, one try every 5 s for 120 s after the show's unit is active: (a) the page answers 200 under its host name
+with the real page's marker header (`X-Agent-Percent: page`), never the stand-in's; (b) `/story` answers JSON and
+`/picture` delivers a whole JPEG; (c) the lab's container runs the image its tag names, labelled with the tree of
+`services/runner/lab` at the deployed commit (*show* only); (d) `/version` reports the deployed commit as `head`, and as
+`started` for *page* and *show*. Every probe has its own time limit and size cap; a failure names its part only.
+
+**Rollback**, when a part fails: the commit goes on the failed list and is never deployed again by itself (a newer merge
+deploys normally); the clone goes back to the last commit that passed a health check, not to the one before; the same
+restarts and the same check run again, and an alarm names both commits and the ticket. When the rollback fails too, or
+there is no good commit (the first deploy checks the running commit first and takes it as the good one when it passes),
+the stand-in says that the update failed, the alarm is critical and nothing more is tried. When part (a) failed on both
+commits, the alarm says that the settings may have changed: run `deploy install` again after any change to `~/show.env`.
+A rollback does not undo what a new version wrote into `results/`. A deploy that died half-way left `results/updating`
+behind; the next run, holding the lock, finishes it or rolls back, with an alarm.
+
+**The viewer** gets the stand-in (`services/web/live/updating.py`, unit `agent-percent-updating`) from the moment the page
+stops until it is back: 200 with `Retry-After`, a page that reloads every 10 s, `/story` and `/level` answer
+`{"updating": true}`, and an open page says so and reloads only when `started` of `/version` changes. It answers fixed
+routes with fixed bodies, every other path a fixed 404, reads a request within 5 s and 8 KB, and writes nothing of a
+request anywhere. The page runs in a unit of its own (`agent-percent-page`); the two units conflict, so starting one
+stops the other. Neither binds the port itself under its unit: the socket unit `agent-percent-page.socket` holds it, and
+both take it from the service manager, so a request that comes while one hands over to the other waits in the queue and
+is answered by the next one, never refused; on its stop each takes no new request and finishes the ones under way. `show stop` closes the port with the page, except while the deploy updates
+the show (`results/updating`), when the stand-in keeps it. `show start` restarts the page's unit once a film is stored, so the monitor's remedy for a dead page
+(a restart of the show) reaches the page; while that unit is not installed, `show start` starts the page itself as
+before. While `results/updating` is there, the monitor restarts nothing.
+
+**The record.** Each deploy that changes something, and each hold (once, not per poll), leaves one record in
+`~/.local/state/agent-percent-deploy/deploys.jsonl` (1 MB, two old copies) and the last 50 in `results/deploys.json`,
+served at `/deploys`: start and end in UTC, the commits before, targeted and after, the ticket key (`AP-<n>` from the
+merge subject only), the group, what was restarted, seconds of the stand-in, the idea (none, ended, cut), each health
+part, the rollback, the verdicts of `public-check`, `downtime` (from the deploy's own probe log of one sample a second,
+the stand-in counted as 503) and `results-check`, the image's size and the free space. What the snapshot of the results
+could not copy is named in `checks.not_copied` (at most 20 paths under the results folder, `\xNN` for odd bytes, each cut at
+200 characters) with its count in `checks.not_copied_count`; a comparison of less than the results is `not-run`, never `ok`
+(`failed` still wins when a loss is found in what was copied). Both are `null` when no snapshot was taken, and after a
+rollback they stay with `results_check` `null`. Nothing else: no host name,
+address, login, path or text from outside. A poll that finds nothing new writes only the time of the last poll. The
+record waits for the foreman's login (`admin/requests/2026-12-14-foreman-github-login.md`) to be written into `runs/`;
+the server pushes nothing until then.
+
+**What it may act on.** Its names come from its own settings file `~/deploy.env` (mode 600, three values copied from
+`~/show.env` by `deploy install`: `AGENT_PERCENT_HOST`, `LAB_NAME`, `AGENT_PERCENT_PORT`) and the unit prefix
+`AGENT_PERCENT_UNITS`. A clone marked `agent-percent.checkout=show` acts only on the public port 8018, lab
+`agent-percent-lab` and units `agent-percent-*`; a clone marked `test` only on others, so a test deploy beside the show
+(another clone, port, `LAB_NAME` and unit prefix) never touches the public ones. The strict forms are
+`services/runner/guard`'s.
+
+### The limits
+
+Starting values; a change names its reason in a run record. Inputs the deploy did not write itself are marked
+(outside). Each case is a test in `test_deploy.py` and a mutation in `seen_to_fail_deploy.py`.
+
+| Limit | What runs against it | How it is kept |
+|---|---|---|
+| L1 a merge is deployed within ten minutes | the 5 min poll and `AccuracySec=10s`; `ls-remote` or `fetch` that hangs or answers garbage (outside); a deploy that holds the lock | `ls-remote` 30 s, `fetch` 60 s, then "unreachable"; one line of 40 hex and `refs/heads/main` or nothing; a held lock ends the run at once and the next poll takes the merge. A running deploy delays the next one by its own length, at most 4200 s (fetch 60 + build 600 + idea 600 + two times a show restart 1020, its health 120 and three unit steps 180, + 300): `TimeoutStartSec=4200` |
+| L2 only what changed restarts | an unlisted path, a rename, a very long change (outside) | an unlisted path restarts the show; renames count on both sides; a list over 1 MB counts as everything |
+| L3 the idea's wait, 10 min | an idea that never ends; an open idea of a dead agent; a huge or broken `ideas.jsonl` (outside); a clock step | the monotonic clock; no wait when the pid file names no live agent; only the last 64 KB are read, a broken last line is no idea |
+| L4 the health check, 120 s after the unit is active | a probe that hangs, a slow or endless answer, a huge picture (outside); a daemon that hangs; a unit stuck starting | 3 s and 2 MB (4 MB for the picture) per request, a deadline for the whole request; 10 s per `docker` call; the wait for the unit is bounded by its own start limit |
+| L5 the monitor's cost | a full history, many checkouts and scratch entries | a round under a stated budget in `test_deploy.py`; the hour on the server is AP-46's (F1, F8) |
+| L6 no name, address, login or path in an output | the merge subject (outside), error texts of git, docker and systemctl (outside), the settings | every output is built from fixed words; the test plants known values of each kind in every input and scans every output |
+| L7 no build, no pull under a hold | the monitor's answer 1, 2 or none; the show's own marker | every answer but 0 holds; the build has `--pull=false`; a rollback builds nothing and uses `:previous` |
+| L8 only the named lab | odd spellings of the names (outside: the settings) | the guard's strict forms; the mark and the names go together |
+| L9 rollback once, to the last good commit | growing lists, a gone commit, a first deploy | 200 commits each, main's failed head never dropped; a gone commit is skipped; the first deploy checks the running commit |
+| L10 the public record | 288 polls a day, a long hold | no record for nothing new; one per hold; 1 MB with two old copies; 50 on the page |
+| L11 only the project's images pruned | tagged, unlabelled or used images | `docker image prune --filter label=agent-percent.project=1`, never `-a` |
+| L12 the stand-in, a server viewers reach | slow clients, long requests, odd paths (outside) | 5 s and 8 KB for a request head, 1 KB for its line, 64 at once; fixed routes; nothing echoed |
+
+### Install, and the cutover to the deploy (AP-46 runs it on the live show)
+
+`deploy install` writes `~/deploy.env` (mode 600, never printed, created with its mode before any value is written),
+installs the units of the deploy, the page and its port's socket, the stand-in and the monitor from the checkout into
+`~/.config/systemd/user` (the checkout's path and the show's port filled in), reloads the manager when one changed and enables the timers of
+the deploy and of the monitor; a second run changes nothing. Run it again after any change to `~/show.env`. These are
+the steps of AP-23's setup script to take over. On this server, in this order:
+
+    ~/show/agent-percent/infra/prod-server/show-checkout          # the show's checkout at AP-24's merge; the show restarts and starts its page itself, since no page unit is installed yet
+    ~/show/agent-percent/infra/prod-server/deploy install         # the settings, the units and the two timers; nothing is restarted
+    systemctl --user list-timers agent-percent-deploy.timer agent-percent-monitor.timer
+    loginctl show-user "$(id -u)" --property=Linger              # Linger=yes: the timers survive a restart
+
+The page moves into its own unit at the first restart of the show after that: the next *show* deploy, or the monitor's
+remedy. Until then a change of the page alone restarts the show too, since the page still runs inside it. In that first
+restart the deploy stops the old page itself (the process named in `results/page.pid`, only if its command line is the
+page's) just before the stand-in takes the port, so the stand-in answers through the show's restart as in every later one.
+
+Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its own `show.env`, and `SHOW_ENV`,
+`DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and
+`AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) in the environment of
+`deploy install`.
+To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer`, then remove the
+unit files and reload.
 
 ## Checks that print no public name and no home path (AP-43)
 
 Every command of this README that prints is safe on a screen that may be on air. Each of these reads what it needs and
 prints a number or a verdict, and `test_readme_commands.py` runs every command of this README against test values and
-fails when one appears:
+fails when one appears. It reads three shapes: lines of indented blocks, lines of fenced blocks and inline code spans.
+Each is run, or listed in the test with its reason (named in prose and not told to run, a placeholder whose runnable
+form is in a block, or a fragment that is not a command); a single word that is not a script of `infra/prod-server/`
+or `services/runner/` is not a command. A command written any other way (in an image, a link's text) is not read.
 
 | Command | Prints |
 |---|---|
-| `infra/prod-server/public-check` | the HTTP code the page answers with under its public name (read from `~/show.env`, never printed, not even by an error); `name not set` when there is none |
-| `infra/prod-server/downtime <log>` | seconds the page was down, from the watcher's log: any code but `200` is down, every outage counts from its first failed sample to the next good one, a log across midnight is right, and a log that ends down exits 1 with `still down` |
-| `infra/prod-server/results-check <old> <new>` | `ok` and counts, or `FAILED` and names of files: every old file is in the new folder unchanged, each `.jsonl` is the start of the new one, and the best attempt is an event of the whole `story.jsonl` (the page's `/story?after=0` shows only the last 400 events, so a check on the page would give another answer an hour later) |
-| `infra/prod-server/show-log [lines]` | the service's state and the last lines of its journal, without the lines that hold the public name, with `~` for the home folder |
+| `infra/prod-server/public-check` | the HTTP code the page answers with under its public name (the first of the list, never printed, not even by an error); `name not set`, exit 2, when there is none |
+| `infra/prod-server/downtime <log>` | seconds the page was down, from the watcher's log: any code but `200` is down, every outage counts from its first failed sample to the next good one, a log across midnight is right; a step back of the clock of up to 12 hours (summer time ending, an NTP step) counts as no time and is noted as `clock stepped back N times`, a longer one is midnight; a log that ends down exits 1 with `still down`; a time that is not one (`99:99:99`), an odd byte, or a log that is not a regular file is refused, exit 2, without quoting it |
+| `infra/prod-server/results-check <old> <new>` | `ok` and counts, or `FAILED` and names of files: every old file is in the new folder unchanged, each `.jsonl` is the start of the new one, the best attempt at the start (`best.json` of the old folder) is an event of the whole `story.jsonl` (the page's `/story?after=0` shows only the last 400 events, so a check on the page would give another answer an hour later), and the new folder's `best.json`, which the running show may move on, is one too; an entry that cannot be read is `FAILED unreadable`, and a link, a pipe or a socket in the old folder `FAILED not a regular file`, never followed; the deploy's old folder is a snapshot that names what it could not copy (`checks.not_copied`) |
+| `infra/prod-server/show-log [lines]` | the service's state and the last lines of its journal, without the lines that hold any public name in any letter case, with `host` for the machine's name and `~` for the home folder; `name not set`, exit 2 and nothing shown when there is no name |
+| `infra/prod-server/public-name` | not run by a person: it prints the public names for the two scripts above, which read the settings (`~/show.env`, or `SHOW_ENV`) through it alone; a name that is not a host name, or a settings file that is not a regular file, counts as no name |
 
 The hook that keeps a session out of the show's checkout is loaded from `.claude/settings.json`. Its exact command, with
 an Edit of a file in the show's clone as input, prints the exit code: 0 where the hook file does not exist (the

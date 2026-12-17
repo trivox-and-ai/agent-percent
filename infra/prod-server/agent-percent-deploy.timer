@@ -1,0 +1,12 @@
+# Looks at the public repository every five minutes (AP-24); Persistent catches up after the server was off. A merge
+# is taken at the first look after it, within ten minutes when no other deploy is running.
+[Unit]
+Description=Agent%%: look for a new main every five minutes (AP-24)
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

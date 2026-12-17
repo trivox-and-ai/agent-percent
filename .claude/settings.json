@@ -22,7 +22,7 @@
           {
             "type": "command",
             "timeout": 10,
-            "command": "f=\"$CLAUDE_PROJECT_DIR/infra/monitor/monitor.py\"; [ ! -f \"$f\" ] || python3 \"$f\" brief || true"
+            "command": "d=\"$CLAUDE_PROJECT_DIR/infra/prod-server/deploy\"; [ ! -f \"$d\" ] || python3 \"$d\" brief || true; f=\"$CLAUDE_PROJECT_DIR/infra/monitor/monitor.py\"; [ ! -f \"$f\" ] || python3 \"$f\" brief || true"
           }
         ]
       }

@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-15
+last_updated: 2026-12-17
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -24,13 +24,22 @@ enforce it are tickets AP-2, AP-3 and AP-6.
 | 9 | Compliance, second look | `compliance` | the finished change, its records and evidence: does anything get out that should not | `clear`; `block` loops to 8 whatever the others say | in-review |
 | 10 | Review | `reviewer` | DoD complete? anything unnecessary? verdict merge / change / park | `merge`; `change` loops to 8 | in-review |
 | 11 | Test | `tester` | exact cases written against the code as built, run, evidence per DoD item | all DoD items ticked with evidence, CI green; `fail` loops to 8 | in-review |
-| 12 | Deploy | `foreman` | pull request merged, pipeline run, health check, rollback noted | the change is live and healthy, or rolled back and the ticket reopened | in-review |
+| 12 | Deploy | the deploy timer (later the `foreman`, through the same command) | merged `main` taken into the show's own checkout, only what changed restarted, four health parts, rollback to the last good commit | the change is live and healthy, or rolled back, raised as an alarm and the ticket reopened | done |
 | 13 | Close | `/ticket move <KEY> done` | ticket in done | retro triggered | done |
 | 14 | Retro | `supervisor` | assessment of each stage, ranked proposals for rules, skills, agents, guards, tools | each proposal applied, ticketed, sent to the admin dialogue, or dropped with a reason | done |
 
-Until a deploy stage exists, compliance (9), review (10) and test (11), retro (14) and close (13) run in that order inside the
-ticket's pull request, through the `finish` skill, and the merge completes the close. The merge needs no person once
-compliance, reviewer and tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
+Compliance (9), review (10) and test (11), retro (14) and close (13) run in that order inside the ticket's pull request,
+through the `finish` skill, and the merge completes the close. The merge needs no person once compliance, reviewer and
+tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
+
+Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`): every merge into `main` goes live by itself,
+and there are no release candidates. The deploy (12) runs after the merge, by itself (AP-24, `infra/prod-server/README.md`). A user timer on the server looks
+at the public repository every five minutes and runs `infra/prod-server/deploy auto`: it brings the show's own checkout
+to the newest `main`, restarts only what the change touches (nothing, the page, or the show), and checks four health
+parts within 120 s: the page answers under its host name, the live search reaches a client, the lab's container runs
+the image of the deployed commit, and the show reports that commit. A failed check rolls back by itself to the last
+commit that passed one, never tries the failed commit again by itself, and raises an alarm that the admin session shows
+at its start; the admin session reopens the ticket whose merge failed. Later the foreman starts the same command.
 
 ## Roles
 
@@ -45,7 +54,7 @@ compliance, reviewer and tester agree on the same code; `tools/board.py` refuses
 | `reviewer` | missing and extra, against the DoD and the plan | fixes what it finds |
 | `decider` | decides on another agent's proposal and records why | proposes |
 | `supervisor` | the retro; improves the process | judges anything but the process |
-| `foreman` | chooses the next ticket, starts `/run`, deploys | decides inside a stage |
+| `foreman` | takes the ticket the `pm` names before each pick, starts `/run`, deploys | decides inside a stage |
 
 ## The decider
 
@@ -63,9 +72,17 @@ written into the request file and the block is lifted there.
 
 ## Choosing the next ticket
 
-The foreman takes the top-ranked unblocked ticket of the highest column that has one: in-review before
-in-progress before todo before backlog, so that work in flight finishes before new work starts. One ticket in
-build at a time until there is a reason for more.
+Before every new ticket is picked, the `pm` agent re-prioritises: in a clone of `main` it reads every open ticket,
+the open requests in `admin/requests/` and the latest run records, reranks the backlog by the rules below and names the
+ticket to take; its record goes into that ticket's kitchen as `runs/<KEY>/NN-pm.md`. When nothing changed since its
+last run (no merge to `main` since the commit of its last `NN-pm.md` record, no new or changed ticket, no feedback, no
+request), its order stands and it is not run again (admin
+session 2026-12-16, `admin/sessions/2026-12-16-pm-before-pick.md`). Then the foreman takes the
+top-ranked unblocked ticket of the highest column that has one: in-review before
+in-progress before todo before backlog, so that work in flight finishes before new work starts. One heavy job runs
+at a time and light work, light builds included, runs beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`).
+While the maintainer is connected, a background agent keeps the page's agent thinking in short runs (`show think 15`),
+one at a time; it starts none while the maintainer is away (admin session 2026-12-16, `admin/sessions/2026-12-16-builds-and-forge.md`).
 
 Two rules go before the rank (`docs/decisions/2026-12-14-half-product-half-support.md`). An obvious bug, where the actual
 behaviour differs from the expected one, is taken first. Otherwise product and support share the finished tickets 50:50:

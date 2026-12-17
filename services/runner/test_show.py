@@ -1,6 +1,7 @@
 """Checks of the show that need neither the game nor a model."""
 import contextlib
 import http.client
+import importlib.util
 import inspect
 import io
 import ipaddress
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
@@ -26,6 +28,8 @@ import check  # noqa: E402
 import film  # noqa: E402
 import lab  # noqa: E402
 import serve  # noqa: E402
+
+board_page = serve.board_page  # loaded by its path under that name: `agent` puts tools/ first, and tools/board.py is `board`
 from pilot import Attempt, read_route, route_text  # noqa: E402
 
 PATH = "/ho" + "me/x/file"  # in pieces, because this file is scanned like any other
@@ -799,23 +803,125 @@ class Screens(unittest.TestCase):
     def setUpClass(cls):
         cls.page = (HERE.parent / "web" / "live" / "index.html").read_text()
         cls.parts = Parts(cls.page).parts
-        cls.script = cls.page.split("<script>")[1].split("</script>")[0]
+        blocks = [block.split("</script>")[0] for block in cls.page.split("<script>")[1:]]
+        cls.script = next(block for block in blocks if "function startLive()" in block)
+        cls.lab_script = next(block for block in blocks if "function startLab()" in block)
+        cls.blocks = blocks
 
     def test_every_screen_has_a_link_to_all_three(self):
         self.assertEqual(self.parts["nav"]["hrefs"], ["/", "/lab", "/cv"])
         self.assertEqual(len(re.findall(r"<nav\b", self.page)), 1)  # one nav, above every screen, outside the three
         self.assertEqual(re.findall(r'<section data-screen="(\w+)"', self.page), ["live", "lab", "cv"])
 
-    def test_the_lab_and_the_cv_say_that_they_are_being_built(self):
-        for name, title in (("lab", "The Agentic Lab is being built"), ("cv", "The CV is being built")):
-            with self.subTest(screen=name):
-                self.assertIn(title, " ".join(self.parts[name]["text"]))
-                self.assertEqual(self.parts[name]["tags"].count("h2"), 1)
+    def test_the_cv_starts_as_the_placeholder_and_each_screen_has_one_heading(self):
+        self.assertIn("The CV is being prepared.", " ".join(self.parts["cv"]["text"]))
+        self.assertNotIn("being built", " ".join(self.parts["cv"]["text"]))
+        self.assertEqual(self.parts["cv"]["tags"].count("h2"), 1)
+        self.assertEqual(self.parts["lab"]["tags"].count("h2"), 1)
+        self.assertNotIn("being built", " ".join(self.parts["lab"]["text"]))  # the list is there (AP-28)
 
-    def test_the_cv_carries_only_the_two_public_links_of_the_readme(self):
+    # The Lab list (AP-28): found by data-screen="lab" and #board, never by position, nav or a heading's text.
+    def lab_section(self):
+        start = self.page.index('<section data-screen="lab">')
+        return self.page[start:self.page.index("</section>", start)]
+
+    def test_the_lab_list_is_one_element_inside_the_lab_screen(self):
+        self.assertEqual(self.page.count('id="board"'), 1)
+        self.assertIn('<div id="board">', self.lab_section())
+        self.assertEqual(len(re.findall(r'<section data-screen="lab"', self.page)), 1)
+
+    def test_the_lists_css_is_scoped_under_board_and_leaves_the_rest_alone(self):
+        style = self.page.split("<style>")[1].split("</style>")[0]
+        rules = re.findall(r"^\s*([^{}@\n][^{}\n]*)\{", style, re.M)
+        mine = [rule for rule in rules if "#board" in rule or ".b-" in rule]
+        self.assertGreater(len(mine), 8)
+        for rule in mine:
+            for selector in rule.split(","):
+                self.assertTrue(selector.strip().startswith("#board"), selector)
+        for rule in rules:  # no other rule names the list's classes
+            self.assertTrue(("#board" in rule) == (".b-" in rule or "#board" in rule), rule)
+
+    def test_the_lab_has_one_entry_called_from_show_and_a_script_block_of_its_own(self):
+        self.assertEqual(self.page.count("function startLab()"), 1)
+        self.assertEqual(len(re.findall(r"\bstartLab\(\)", self.script)), 1)
+        self.assertIn('if (name === "lab") startLab();', self.script)
+        self.assertNotIn("startLab", self.script.replace('if (name === "lab") startLab();', ""))
+        self.assertIsNone(re.search(r"\bstartLive\b|\blisten\b|\bdraw\b", self.lab_script))
+        self.assertEqual(len(self.blocks), 3)  # the live part, the Lab's list and the CV (AP-33)
+
+    def test_the_lab_script_never_reloads_never_sorts_and_polls_at_most_every_30_seconds(self):
+        for banned in ("location.reload", ".sort(", "location.href", "location.assign"):
+            self.assertNotIn(banned, self.lab_script)  # the page's own reload for a new commit is outside this block
+        poll = int(re.search(r"const LAB_POLL = (\d+);", self.lab_script).group(1))
+        self.assertLessEqual(poll, 30000)
+        self.assertRegex(self.lab_script, r"setTimeout\(\(\) => \{[^}]*loop\(\); \}, LAB_POLL\)")  # it arms itself again
+        self.assertLessEqual(board_page.CACHE * 1000 + poll, 55000)  # within a minute, with the server's own cache
+
+    def test_no_html_sink_anywhere_in_the_page(self):
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "createContextualFragment", "DOMParser"):
+            self.assertNotIn(sink, self.page)
+
+    def test_the_closed_tickets_switch_is_off_in_the_markup_and_the_repository_link_is_the_projects(self):
+        self.assertRegex(self.lab_section(), r'<input type="checkbox" id="board-done">')
+        profile = re.search(r"\((https://github\.com/[^)\s/]+)\)", README.read_text()).group(1)
+        self.assertEqual(re.search(r'const LAB_REPO = "([^"]+)"', self.lab_script).group(1), profile + "/agent-percent")
+
+    def test_the_cv_carries_only_the_two_public_links_of_the_readme_and_the_link_to_the_lab(self):
         readme = re.findall(r"\]\((https://(?:github\.com|www\.linkedin\.com)/[^)\s]+)\)", README.read_text())
         self.assertEqual(len(readme), 2)
-        self.assertEqual(sorted(self.parts["cv"]["hrefs"]), sorted(readme))
+        self.assertEqual(sorted(self.parts["cv"]["hrefs"]), sorted(readme + ["/lab"]))
+
+    # The CV screen (AP-33): found by data-screen="cv" and #cv, its script by startCv, never by position.
+    def cv_script(self):
+        return next(block for block in self.blocks if "function startCv()" in block)
+
+    def cv_section(self):
+        start = self.page.index('<section data-screen="cv"')
+        return self.page[start:self.page.index("</section>", start)]
+
+    def test_the_cv_has_one_entry_called_from_show_once_and_a_script_block_of_its_own(self):
+        self.assertEqual(self.page.count("function startCv()"), 1)
+        self.assertIn('if (name === "cv") startCv();', self.script)
+        self.assertNotIn("startCv", self.script.replace('if (name === "cv") startCv();', ""))
+        self.assertIsNone(re.search(r"\bstartLive\b|\bstartLab\b|\blisten\b|\bdraw\b", self.cv_script()))
+        self.assertEqual(self.cv_script().count('fetch("/cv/text")'), 1)
+        self.assertEqual(self.cv_script().count("fetch("), 1)  # one read, no polling
+        self.assertNotIn("setTimeout", self.cv_script())
+        self.assertNotIn("setInterval", self.cv_script())
+
+    def test_the_cvs_css_is_scoped_under_cv(self):
+        style = self.page.split("<style>")[1].split("</style>")[0]
+        rules = re.findall(r"^\s*([^{}@\n][^{}\n]*)\{", style, re.M)
+        mine = [rule for rule in rules if "#cv" in rule or ".cv-" in rule]
+        self.assertGreater(len(mine), 6)
+        for rule in mine:
+            for selector in rule.split(","):
+                self.assertTrue(selector.strip().startswith("#cv"), selector)
+
+    def test_the_cv_sets_no_cookie_and_loads_nothing_from_another_site(self):
+        self.assertNotIn("document.cookie", self.page)
+        self.assertNotIn("Set-Cookie", self.cv_script())
+        for part in (self.cv_script(), self.cv_section()):
+            for banned in ("http", "url(", "@import", "new Image", "XMLHttpRequest", "WebSocket", "sendBeacon", "localStorage"):
+                self.assertNotIn(banned, part.replace('href="https://github.com/trivox-and-ai"', "")
+                                 .replace('href="https://www.linkedin.com/in/alex-tikh/"', ""), banned)
+        style = self.page.split("<style>")[1].split("</style>")[0]
+        for rule in re.findall(r"^\s*(#cv[^{]*\{[^}]*\})", style, re.M):
+            self.assertNotIn("url(", rule)
+            self.assertNotIn("@import", rule)
+
+    def test_the_only_picture_the_cv_makes_is_the_email_with_a_fixed_alt_text_and_the_markup_has_none(self):
+        script = self.cv_script()
+        self.assertEqual(re.findall(r'cvMake\("(\w+)"', script).count("img"), 1)
+        self.assertEqual(re.findall(r"\.src\s*=\s*([^;]+);", script), ['"/cv/email.png"'])
+        self.assertEqual(re.findall(r"\.alt\s*=\s*([^;]+);", script), ['"email address, shown as an image"'])
+        self.assertNotRegex(self.cv_section(), r"<img\b")
+        self.assertNotIn("mailto:", script)
+        self.assertNotIn("phone", script.lower())
+
+    def test_the_page_says_nowhere_that_the_picture_protects_the_address(self):
+        for word in ("protect", "scraper", "safe", "hidden from", "spam", "bot"):
+            self.assertNotRegex(self.page, r"(?i)\b" + word + r"\b", word)
 
     def test_nothing_personal_on_the_cv_or_outside_the_screens(self):
         for name in ("cv", "outside", "nav"):
@@ -830,7 +936,7 @@ class Screens(unittest.TestCase):
     def test_the_links_outside_the_screens_are_the_nav_and_the_known_licence(self):
         self.assertEqual(self.parts["outside"]["hrefs"], ["https://github.com/freedoom/freedoom/blob/master/COPYING.adoc"])
         self.assertEqual(self.parts["live"]["hrefs"], [])
-        self.assertEqual(self.parts["lab"]["hrefs"], [])
+        self.assertEqual(self.parts["lab"]["hrefs"], [])  # the list's links are made by the script, from checked fields
 
     def test_the_live_part_starts_only_in_start_live_and_only_once(self):
         start = self.script.index("function startLive()")
@@ -844,6 +950,134 @@ class Screens(unittest.TestCase):
         self.assertIsNone(re.search(r"\bdraw\(\)", rest.replace("function draw()", "")))
         self.assertEqual(len(re.findall(r"\bstartLive\(\)", rest)), 1)  # shown once for the live screen, from show()
         self.assertNotRegex(self.page, r'<img[^>]*\bsrc=')  # the markup does not ask for the picture
+
+
+class Statement(HTMLParser):
+    """What the header says on the live screen (AP-21): the lead (`<p data-only="live">` in the header) and the statement
+    (`id="statement"`), with the statement's items, tags and attributes. Found by id and data-only, never by position."""
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        self.lead, self.items, self.tags, self.attributes, self.text = [], [], [], [], []
+        self.header, self.depth, self.in_lead, self.item = False, 0, False, None
+        self.statement = None  # (tag, attributes) of the element with id="statement"
+        self.order = []  # in the header: "nav", "lead" and "statement", in the order they open
+        self.feed(page)
+
+    def handle_starttag(self, tag, attributes):
+        attributes = dict(attributes)
+        if tag == "header":
+            self.header = True
+        if self.header and tag == "nav":
+            self.order.append("nav")
+        if self.header and tag == "p" and attributes.get("data-only") == "live" and not self.depth:
+            self.in_lead = True
+            self.order.append("lead")
+        if attributes.get("id") == "statement":
+            self.statement = (tag, attributes, self.header)
+            self.order.append("statement")
+            self.depth = 0
+        if self.statement and (self.depth or attributes.get("id") == "statement"):
+            if tag not in ("br", "img", "input", "hr"):
+                self.depth += 1
+            self.tags.append(tag)
+            self.attributes.append(attributes)
+            if tag == "li":
+                self.item = []
+
+    def handle_endtag(self, tag):
+        if tag == "header":
+            self.header = False
+        if tag == "p":
+            self.in_lead = False
+        if self.depth:
+            if tag == "li" and self.item is not None:
+                self.items.append(" ".join(" ".join(self.item).split()))
+                self.item = None
+            self.depth -= 1
+
+    def handle_data(self, data):
+        if self.in_lead:
+            self.lead.append(data)
+        if self.depth:
+            self.text.append(data)
+            if self.item is not None:
+                self.item.append(data)
+
+
+def whole_words(words, text):
+    """The words of `words` found in `text` as whole words, case ignored."""
+    return [word for word in words if re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text, re.I)]
+
+
+class FirstScreen(unittest.TestCase):
+    """AP-21: the statement on the live screen and the header it sits in, read from the file as it is served. The words
+    are fixed by condition 4 of runs/AP-21/06-plan-decision.md."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.page = (HERE.parent / "web" / "live" / "index.html").read_text()
+        cls.found = Statement(cls.page)
+        cls.said = " ".join(" ".join(cls.found.text).split())
+        cls.lead = " ".join(" ".join(cls.found.lead).split())
+
+    def test_the_statement_is_one_div_for_the_live_screen_in_the_header_after_the_nav_and_the_lead(self):
+        self.assertEqual(self.page.count('id="statement"'), 1)
+        tag, attributes, in_header = self.found.statement
+        self.assertEqual((tag, attributes.get("data-only"), in_header), ("div", "live", True))
+        self.assertEqual(self.found.order, ["nav", "lead", "statement"])
+
+    def test_the_statement_has_three_items(self):
+        self.assertEqual(self.found.tags.count("li"), 3)
+        self.assertEqual(len(self.found.items), 3)
+
+    def test_the_first_item_is_the_extended_cv(self):
+        self.assertIn("extended CV", self.found.items[0])
+        self.assertIn("AI agents", self.found.items[0])
+
+    def test_the_second_item_is_media_and_its_replays(self):
+        self.assertIn("Media", self.found.items[1])
+        self.assertIn("replays", self.found.items[1])
+
+    def test_the_third_item_is_new_formats_for_speedrun_communities(self):
+        self.assertIn("new formats", self.found.items[2])
+        self.assertIn("speedrun communities", self.found.items[2])
+
+    def test_the_statement_has_no_link_and_no_picture(self):
+        self.assertNotIn("img", self.found.tags)
+        self.assertEqual([found for found in self.found.attributes if "href" in found or "src" in found], [])
+
+    def test_the_statement_uses_no_project_jargon(self):
+        jargon = ("agentic", "kitchen", "foreman", "decider", "backlog", "ticket", "token", "LLM", "Doom")
+        self.assertEqual(whole_words(jargon, self.said), [])
+
+    def test_neither_the_statement_nor_the_lead_claims_what_is_not_always_true(self):
+        claims = ("live", "on air", "right now", "you are watching", "no human")
+        self.assertTrue(self.lead and self.said)
+        self.assertEqual(whole_words(claims, self.said + " " + self.lead), [])
+
+    def test_each_item_has_at_most_25_words(self):
+        for item in self.found.items:
+            self.assertLessEqual(len(item.split()), 25, item)
+
+    # Nothing private and nothing new that the page loads (item 4, condition 8 of the decision).
+    def test_the_page_keeps_no_cookie_and_no_storage(self):
+        self.assertEqual(whole_words(("document.cookie", "localStorage", "sessionStorage", "indexedDB"), self.page), [])
+
+    def test_the_page_loads_no_script_or_style_from_a_file(self):
+        self.assertIsNone(re.search(r"<script\b[^>]*\bsrc\b", self.page, re.I))
+        self.assertIsNone(re.search(r"<link\b", self.page, re.I))
+
+    def test_the_only_picture_on_the_page_is_the_game(self):
+        self.assertEqual(re.findall(r"<img\b[^>]*>", self.page, re.I), ['<img id="picture" alt="The game, live">'])
+
+    def test_no_image_file_under_services(self):
+        images = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif")
+        found = []
+        for folder, names, files in os.walk(HERE.parent):
+            names[:] = [name for name in names if not name.startswith("results") and name != "__pycache__"]
+            found += [os.path.join(folder, name) for name in files if name.lower().endswith(images)]
+        self.assertEqual(found, [])  # the results folders are ignored by git and hold the game's own picture
 
 
 class Clock:
@@ -1172,7 +1406,8 @@ class Ideas(unittest.TestCase):
 
 PAGE = r"""
 const vm = require("vm"), fs = require("fs");
-const html = fs.readFileSync(process.argv[1], "utf8"), code = html.split("<script>")[1].split("</script>")[0];
+const html = fs.readFileSync(process.argv[1], "utf8");
+const code = html.split("<script>").map(b => b.split("</script>")[0]).find(b => b.includes("function startLive()"));
 const make = () => { const e = { textContent: "", hidden: false, style: {}, className: "", children: [], clientWidth: 0,
   clientHeight: 0, classList: { toggle() {} }, replaceChildren(...c) { e.children = c; }, append(...c) { e.children.push(...c); },
   getContext: () => new Proxy({}, { get: () => () => {} }) }; return e; };
@@ -1606,6 +1841,1017 @@ class Guard(unittest.TestCase):
         self.git("clone", "--quiet", str(self.origin), str(development))
         self.assertEqual(self.show("stop", where=development, LAB_NAME="agent-percent-lab-test").returncode, 0)
         self.assertEqual(self.docker(), ["rm --force agent-percent-lab", "rm --force agent-percent-lab-test"])
+
+
+class BoardFixture(unittest.TestCase):
+    """A board of eight tickets in a folder of its own, set as the root of the page server's board answer."""
+
+    TITLE = "<img src=x onerror=alert(1)>"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "tools").mkdir()
+        shutil.copy(HERE.parents[1] / "tools" / "board.py", self.root / "tools" / "board.py")
+        for name in ("backlog", "todo", "in-progress", "in-review", "done", "cancelled", "epics"):
+            (self.root / "board" / name).mkdir(parents=True)
+        (self.root / "admin" / "requests").mkdir(parents=True)
+        (self.root / "board" / "README.md").write_text("**Next free key: AP-99.**\n")
+        (self.root / "board" / "epics" / "01-x.md").write_text(
+            "---\nkey: EPIC-01\ntitle: X\ntype: Epic\nstatus: active\nside: product\n---\n\nAbout X.\n")
+        # Names, keys and priorities all differ from the order the next one is taken in.
+        self.put("todo", 1, 12, "P4", title=self.TITLE)
+        self.put("todo", 2, 3, "P1", blocked_by="AP-30, request/secret-name")
+        self.put("backlog", 1, 30, "P1")
+        self.put("backlog", 2, 2, "P3", epic="EPIC-01")
+        self.put("in-progress", 1, 8, "P4")
+        self.put("in-review", 1, 15, "P4")
+        self.put("done", 1, 1, "P1")
+        self.put("cancelled", 1, 4, "P2")
+        (self.root / "runs" / "AP-8").mkdir(parents=True)
+        patch = mock.patch.object(board_page, "ROOT", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        self.addCleanup(board_page._kept.update, data=None, at=None, tried=None, stale=False)
+
+    def put(self, column, rank, number, priority, epic="", blocked_by="", title=None):
+        key = f"AP-{number}"
+        done = "- [x] it stopped" if column == "done" else "- [ ] it stops"
+        title = json.dumps(title or f"T{number}")
+        (self.root / "board" / column / f"{rank:03d}-{key}.md").write_text(
+            f"---\nkey: {key}\ntitle: {title}\ntype: Task\nstatus: {column}\npriority: {priority}\nepic: {epic}\n"
+            f"ui: no\nestimate:\nblocked_by: {blocked_by}\nsource: maintainer\ncreated: 2026-12-16\n"
+            f"updated: 2026-12-16\n---\n\n## Problem\n\nIt hurts {key}.\n\n## Definition of Done\n\n{done}\n\n"
+            f"## Related\n\n## Comments\n\n- [x](javascript:alert(1))\n")
+
+    def keys(self, query="", now=1000.0):
+        status, answer = board_page.board_answer(query, now)
+        self.assertEqual(status, 200, answer)
+        return [item["key"] for item in answer["items"]]
+
+
+class BoardList(BoardFixture):
+    """The answer of /board, called directly: the board tool's order, passed on and never recomputed, read-only."""
+
+    def test_the_order_is_the_one_written_by_hand(self):
+        self.assertEqual(self.keys(), ["AP-15", "AP-8", "AP-12", "AP-3", "AP-30", "AP-2"])
+
+    def test_done_and_cancelled_come_only_on_request_and_after_the_open_ones(self):
+        self.assertEqual(self.keys("done=1")[6:], ["AP-1", "AP-4"])
+        for query in ("done=0", "done=true", "done=1&done=0", "done"):
+            with self.subTest(query=query):
+                self.assertEqual(len(self.keys(query)), 6)
+
+    def test_a_line_has_the_seven_fields_and_what_marks_it(self):
+        status, answer = board_page.board_answer("", 1000.0)
+        by_key = {item["key"]: item for item in answer["items"]}
+        for name in ("key", "title", "type", "side", "priority", "status", "blocked_by"):
+            self.assertIn(name, by_key["AP-2"])
+        self.assertEqual((by_key["AP-2"]["side"], by_key["AP-3"]["side"]), ("product", ""))
+        self.assertEqual(by_key["AP-8"]["kitchen"], "runs/AP-8")
+        self.assertEqual(by_key["AP-8"]["file"], "board/in-progress/001-AP-8.md")
+        self.assertEqual(by_key["AP-3"]["blocked_by"], ["AP-30"])
+        self.assertTrue(by_key["AP-3"]["blocked_by_request"])
+        self.assertEqual(by_key["AP-12"]["title"], self.TITLE)  # data, passed on as it is; the page sets it as text
+
+    def test_a_request_is_a_flag_and_its_name_never_leaves(self):
+        board_page.board_answer("", 1000.0)
+        everything = json.dumps([board_page.board_answer(q, 1000.0) for q in ("", "done=1", "key=AP-3")])
+        self.assertNotIn("secret-name", everything)
+        self.assertNotIn("request/", everything)
+
+    def test_a_key_is_one_full_match(self):
+        for query in ("key=AP-1%0A", "key=ap-1", "key=AP-1&key=AP-2", "key=AP-1234567", "key=", "key=../../STATUS",
+                      "key=AP-%D9%A1"):
+            with self.subTest(query=query):
+                self.assertEqual(board_page.board_answer(query, 1000.0)[0], 400)
+
+    def test_a_ticket_text_by_key_and_an_unknown_key(self):
+        status, answer = board_page.board_answer("key=AP-8", 1000.0)
+        self.assertEqual((status, answer["problem"], len(answer["definition_of_done"])), (200, "It hurts AP-8.", 1))
+        self.assertIn("javascript:", answer["comments"])  # shown as it is written, as text
+        self.assertEqual(board_page.board_answer("key=AP-99999", 1000.0)[0], 404)
+        self.assertNotIn("AP-99999", json.dumps(board_page.board_answer("key=AP-99999", 1000.0)))
+
+    def test_a_change_to_the_board_shows_after_the_cache_and_not_before(self):
+        self.keys(now=1000.0)
+        (self.root / "board" / "backlog" / "002-AP-2.md").unlink()
+        self.put("in-review", 2, 2, "P3")
+        self.assertEqual(self.keys(now=1019.0)[:3], ["AP-15", "AP-8", "AP-12"])  # unchanged at 19 s
+        self.assertEqual(self.keys(now=1021.0)[:3], ["AP-15", "AP-2", "AP-8"])  # changed at 21 s
+        self.assertLessEqual(board_page.CACHE + 30, 55)  # with the page's 30 s poll, within a minute
+
+    def test_a_failed_read_keeps_the_last_list_as_stale_and_none_is_503(self):
+        self.assertEqual(board_page.board_answer("", 1000.0)[0], 200)
+        with mock.patch.object(board_page, "_run", return_value=None):
+            status, answer = board_page.board_answer("", 1100.0)
+        self.assertEqual((status, answer["stale"], len(answer["items"])), (200, True, 6))
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        with mock.patch.object(board_page, "_run", return_value=None):
+            self.assertEqual(board_page.board_answer("", 1000.0)[0], 503)
+
+    def test_the_tools_own_words_stay_out_of_the_log(self):
+        (self.root / "tools" / "board.py").write_text(
+            "import sys\nprint('LEAKED-WORDS', file=sys.stderr)\nprint('LEAKED-WORDS')\nsys.exit(3)\n")
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            self.assertEqual(board_page.board_answer("", 1000.0)[0], 503)
+        self.assertEqual(log.getvalue(), "board export failed (exit 3)\n")
+
+    def test_a_link_is_made_only_from_a_file_and_a_kitchen_of_the_right_shape(self):
+        item = {"key": "AP-1", "file": "board/todo/001-AP-1.md/../../../x", "kitchen": "runs/AP-1/../..", "open_blockers": []}
+        line = board_page._line(item)
+        self.assertEqual((line["file"], line["kitchen"]), ("", ""))
+        item.update(file="board/todo/001-AP-1.md", kitchen="runs/AP-1")
+        line = board_page._line(item)
+        self.assertEqual((line["file"], line["kitchen"]), (item["file"], item["kitchen"]))
+
+    def test_reading_writes_nothing_and_the_tool_runs_no_shell(self):
+        before = sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*"))
+        with mock.patch.object(board_page.subprocess, "run", wraps=subprocess.run) as run:
+            self.keys("done=1")
+        self.assertEqual(sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*")), before)
+        self.assertIs(run.call_args.args[0].__class__, list)
+        self.assertFalse(run.call_args.kwargs["shell"])
+
+
+def load_private_scan():
+    spec = importlib.util.spec_from_file_location("check_private_for_board", HERE.parents[1] / "tools" / "check_private.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class BoardPath(BoardFixture):
+    """/board through the loopback server of the page (a thread of this process, as class Server): the branch of serve.py."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.results = Path(folder.name)
+        self.presence = serve.Presence(self.results, every=0.05, story_for=0.3)
+        threading.Thread(target=self.presence.run, daemon=True).start()
+        page = type("Page", (serve.Page,), {"results": self.results, "timeout": 0.5, "presence": self.presence})
+        self.server = serve.server(page, 0)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def get(self, path, host="127.0.0.1"):
+        line = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        self.addCleanup(line.close)
+        line.request("GET", path, headers={"Host": host})
+        answer = line.getresponse()
+        return answer.status, answer.read(), answer
+
+    def test_the_server_uses_the_module_of_its_own_name_and_the_checkout_it_runs_from(self):
+        self.assertEqual(serve.board_page.__name__, "board_page")
+        self.assertNotEqual(serve.board_page.__file__, str(HERE.parents[1] / "tools" / "board.py"))
+        # In a process of its own, because the fixture of this class has replaced the root here.
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import serve; print(serve.board_page.ROOT == serve.CHECKOUT)"
+        done = subprocess.run([sys.executable, "-I", "-c", code, str(serve.HERE)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stdout.strip(), "True", done.stderr[-300:])
+
+    def test_the_answer_is_the_list_in_order_with_the_markup_title_as_data(self):
+        status, body, answer = self.get("/board")
+        self.assertEqual(status, 200)
+        self.assertEqual(answer.getheader("Content-Type"), "application/json")
+        self.assertEqual(answer.getheader("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(answer.getheader("Cache-Control"), "no-store")
+        self.assertIn("default-src 'self'", answer.getheader("Content-Security-Policy"))
+        items = json.loads(body)["items"]
+        self.assertEqual([item["key"] for item in items], ["AP-15", "AP-8", "AP-12", "AP-3", "AP-30", "AP-2"])
+        self.assertEqual(items[2]["title"], self.TITLE)
+        self.assertNotIn(b"secret-name", body)
+        done = json.loads(self.get("/board?done=1")[1])["items"]
+        self.assertEqual([item["key"] for item in done][6:], ["AP-1", "AP-4"])
+
+    def test_a_bad_key_is_400_and_nothing_of_it_is_echoed(self):
+        for query in ("key=AP-1%0A", "key=ap-1", "key=AP-1&key=AP-2", "key=AP-1234567", "key=", "key=../../STATUS"):
+            with self.subTest(query=query):
+                status, body, _ = self.get("/board?" + query)
+                self.assertEqual(status, 400)
+                self.assertNotIn(b"AP-1234567", body)
+                self.assertNotIn(b"STATUS", body)
+        self.assertEqual(self.get("/board?key=AP-8")[0], 200)
+        self.assertEqual(self.get("/board?key=AP-99999")[0], 404)
+
+    def test_only_the_one_address_answers_and_only_under_a_known_host(self):
+        for path in ("/board/", "/BOARD", "/board.json", "/dist/board.json", "/board%2f", "/boards"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(path)[0], 404)
+        self.assertEqual(self.get("/board", "example.org")[0], 403)
+        self.assertEqual(self.get("/board?key=AP-8", "example.org")[0], 403)
+
+    def test_the_outside_check_knows_the_new_path_and_the_look_alikes(self):
+        port = self.server.server_address[1]
+        self.assertIn("/board", check.KNOWN_PATHS)
+        for path in ("/board/", "/BOARD", "/board.json", "/dist/board.json"):
+            self.assertIn(path, check.OTHER_PATHS)
+        self.assertEqual([check.status(port, path, "127.0.0.1") for path in check.KNOWN_PATHS], [200] * len(check.KNOWN_PATHS))
+        self.assertEqual([check.status(port, path, "127.0.0.1") for path in check.OTHER_PATHS], [404] * len(check.OTHER_PATHS))
+        self.assertEqual([check.status(port, path, check.UNKNOWN) for path in check.KNOWN_PATHS], [403] * len(check.KNOWN_PATHS))
+
+    def test_reading_the_board_does_not_wake_the_lab(self):
+        time.sleep(0.8)  # presence is over: nothing asked for a while
+        watched = self.results / "watched"
+        watched.unlink(missing_ok=True)
+        for _ in range(3):
+            self.assertEqual(self.get("/board")[0], 200)
+        time.sleep(0.8)
+        self.assertFalse(watched.exists())
+
+    def test_the_servers_answers_over_the_real_board_hold_nothing_private(self):
+        scan = load_private_scan().Scan()
+        with mock.patch.object(board_page, "ROOT", serve.CHECKOUT):
+            board_page._kept.update(data=None, at=None, tried=None, stale=False)
+            for path in ("/board", "/board?done=1", "/board?key=AP-1", "/board?key=AP-28", "/board?key=AP-24"):
+                status, body, _ = self.get(path)
+                self.assertEqual(status, 200, path)
+                scan.text(path, body.decode())
+        self.assertEqual(scan.problems, [])
+
+    def test_the_scan_sees_a_private_value_in_a_served_text(self):
+        scan = load_private_scan().Scan()
+        leak = "mail " + "me" + "@" + "gmail" + ".com and " + "/ho" + "me/someone-else/x"
+        self.put("backlog", 3, 77, "P3")
+        path = next((self.root / "board" / "backlog").glob("*AP-77.md"))
+        path.write_text(path.read_text() + f"- {leak}\n")
+        status, body, _ = self.get("/board?key=AP-77")
+        scan.text("/board?key=AP-77", body.decode())
+        self.assertTrue(scan.problems)
+
+
+LAB_NODE = r"""
+const vm = require("vm"), fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const code = html.split("<script>").map(b => b.split("</script>")[0]).find(b => b.includes("function startLab()"));
+const created = [], requests = [], timers = [], ids = {}, pending = [];
+let clock = 0, hidden = false;
+class Part {
+  constructor(tag, track = true) {
+    if (track) created.push(tag);
+    Object.assign(this, { tag, children: [], dataset: {}, className: "", hidden: false, listeners: {}, open: false, checked: false });
+    this.text = "";
+  }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  get textContent() { return this.text; }
+  set innerHTML(value) { for (const m of String(value).matchAll(/<(\w+)/g)) created.push(m[1]); this.text = String(value); }
+  append(...c) { this.children.push(...c); }
+  replaceChildren(...c) { this.children = c; this.text = ""; }
+  addEventListener(name, f) { (this.listeners[name] ||= []).push(f); }
+  fire(name) { (this.listeners[name] || []).forEach(f => f()); }
+}
+const flat = n => typeof n === "string" ? n : n.text + n.children.map(flat).join(" ");
+const context = { document: { getElementById: id => ids[id] ||= new Part(id, false), createElement: t => new Part(t),
+    querySelector: () => ({ hidden: false }), addEventListener() {}, get hidden() { return hidden; } },
+  setTimeout: (f, ms) => { timers.push({ f, ms }); return 0; }, console,
+  fetch: async url => {
+    requests.push(url);
+    const r = pending.shift();
+    if (!r || r.throw) throw new TypeError("network");
+    return { ok: r.status === 200, status: r.status, json: async () => { if (r.text !== undefined) throw new SyntaxError("not json"); return r.body; } };
+  } };
+vm.createContext(context);
+vm.runInContext(code + "\nglobalThis.labNow = () => globalThis.__clock; globalThis.__clock = 0;", context);
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+const rows = list => (ids[list] ? ids[list].children : []).map(li => {
+  const [details] = li.children, [head, body] = details.children, [links, more] = body.children;
+  return { cls: li.className, open: details.open, cells: head.children.map(c => c.text),
+           links: links.children.filter(c => typeof c !== "string").map(c => ({ text: c.text, href: c.href, rel: c.rel })), more: flat(more) };
+});
+const id = name => ids[name] ||= new Part(name, false);
+const look = () => ({ state: id("board-state").text, list: rows("board-list"), closed: rows("board-closed"),
+  closedTitleHidden: id("board-closed-title").hidden, count: id("board-count").text, requests: requests.slice(), created: created.slice(),
+  timers: timers.map(t => t.ms) });
+(async () => {
+  const out = [];
+  for (const step of JSON.parse(fs.readFileSync(0, "utf8"))) {
+    pending.push(...(step.respond || []));
+    if (step.clock !== undefined) context.__clock = step.clock;
+    if (step.hidden !== undefined) hidden = step.hidden;
+    if (step.do === "start") vm.runInContext("startLab()", context);
+    if (step.do === "tick") { const t = timers.shift(); if (t) t.f(); }
+    if (step.do === "open") { const li = ids["board-list"].children.concat(ids["board-closed"].children)
+      .find(li => li.children[0].children[0].children[1].text === step.key); const d = li.children[0]; d.open = true; d.fire("toggle"); }
+    if (step.do === "check") { ids["board-done"].checked = step.on; ids["board-done"].fire("change"); }
+    await settle();
+    out.push(JSON.parse(JSON.stringify(look())));
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class LabPage(unittest.TestCase):
+    """The Lab list's script, run by node with a hand-made DOM and a scripted fetch: no browser, no server. These checks
+    fail when node is missing: a runner without it must not make them silently absent."""
+
+    PAGE = HERE.parent / "web" / "live" / "index.html"
+    BAD = "<img src=x onerror=alert(1)>"
+    ITEM = {"kind": "ticket", "key": "AP-1", "title": "One", "type": "Task", "side": "product", "priority": "P2",
+            "status": "todo", "rank": 1, "blocked_by": [], "blocked_by_request": False,
+            "file": "board/todo/001-AP-1.md", "kitchen": "runs/AP-1"}
+
+    def item(self, **fields):
+        return {**self.ITEM, **fields}
+
+    def play(self, steps):
+        self.assertIsNotNone(shutil.which("node"), "node is needed for the Lab page's checks")
+        done = subprocess.run(["node", "-e", LAB_NODE, str(self.PAGE)], input=json.dumps(steps), capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        return json.loads(done.stdout)
+
+    def listing(self, *items, **more):
+        return {"status": 200, "body": {"items": list(items), "stale": False, "now": 100.0, "fetched": 100.0, **more}}
+
+    def test_a_title_with_markup_is_text_and_a_comment_with_a_link_is_text(self):
+        titles = [self.BAD, "</details><script>x</script>"]
+        text = {"status": 200, "body": {"key": "AP-1", "problem": self.BAD, "related": "", "definition_of_done": [
+            {"done": True, "text": "</script>"}], "comments": "[x](javascript:alert(1))"}}
+        seen = self.play([{"do": "start", "respond": [self.listing(self.item(title=titles[0]), self.item(key="AP-2", title=titles[1]))]},
+                          {"do": "open", "key": "AP-1", "respond": [text]}])[-1]
+        self.assertEqual([row["cells"][2] for row in seen["list"]], titles)
+        self.assertEqual(seen["requests"], ["/board", "/board?key=AP-1"])
+        self.assertTrue(set(seen["created"]) <= {"li", "details", "summary", "span", "b", "div", "p", "a", "h3", "ul"}, seen["created"])
+        self.assertIn("javascript:alert(1)", seen["list"][0]["more"])  # as written, as text
+        self.assertIn("[x] </script>", seen["list"][0]["more"])
+        self.assertEqual([link["href"] for row in seen["list"] for link in row["links"]],
+                         ["https://github.com/trivox-and-ai/agent-percent/blob/main/board/todo/001-AP-1.md",
+                          "https://github.com/trivox-and-ai/agent-percent/tree/main/runs/AP-1"] * 2)
+        self.assertTrue(all(link["rel"] == "noopener noreferrer" for row in seen["list"] for link in row["links"]))
+
+    def test_a_link_is_made_only_from_a_file_and_a_kitchen_of_the_right_shape(self):
+        odd = self.item(file="board/todo/001-AP-1.md/../../../x", kitchen="runs/AP-1/../..")
+        wrong = self.item(key="AP-2", file="javascript:alert(1)", kitchen="https://example.org/x")
+        seen = self.play([{"do": "start", "respond": [self.listing(odd, wrong)]}])[-1]
+        self.assertEqual([row["links"] for row in seen["list"]], [[], []])
+
+    def test_the_list_is_shown_as_received_with_its_rank_and_marks_only_what_is_in_work(self):
+        items = [self.item(key="AP-9", status="in-review", priority="P4"), self.item(key="AP-3", status="in-progress"),
+                 self.item(key="AP-7", blocked_by=["AP-30"], blocked_by_request=True, side="", priority="P1"),
+                 self.item(key="AP-2", blocked_by=["javascript:1"]), self.item(key="AP-8", status="backlog")]
+        seen = self.play([{"do": "start", "respond": [self.listing(*items)]}])[-1]
+        self.assertEqual([row["cells"][1] for row in seen["list"]], ["AP-9", "AP-3", "AP-7", "AP-2", "AP-8"])  # not sorted
+        self.assertEqual([row["cells"][0] for row in seen["list"]], ["1", "2", "3", "4", "5"])
+        self.assertEqual([row["cells"][6] for row in seen["list"]],
+                         ["in work", "in work", "blocked by AP-30, a request", "", ""])
+        self.assertEqual([("b-work" in row["cls"]) for row in seen["list"]], [True, True, False, False, False])
+        for row in seen["list"]:  # a line: rank, key, title, type, side, priority, state
+            self.assertEqual(len(row["cells"]), 7)
+        self.assertEqual(seen["list"][2]["cells"][3:6], ["Task", "no epic", "P1"])
+        self.assertEqual(seen["state"], "")
+        self.assertNotIn("nothing", seen["state"].lower())
+
+    def test_a_failed_or_stale_answer_keeps_the_list_and_never_clears_or_reloads(self):
+        good = self.listing(self.item(), self.item(key="AP-2"))
+        for name, bad in (("a 404 of the stand-in", {"status": 404, "text": "Not found"}),
+                          ("an answer that is not JSON", {"status": 200, "text": "<html>"}),
+                          ("an updating answer", {"status": 200, "body": {"updating": True}}),
+                          ("a 503", {"status": 503, "text": ""}), ("no connection", {"throw": True}),
+                          ("an answer without items", {"status": 200, "body": {"error": "x"}})):
+            with self.subTest(failure=name):
+                seen = self.play([{"do": "start", "respond": [good], "clock": 1000},
+                                  {"do": "tick", "respond": [bad], "clock": 66000},
+                                  {"do": "tick", "respond": [self.listing(self.item(key="AP-5"))], "clock": 90000}])
+                self.assertEqual([row["cells"][1] for row in seen[0]["list"]], ["AP-1", "AP-2"])
+                self.assertEqual([row["cells"][1] for row in seen[1]["list"]], ["AP-1", "AP-2"], name)
+                self.assertIn("could not be read", seen[1]["state"])
+                self.assertIn("65 s old", seen[1]["state"])
+                self.assertEqual([row["cells"][1] for row in seen[2]["list"]], ["AP-5"])
+                self.assertEqual(seen[2]["state"], "")
+
+    def test_a_stale_list_from_the_server_is_shown_with_its_age(self):
+        seen = self.play([{"do": "start", "respond": [self.listing(self.item(), stale=True, now=500.0, fetched=300.0)]}])[-1]
+        self.assertEqual(len(seen["list"]), 1)
+        self.assertIn("3 min old", seen["state"])  # 200 s on the server's clock
+
+    def test_a_first_failure_says_so_and_a_later_success_clears_it(self):
+        seen = self.play([{"do": "start", "respond": [{"status": 404, "text": "x"}]},
+                          {"do": "tick", "respond": [self.listing(self.item())]}])
+        self.assertEqual((seen[0]["list"], seen[0]["state"]), ([], "The board could not be read just now."))
+        self.assertEqual((len(seen[1]["list"]), seen[1]["state"]), (1, ""))
+
+    def test_done_and_cancelled_are_off_at_first_and_come_with_the_switch(self):
+        closed = [self.item(key="AP-4", status="done"), self.item(key="AP-6", status="cancelled")]
+        seen = self.play([{"do": "start", "respond": [self.listing(self.item())]},
+                          {"do": "check", "on": True, "respond": [self.listing(self.item(), *closed)]},
+                          {"do": "check", "on": False, "respond": [self.listing(self.item())]}])
+        self.assertEqual(seen[0]["requests"], ["/board"])
+        self.assertEqual((seen[0]["closed"], seen[0]["closedTitleHidden"]), ([], True))
+        self.assertEqual(seen[1]["requests"][-1], "/board?done=1")
+        self.assertEqual([row["cells"][1] for row in seen[1]["closed"]], ["AP-4", "AP-6"])
+        self.assertEqual([row["cells"][6] for row in seen[1]["closed"]], ["done", "cancelled"])
+        self.assertEqual((seen[1]["closedTitleHidden"], seen[1]["count"]), (False, "(2)"))
+        self.assertEqual(len(seen[1]["list"]), 1)
+        self.assertEqual((seen[2]["requests"][-1], seen[2]["closed"]), ("/board", []))
+
+    def test_it_reads_again_by_itself_only_while_shown_and_a_ticket_left_open_stays_open(self):
+        first = self.listing(self.item(), self.item(key="AP-2"))
+        text = {"status": 200, "body": {"key": "AP-2", "problem": "p", "related": "", "definition_of_done": [], "comments": ""}}
+        seen = self.play([{"do": "start", "respond": [first]},
+                          {"do": "open", "key": "AP-2", "respond": [text]},
+                          {"do": "tick", "respond": [self.listing(self.item(key="AP-0"), self.item(key="AP-2")), text]},
+                          {"do": "tick", "hidden": True},
+                          {"do": "tick", "hidden": False, "respond": [self.listing(self.item())]}])
+        self.assertTrue(all(ms <= 30000 for ms in seen[0]["timers"]) and seen[0]["timers"])
+        self.assertEqual(len(seen[2]["timers"]), 1)  # armed again after a read
+        self.assertEqual([row["open"] for row in seen[2]["list"]], [False, True])
+        self.assertIn("p", seen[2]["list"][1]["more"])
+        self.assertEqual(len(seen[3]["requests"]), len(seen[2]["requests"]))  # hidden tab: no read
+        self.assertEqual(len(seen[4]["requests"]), len(seen[2]["requests"]) + 1)
+        self.assertEqual(len(seen[4]["timers"]), 1)
+
+
+# The CV screen (AP-33). Every contact value below is made up and put together when the tests run, so that this file holds
+# none whole: the email's top-level domain is not delegated and the phone is in the range set aside for fiction.
+cv_page = serve.cv_page
+FAKE_EMAIL = "ada" + ".made" + "@" + "nowhere" + ".zz"
+AT = "@"  # the sign is kept out of the literals below, because this file is scanned like any other
+FAKE_PHONE = "+1 202 " + "555 " + "0143"
+GOOD_CV = {
+    "format": 1, "name": "Ada Example", "headline": "Engineer who builds software with a team of AI agents",
+    "approach": {"title": "How I work", "paragraphs": ["Every change starts as a ticket that a stranger can read."],
+                 "points": ["An agent proposes, a different agent decides", "Checks are seen to fail before they count"]},
+    "summary": ["One paragraph about me.", "A second one."],
+    "sections": [
+        {"title": "Experience", "entries": [
+            {"what": "Lead engineer", "where": "Example Works", "when": "2021 - 2026",
+             "paragraphs": ["What I did there."], "points": ["A result", "Another result"]}]},
+        {"title": "Skills", "points": ["Python 3.12", "Agentic workflows"]},
+        {"title": "Education", "entries": [{"what": "MSc Computer Science", "where": "Example University", "when": "2010"}]}]}
+
+
+def with_change(change):
+    """GOOD_CV as a copy, changed by a function."""
+    made = json.loads(json.dumps(GOOD_CV))
+    change(made)
+    return made
+
+
+class CvFolder(unittest.TestCase):
+    """A made-up folder that the setting names, for the reader and for the server."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / "scratch-files"
+        self.folder.mkdir()
+        setting = mock.patch.dict(os.environ, {cv_page.SETTING: str(self.folder)})
+        setting.start()
+        self.addCleanup(setting.stop)
+
+    def put(self, cv=GOOD_CV, email=FAKE_EMAIL + "\n"):
+        if cv is not None:
+            (self.folder / "cv.json").write_bytes(cv if isinstance(cv, bytes) else json.dumps(cv).encode())
+        if email is not None:
+            (self.folder / "email.txt").write_bytes(email if isinstance(email, bytes) else email.encode())
+
+    def empty(self):
+        for old in self.folder.iterdir():
+            old.rmdir() if old.is_dir() and not old.is_symlink() else old.unlink()
+
+    def quietly(self, call):
+        """(what the call returned, what it printed to stdout and stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            result = call()
+        return result, out.getvalue() + err.getvalue()
+
+    def answered_within(self, seconds, call):
+        found = []
+        worker = threading.Thread(target=lambda: found.append(call()), daemon=True)
+        started = time.monotonic()
+        worker.start()
+        worker.join(seconds)
+        self.assertFalse(worker.is_alive(), f"no answer within {seconds} s")
+        return found[0], time.monotonic() - started
+
+    def fifo(self, name):
+        path = self.folder / name
+        os.mkfifo(path)
+
+        def free():  # a reader blocked in open() is let go by a writer; with no reader there is nothing to free
+            try:
+                os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+        self.addCleanup(free)
+
+
+class CvReader(CvFolder):
+    def test_a_good_folder_is_read_whole_and_an_edit_shows_on_the_next_request(self):
+        self.put()
+        first = cv_page.answer()
+        self.assertEqual(first["state"], "ready")
+        self.assertTrue(first["email"])
+        self.assertEqual(first["cv"]["name"], "Ada Example")
+        self.assertEqual(first["cv"]["sections"][0]["entries"][0]["when"], "2021 - 2026")
+        self.assertEqual(first["cv"]["approach"]["points"][1], "Checks are seen to fail before they count")
+        self.assertEqual(first["cv"]["sections"][2]["entries"][0]["where"], "Example University")
+        self.put(with_change(lambda cv: cv.update(name="Ben Example")))
+        self.assertEqual(cv_page.answer()["cv"]["name"], "Ben Example")
+        (self.folder / "email.txt").unlink()
+        self.assertFalse(cv_page.answer()["email"])
+
+    def test_no_setting_no_default_and_every_bad_setting_gives_the_neutral_answer(self):
+        self.put()
+        dangling = self.folder.parent / "dangling"
+        dangling.symlink_to(self.folder.parent / "nowhere")
+        shut = self.folder.parent / "shut"
+        shut.mkdir()
+        (shut / "cv.json").write_text("{}")
+        shut.chmod(0)
+        self.addCleanup(shut.chmod, 0o700)
+        self.assertNotEqual(os.geteuid(), 0, "the unreadable-folder case means nothing as root")
+        for label, value in (("unset", None), ("empty", ""), ("relative", "cv"), ("a file", str(self.folder / "cv.json")),
+                             ("no such folder", str(self.folder.parent / "nowhere")), ("a link to nowhere", str(dangling)),
+                             ("an unreadable folder", str(shut))):
+            with self.subTest(setting=label):
+                env = {k: v for k, v in os.environ.items() if k != cv_page.SETTING}
+                if value is not None:
+                    env[cv_page.SETTING] = value
+                with mock.patch.dict(os.environ, env, clear=True):
+                    got, said = self.quietly(cv_page.answer)
+                    self.assertEqual(got, {"state": "none", "email": False})
+                    self.assertEqual(len(said.splitlines()), 1)
+                    self.assertIsNone(self.quietly(cv_page.picture)[0])
+
+    def test_an_empty_folder_gives_the_neutral_answer(self):
+        self.assertEqual(self.quietly(cv_page.answer)[0], {"state": "none", "email": False})
+
+    def bad_cv_files(self):
+        """(label, a function that writes the bad shape into the folder)."""
+        def raw(data):
+            return lambda folder: (folder / "cv.json").write_bytes(data)
+
+        def changed(change):
+            return raw(json.dumps(with_change(change)).encode())
+
+        def folder_in_place(folder):
+            (folder / "cv.json").mkdir()
+
+        def link_to_good(folder):
+            (folder / "good.json").write_text(json.dumps(GOOD_CV))
+            (folder / "cv.json").symlink_to(folder / "good.json")
+
+        def dangling(folder):
+            (folder / "cv.json").symlink_to(folder / "nowhere.json")
+
+        def long(n):
+            return "x" * n
+        yield "missing", lambda folder: None
+        yield "a folder", folder_in_place
+        yield "a link to a good file", link_to_good
+        yield "a link to nowhere", dangling
+        yield "not utf-8", raw(b"\xff\xfe{\"format\": 1}")
+        yield "empty", raw(b"")
+        yield "null", raw(b"null")
+        yield "a list", raw(b"[]")
+        yield "a string", raw(b'"x"')
+        yield "a trailing comma", raw(b'{"format": 1,}')
+        yield "nested 50000 deep", raw(b"[" * 50000)
+        yield "64 KiB and one byte of valid JSON", raw(json.dumps(GOOD_CV).encode() + b" " * (64 * 1024))
+        yield "format 2", changed(lambda cv: cv.update(format=2))
+        yield "format true", changed(lambda cv: cv.update(format=True))
+        yield "no name", changed(lambda cv: cv.pop("name"))
+        yield "a number as the name", changed(lambda cv: cv.update(name=7))
+        yield "a phone key", changed(lambda cv: cv.update(phone="x"))
+        yield "an unknown key at the top", changed(lambda cv: cv.update(extra="x"))
+        yield "an unknown key in a section", changed(lambda cv: cv["sections"][1].update(extra="x"))
+        yield "an unknown key in an entry", changed(lambda cv: cv["sections"][0]["entries"][0].update(extra="x"))
+        yield "an unknown key in the approach", changed(lambda cv: cv["approach"].update(extra="x"))
+        yield "a picture key", changed(lambda cv: cv["sections"][0]["entries"][0].update(picture="x"))
+        yield "13 sections", changed(lambda cv: cv.update(sections=[{"title": "T", "points": ["p"]}] * 13))
+        yield "41 entries", changed(lambda cv: cv["sections"][0].update(entries=[{"what": "w"}] * 41))
+        yield "a section with nothing in it", changed(lambda cv: cv.update(sections=[{"title": "T"}]))
+        yield "11 summary paragraphs", changed(lambda cv: cv.update(summary=["p"] * 11))
+        yield "31 points", changed(lambda cv: cv["sections"][1].update(points=["p"] * 31))
+        yield "a 301-character point", changed(lambda cv: cv["sections"][1].update(points=[long(301)]))
+        yield "a 1501-character paragraph", changed(lambda cv: cv.update(summary=[long(1501)]))
+        yield "a 121-character headline", changed(lambda cv: cv.update(headline=long(121)))
+        yield "a 161-character `what`", changed(lambda cv: cv["sections"][0]["entries"][0].update(what=long(161)))
+        yield "a blank title", changed(lambda cv: cv["sections"][1].update(title="   "))
+        yield "a newline in a string", changed(lambda cv: cv.update(summary=["one\ntwo"]))
+        yield "an invisible character", changed(lambda cv: cv.update(summary=["one" + "​" + "two"]))
+        yield "an email form in a point", changed(lambda cv: cv["sections"][1].update(points=["write to " + FAKE_EMAIL]))
+        yield "an example address in a point", changed(lambda cv: cv["sections"][1].update(points=["a" + "@" + "example" + ".com"]))
+        yield "mailto in a point", changed(lambda cv: cv["sections"][1].update(points=["mail" + "to:x"]))
+        yield "a phone in `when`", changed(lambda cv: cv["sections"][0]["entries"][0].update(when=FAKE_PHONE))
+        yield "a phone as 7 digits with spaces in a paragraph", changed(lambda cv: cv.update(summary=["call 123 45 67"]))
+
+    def test_every_bad_cv_file_gives_the_neutral_answer_and_never_hangs(self):
+        for label, write in self.bad_cv_files():
+            with self.subTest(file=label):
+                self.empty()
+                self.put(cv=None)
+                write(self.folder)
+                got, _ = self.answered_within(2, lambda: self.quietly(cv_page.answer))
+                self.assertEqual(got[0], {"state": "none", "email": False}, label)
+
+    def test_a_pipe_in_place_of_the_cv_file_is_refused_at_once(self):
+        self.put(cv=None)
+        self.fifo("cv.json")
+        (got, _), seconds = self.answered_within(2, lambda: self.quietly(cv_page.answer))
+        self.assertEqual(got, {"state": "none", "email": False})
+        self.assertLess(seconds, 1)
+
+    def test_every_bad_email_file_gives_no_address_and_no_picture_but_the_cv_stays(self):
+        def folder_in_place(folder):
+            (folder / "email.txt").mkdir()
+
+        def link(folder):
+            (folder / "a.txt").write_text(FAKE_EMAIL)
+            (folder / "email.txt").symlink_to(folder / "a.txt")
+        shapes = {"empty": b"", "two lines": FAKE_EMAIL.encode() + b"\nx\n", "spaces around": b" " + FAKE_EMAIL.encode() + b" ",
+                  "not ascii": b"ad\xc3\xa1" + AT.encode() + b"nowhere.zz", "not utf-8": b"\xff\xfe", "65 characters": ("a" * 54 + AT + "nowhere.zz").encode(),
+                  "no at sign": b"adamade.zz", "two at signs": b"a" + AT.encode() + b"b" + AT.encode() + b"nowhere.zz", "a phone": FAKE_PHONE.encode(),
+                  "no dot": b"ada@nowhere", "a name before it": b"Ada <" + FAKE_EMAIL.encode() + b">"}
+        for label, how in list(shapes.items()) + [("a folder", folder_in_place), ("a link", link)]:
+            with self.subTest(email=label):
+                self.empty()
+                self.put(email=None)
+                how(self.folder) if callable(how) else (self.folder / "email.txt").write_bytes(how)
+                got, said = self.quietly(cv_page.answer)
+                self.assertEqual((got["state"], got["email"]), ("ready", False))
+                self.assertEqual(len(said.splitlines()), 1)
+                picture, said = self.quietly(cv_page.picture)
+                self.assertIsNone(picture)
+                self.assertEqual(len(said.splitlines()), 1)
+
+    def test_a_missing_email_file_gives_no_address_and_a_pipe_never_hangs(self):
+        self.put(email=None)
+        self.assertFalse(cv_page.answer()["email"])
+        self.fifo("email.txt")
+        got, _ = self.answered_within(2, lambda: self.quietly(cv_page.answer))
+        self.assertFalse(got[0]["email"])
+
+    def test_an_address_in_capitals_is_accepted_and_drawn_in_small_letters(self):
+        self.put(email=FAKE_EMAIL.upper() + "\n")
+        self.assertEqual(cv_page.email(self.folder), (FAKE_EMAIL, None))
+
+    def test_dates_and_versions_get_through_and_phone_forms_do_not(self):
+        for value in ("2021 - 2026", "2021-2026", "1998 - 2003, 2019 - 2026", "03.2021 - 05.2026", "03/2021", "2026-12-15",
+                      "Python 3.12", "2021 – 2026", "2021–2026", "Lead, 2019 - 2022, then 2022 - 2026"):
+            with self.subTest(accepted=value):
+                self.put(with_change(lambda cv: cv["sections"][0]["entries"][0].update(when=value)))
+                self.assertEqual(cv_page.answer()["state"], "ready")
+                self.assertEqual(cv_page.answer()["cv"]["sections"][0]["entries"][0]["when"], value)  # whole, as written
+        for value in ("123 45 67", "(030) 123-4567", "030.123.4567", "0301234567", "8 800 555 35 35", FAKE_PHONE, "12 34 56 78"):
+            with self.subTest(refused=value):
+                self.put(with_change(lambda cv: cv["sections"][0]["entries"][0].update(when=value)))
+                self.assertEqual(self.quietly(cv_page.answer)[0]["state"], "none")
+
+    def test_the_plans_example_passes_the_checker_and_a_bad_one_is_named_by_its_place(self):
+        self.put()
+        got, said = self.quietly(lambda: cv_page.main(["check"]))
+        self.assertEqual(got, 0)
+        self.assertEqual(said.splitlines(), ["cv.json: good (3 sections, 2 entries)", "email.txt: good"])
+        self.put(with_change(lambda cv: cv["sections"][0]["entries"][0].update(when=FAKE_PHONE)))
+        got, said = self.quietly(lambda: cv_page.main(["check", str(self.folder)]))
+        self.assertEqual(got, 1)
+        self.assertEqual(said.splitlines()[0], "cv.json: phone form at sections[0].entries[0].when")
+
+    def test_markup_in_a_text_is_accepted_as_text(self):
+        bad = "<img src=x onerror=alert(1)>"
+        self.put(with_change(lambda cv: cv["sections"][1].update(title=bad)))
+        self.assertEqual(cv_page.answer()["cv"]["sections"][1]["title"], bad)
+
+    def test_the_fault_lines_and_the_checker_print_no_value_and_no_path(self):
+        for label, write in self.bad_cv_files():
+            with self.subTest(file=label):
+                self.empty()
+                self.put(email=FAKE_EMAIL + "\n", cv=None)
+                write(self.folder)
+                _, said = self.quietly(cv_page.answer)
+                _, checked = self.quietly(lambda: cv_page.main(["check"]))
+                _, picture = self.quietly(cv_page.picture)
+                for output in (said, checked, picture):
+                    for private in (FAKE_EMAIL, FAKE_EMAIL.split("@")[0], FAKE_PHONE, "555", str(self.folder), self.folder.name,
+                                    str(self.folder.parent), "Ada Example"):
+                        self.assertNotIn(private, output, label)
+                    self.assertLess(len(output), 600)
+
+    def test_an_unreadable_folder_prints_no_path_and_no_error_text(self):
+        self.put()
+        self.assertNotEqual(os.geteuid(), 0, "the unreadable-folder case means nothing as root")
+        self.folder.chmod(0)
+        self.addCleanup(self.folder.chmod, 0o700)
+        got, said = self.quietly(cv_page.answer)
+        _, checked = self.quietly(lambda: cv_page.main(["check"]))
+        self.assertEqual(got, {"state": "none", "email": False})
+        self.assertEqual(said, "cv: cv.json: unreadable\n")
+        for output in (said, checked):
+            for private in (str(self.folder), self.folder.name, "Errno", "Permission"):
+                self.assertNotIn(private, output)
+
+    def test_the_picture_is_a_png_of_three_chunks_that_follows_the_address_and_holds_no_text(self):
+        def chunks(data):
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            at, found = 8, []
+            while at < len(data):
+                size = int.from_bytes(data[at:at + 4], "big")
+                found.append((data[at + 4:at + 8], data[at + 8:at + 8 + size]))
+                self.assertEqual(int.from_bytes(data[at + 8 + size:at + 12 + size], "big"), zlib.crc32(data[at + 4:at + 8 + size]))
+                at += 12 + size
+            return found
+        short, long, other = (cv_page.png(a) for a in ("a" + AT + "b.zz", FAKE_EMAIL, FAKE_EMAIL.replace("ada", "bob")))
+        for data in (short, long, other):
+            self.assertEqual([kind for kind, _ in chunks(data)], [b"IHDR", b"IDAT", b"IEND"])
+        self.assertGreater(int.from_bytes(long[16:20], "big"), int.from_bytes(short[16:20], "big"))
+        self.assertNotEqual(long, other)
+        pixels = zlib.decompress(chunks(long)[1][1])
+        for data in (long, pixels):
+            self.assertNotIn(FAKE_EMAIL.encode(), data)
+            self.assertNotIn(FAKE_EMAIL.split("@")[0].encode(), data)
+        self.assertEqual(len(pixels), (1 + 3 * int.from_bytes(long[16:20], "big")) * int.from_bytes(long[20:24], "big"))
+        for char in "abcdefghijklmnopqrstuvwxyz0123456789._+-@":  # every character an address can hold has a shape
+            self.assertIn(char, cv_page.GLYPHS)
+
+    def test_no_path_is_written_in_the_code(self):
+        source = (HERE.parent / "web" / "live" / "cv.py").read_text() + (HERE.parent / "web" / "live" / "serve.py").read_text()
+        for banned in ("expanduser", "Path.home", "/ho" + "me", "getpwuid", "gethome"):
+            self.assertNotIn(banned, source)
+        self.assertEqual(re.findall(r"environ(?:\.get|\[)[^\n]*AGENT_PERCENT_CV", source), [])  # only through SETTING
+        self.assertIn('os.environ.get(SETTING, "")', source)  # and with no other default than none
+
+
+class CvTree(unittest.TestCase):
+    def test_no_file_of_the_services_or_of_this_tickets_records_holds_a_made_up_contact_value(self):
+        values = (FAKE_EMAIL, FAKE_EMAIL.split("@")[0], FAKE_PHONE, "202 555 " + "0143", "202" + "5550143")
+        for folder in (HERE.parent, HERE.parents[1] / "runs" / "AP-33"):
+            for path in folder.rglob("*"):
+                if path.is_file() and "__pycache__" not in path.parts and "results" not in path.relative_to(folder).parts[:1]:
+                    text = path.read_bytes().decode("utf-8", errors="replace")
+                    for value in values:
+                        self.assertNotIn(value, text, path.name)
+
+
+class CvPath(CvFolder):
+    """/cv/text and /cv/email.png through the loopback server of the page (a thread of this process, as class Server)."""
+
+    def setUp(self):
+        super().setUp()
+        results = tempfile.TemporaryDirectory()
+        self.addCleanup(results.cleanup)
+        self.results = Path(results.name)
+        self.presence = serve.Presence(self.results, every=0.05, story_for=0.3)
+        threading.Thread(target=self.presence.run, daemon=True).start()
+        page = type("Page", (serve.Page,), {"results": self.results, "timeout": 0.5, "presence": self.presence})
+        self.server = serve.server(page, 0)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def get(self, path, host="127.0.0.1"):
+        line = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        self.addCleanup(line.close)
+        line.request("GET", path, headers={"Host": host})
+        answer = line.getresponse()
+        return answer.status, answer.read(), answer
+
+    def test_the_cv_and_the_picture_come_from_the_folder_with_the_page_servers_headers(self):
+        self.put()
+        status, body, _ = self.get("/cv/text")
+        self.assertEqual((status, json.loads(body)["state"], json.loads(body)["email"]), (200, "ready", True))
+        self.assertEqual(json.loads(body), cv_page.answer())
+        for path in ("/cv", "/cv/text", "/cv/email.png"):
+            status, body, answer = self.get(path)
+            with self.subTest(path=path):
+                self.assertEqual(status, 200)
+                self.assertIsNone(answer.getheader("Set-Cookie"))
+                self.assertTrue(answer.getheader("Content-Security-Policy").startswith("default-src 'self'"))
+                self.assertEqual(answer.getheader("Cache-Control"), "no-store")
+                self.assertEqual(answer.getheader("X-Content-Type-Options"), "nosniff")
+        status, body, answer = self.get("/cv/email.png")
+        self.assertEqual((answer.getheader("Content-Type"), body[:8]), ("image/png", b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(body, cv_page.png(FAKE_EMAIL))
+
+    def test_without_the_setting_the_folder_or_the_address_there_is_a_neutral_answer_and_no_picture(self):
+        env = {k: v for k, v in os.environ.items() if k != cv_page.SETTING}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(json.loads(self.quietly(lambda: self.get("/cv/text"))[0][1]), {"state": "none", "email": False})
+            self.assertEqual(self.quietly(lambda: self.get("/cv/email.png"))[0][0], 404)
+        self.put(email=None)
+        self.assertEqual(json.loads(self.get("/cv/text")[1]), cv_page.answer())
+        self.assertFalse(json.loads(self.get("/cv/text")[1])["email"])
+        self.assertEqual(self.quietly(lambda: self.get("/cv/email.png"))[0][0], 404)
+
+    def test_other_spellings_stay_404_unknown_hosts_get_403_and_reading_never_wakes_the_lab(self):
+        self.put()
+        for path in ("/cv/", "/CV/text", "/cv/text/", "/cv/email", "/cv/cv.json", "/cv/email.txt", "/cv/../cv/text",
+                     "/cv/email.png/", "/cv/cv.py", "/cv/text/../../serve.py"):
+            self.assertEqual(self.get(path)[0], 404, path)
+        for path in ("/cv/text", "/cv/email.png"):
+            self.assertEqual(self.get(path, "unknown.example.org")[0], 403, path)
+        self.get("/cv/text")
+        self.get("/cv/email.png")
+        time.sleep(0.4)
+        self.assertFalse((self.results / "watched").exists())
+
+    def test_the_page_as_served_holds_no_email_and_no_phone_and_a_page_that_has_one_is_refused(self):
+        self.put()
+        scan = load_private_scan()
+        answers = {path: self.get(path)[1] for path in ("/", "/lab", "/cv", "/cv/text")}
+        for path, body in answers.items():
+            with self.subTest(path=path):
+                self.assertEqual(scan.Scan().found(body.decode()), [])
+                for value in (FAKE_EMAIL, FAKE_EMAIL.split("@")[0], FAKE_PHONE, "202 555"):
+                    self.assertNotIn(value, body.decode())
+        for path in ("/cv", "/cv/text"):  # the scan itself is seen to fail on a copy that has the values
+            for put in (FAKE_EMAIL, FAKE_PHONE):
+                self.assertTrue(scan.Scan().found(answers[path].decode() + "\n" + put), (path, "a copy with a value"))
+        for banned in (b"mailto:", b"tel:"):
+            self.assertNotIn(banned, answers["/cv"])
+
+    def test_the_server_prints_no_value_and_no_path_for_good_and_bad_folders(self):
+        for put in (lambda: self.put(), lambda: self.put(email=b"\xff"), lambda: self.put(cv=b"\xff"),
+                    lambda: self.put(cv=with_change(lambda cv: cv.update(summary=[FAKE_EMAIL])))):
+            self.empty()
+            put()
+            _, said = self.quietly(lambda: [self.get(p) for p in ("/cv/text", "/cv/email.png")])
+            for private in (FAKE_EMAIL, FAKE_PHONE, str(self.folder), self.folder.name):
+                self.assertNotIn(private, said)
+
+    def test_the_outside_check_asks_for_the_cv_text_and_the_look_alikes(self):
+        self.put()
+        port = self.server.server_address[1]
+        self.assertIn("/cv/text", check.KNOWN_PATHS)
+        for path in ("/cv/text/", "/CV/text", "/cv/email", "/cv/cv.json", "/cv/email.txt", "/cv/../cv/text"):
+            self.assertIn(path, check.OTHER_PATHS)
+        self.assertEqual(check.status(port, "/cv/text", "127.0.0.1"), 200)
+        self.assertEqual([check.status(port, path, "127.0.0.1") for path in check.OTHER_PATHS], [404] * len(check.OTHER_PATHS))
+
+    def test_a_good_answer_of_the_largest_file_is_quick(self):
+        self.put(with_change(lambda cv: cv.update(summary=["x" * 1500] * 10)))
+        started = time.monotonic()
+        for path in ("/cv/text", "/cv/email.png"):
+            self.assertEqual(self.get(path)[0], 200)
+        self.assertLess(time.monotonic() - started, 1)
+
+
+class CvCommits(unittest.TestCase):
+    """The private-data scan refuses a commit that holds a made-up contact value (each value is its own case), in a
+    temporary repository of its own."""
+
+    def commit(self, text, listed=None):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        repo = Path(folder.name) / "repo"
+        env = {**os.environ, "GIT_AUTHOR_NAME": "x", "GIT_COMMITTER_NAME": "x", "CI": "1",
+               "GIT_AUTHOR_EMAIL": "x@users.noreply.github.com", "GIT_COMMITTER_EMAIL": "x@users.noreply.github.com"}
+        more = load_private_scan().MORE
+        env.pop(more, None)
+        if listed:
+            (Path(folder.name) / "list.txt").write_text(listed + "\n")
+            env[more] = str(Path(folder.name) / "list.txt")
+        subprocess.run(["git", "init", "-q", str(repo)], capture_output=True, env=env, check=True)
+        (repo / "note.txt").write_text(text)
+        for args in (("add", "note.txt"), ("commit", "-q", "-m", "x")):
+            self.assertEqual(subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env).returncode, 0)
+        done = subprocess.run([sys.executable, str(HERE.parents[1] / "tools" / "check_private.py"), "commits", "HEAD"],
+                              capture_output=True, text=True, env=env, cwd=repo)
+        return done.returncode, done.stderr
+
+    def test_a_commit_of_the_made_up_email_is_refused(self):
+        code, said = self.commit("write to " + FAKE_EMAIL + "\n")
+        self.assertEqual(code, 1)
+        self.assertNotIn(FAKE_EMAIL, said)
+
+    def test_a_commit_of_the_made_up_phone_is_refused(self):
+        code, said = self.commit("call " + FAKE_PHONE + "\n")
+        self.assertEqual(code, 1)
+        self.assertNotIn("0143", said)
+
+    def test_a_commit_of_a_value_on_the_list_is_refused_and_the_same_text_without_the_list_is_not(self):
+        text = "call 202 555 " + "0143" + " now\n"
+        self.assertEqual(self.commit(text)[0], 0)
+        self.assertEqual(self.commit(text, listed="202 555 " + "0143")[0], 1)
+
+
+CV_NODE = r"""
+const vm = require("vm"), fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const code = html.split("<script>").map(b => b.split("</script>")[0]).find(b => b.includes("function startCv()"));
+const created = [], requests = [], ids = {};
+class Part {
+  constructor(tag, track = true) {
+    if (track) created.push(tag);
+    Object.assign(this, { tag, children: [], className: "", hidden: false, listeners: {}, text: "", style: {}, alt: "", src: "" });
+  }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  get textContent() { return this.text; }
+  set innerHTML(value) { created.push("innerHTML"); }
+  append(...c) { this.children.push(...c); }
+  replaceChildren(...c) { this.children = c; this.text = ""; }
+  addEventListener(name, f) { (this.listeners[name] ||= []).push(f); }
+  fire(name) { (this.listeners[name] || []).forEach(f => f()); }
+}
+const dump = n => ({ tag: n.tag, text: n.text, cls: n.className, src: n.src, alt: n.alt, hidden: n.hidden, width: n.style.width, kids: n.children.map(dump) });
+for (const [id, hidden] of [["cv-wait", false], ["cv-lab", true], ["cv-contact", true], ["cv-title", false], ["cv-body", false], ["cv-email", false]]) {
+  ids[id] = new Part(id, false); ids[id].hidden = hidden;
+}
+ids["cv-title"].text = "CV"; ids["cv-wait"].text = "The CV is being prepared."; ids["cv-body"].children = [ids["cv-wait"], ids["cv-lab"]];
+let reply = null;
+const context = { document: { getElementById: id => ids[id], createElement: t => new Part(t) }, console,
+  fetch: async url => { requests.push(url); if (!reply || reply.throw) throw new TypeError("network");
+    return { ok: reply.status === 200, status: reply.status, json: async () => { if (reply.text !== undefined) throw new SyntaxError("x"); return reply.body; } }; } };
+vm.createContext(context);
+vm.runInContext(code, context);
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+const look = () => ({ title: ids["cv-title"].text, wait: ids["cv-wait"].text, body: ids["cv-body"].children.map(dump),
+  lab: ids["cv-lab"].hidden, contact: ids["cv-contact"].hidden, email: dump(ids["cv-email"]), created: created.slice(), requests: requests.slice() });
+(async () => {
+  const out = [];
+  for (const step of JSON.parse(fs.readFileSync(0, "utf8"))) {
+    if (step.respond) reply = step.respond;
+    if (step.do === "start") vm.runInContext("startCv()", context);
+    if (step.do === "error") ids["cv-email"].children[0].fire("error");
+    if (step.do === "load") { ids["cv-email"].children[0].naturalWidth = step.width; ids["cv-email"].children[0].fire("load"); }
+    await settle();
+    out.push(JSON.parse(JSON.stringify(look())));
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class CvPage(unittest.TestCase):
+    """The CV script, run by node with a hand-made DOM and a scripted fetch: no browser. Fails, not skips, without node."""
+
+    PAGE = HERE.parent / "web" / "live" / "index.html"
+    BAD = "<img src=x onerror=alert(1)>"
+
+    def play(self, steps):
+        self.assertIsNotNone(shutil.which("node"), "node is needed for the CV page's checks")
+        done = subprocess.run(["node", "-e", CV_NODE, str(self.PAGE)], input=json.dumps(steps), capture_output=True, text=True,
+                              timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        return json.loads(done.stdout)
+
+    def ready(self, cv=GOOD_CV, email=True):
+        return {"status": 200, "body": {"state": "ready", "cv": cv, "email": email}}
+
+    def test_the_screen_is_in_the_order_of_the_design(self):
+        seen = self.play([{"do": "start", "respond": self.ready()}])[-1]
+        self.assertEqual(seen["title"], "Ada Example")
+        self.assertEqual([(part["tag"], part["text"]) for part in seen["body"]][:2], [("p", GOOD_CV["headline"]), ("h3", "How I work")])
+        names = [part["tag"] + ":" + part["text"] for part in seen["body"]]
+        names = ["cv-lab" if part["tag"] == "cv-lab" else name for part, name in zip(seen["body"], names)]
+        order = [names.index(x) for x in ("h3:How I work", "cv-lab", "p:One paragraph about me.", "h3:Experience", "h3:Skills",
+                                          "h3:Education")]
+        self.assertEqual(order, sorted(order))  # the approach, the line about the lab, the summary, the sections as given
+        self.assertFalse(seen["lab"])
+        self.assertFalse(seen["contact"])
+        article = next(part for part in seen["body"] if part["tag"] == "article")
+        self.assertEqual([(kid["tag"], kid["text"]) for kid in article["kids"][:2]],
+                         [("p", "Lead engineer"), ("p", "Example Works · 2021 - 2026")])
+        self.assertEqual(seen["requests"], ["/cv/text"])
+
+    def test_the_placeholder_stays_for_every_answer_but_a_good_one(self):
+        for label, reply in (("none", {"status": 200, "body": {"state": "none", "email": False}}),
+                             ("a 404", {"status": 404, "text": "x"}), ("no connection", {"throw": True}),
+                             ("not json", {"status": 200, "text": "<html>"}),
+                             ("a ready answer without a cv", {"status": 200, "body": {"state": "ready", "email": True}})):
+            with self.subTest(answer=label):
+                seen = self.play([{"do": "start", "respond": reply}])[-1]
+                self.assertEqual((seen["title"], seen["wait"]), ("CV", "The CV is being prepared."))
+                self.assertEqual([part["tag"] for part in seen["body"]], ["cv-wait", "cv-lab"])
+                self.assertEqual((seen["lab"], seen["contact"]), (True, True))
+                self.assertNotIn("img", seen["created"])
+
+    def test_it_reads_once(self):
+        seen = self.play([{"do": "start", "respond": self.ready()}, {"do": "start"}, {"do": "start"}])[-1]
+        self.assertEqual(seen["requests"], ["/cv/text"])
+
+    def test_markup_in_the_file_is_text_and_makes_no_element(self):
+        cv = with_change(lambda c: (c.update(name=self.BAD, headline="</section><script>x</script>"),
+                                    c["sections"][1].update(title=self.BAD, points=[self.BAD])))
+        seen = self.play([{"do": "start", "respond": self.ready(cv, email=False)}])[-1]
+        self.assertEqual(seen["title"], self.BAD)
+        self.assertIn(self.BAD, [part["text"] for part in seen["body"]])
+        self.assertTrue(set(seen["created"]) <= {"p", "h3", "ul", "li", "article", "div"}, seen["created"])
+
+    def test_the_picture_is_made_only_when_the_server_says_there_is_an_address_and_its_alt_names_what_it_shows(self):
+        seen = self.play([{"do": "start", "respond": self.ready(email=True)}, {"do": "load", "width": 1080}])
+        picture = seen[0]["email"]["kids"][0]
+        self.assertEqual((picture["tag"], picture["src"], picture["alt"]), ("img", "/cv/email.png", "email address, shown as an image"))
+        self.assertEqual(seen[0]["created"].count("img"), 1)
+        self.assertEqual(seen[1]["email"]["kids"][0]["width"], "540px")  # drawn at twice the size it is shown at
+        gone = self.play([{"do": "start", "respond": self.ready(email=False)}])[-1]
+        self.assertNotIn("img", gone["created"])
+        self.assertEqual([(kid["tag"], kid["text"]) for kid in gone["email"]["kids"]], [("p", "Email address not available just now")])
+        for value in ("yes", 1, None):  # only the value true counts
+            seen = self.play([{"do": "start", "respond": self.ready(email=value)}])[-1]
+            self.assertNotIn("img", seen["created"])
+
+    def test_a_picture_that_fails_to_load_is_replaced_by_the_words(self):
+        seen = self.play([{"do": "start", "respond": self.ready()}, {"do": "error"}])[-1]
+        self.assertEqual([(kid["tag"], kid["text"]) for kid in seen["email"]["kids"]], [("p", "Email address not available just now")])
 
 
 if __name__ == "__main__":

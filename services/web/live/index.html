@@ -9,10 +9,18 @@
   * { box-sizing: border-box; margin: 0; }
   body { background: var(--ground); color: var(--text); font: 16px/1.45 system-ui, sans-serif; min-height: 100vh;
          display: grid; grid-template-rows: auto 1fr auto; gap: 14px; padding: 16px 20px; }
-  header { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; }
-  h1 { font-size: 24px; letter-spacing: -.01em; }
+  header { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+           width: min(100%, calc(100vw - 40px)); }
+  h1 { font-size: 24px; letter-spacing: -.01em; position: absolute; left: 0; top: 4px; }
   h1 span { color: var(--thought); }
-  header p { color: var(--quiet); flex: 1; min-width: 260px; }
+  header > p { color: var(--quiet); text-align: center; margin-top: 6px; }
+  header .numbers { position: absolute; right: 0; top: 0; }
+  #statement { max-width: 72rem; width: 100%; justify-self: center; }
+  #statement h2 { font-size: 17px; text-align: center; margin-bottom: 8px; }
+  #statement ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; }
+  #statement li { background: var(--panel); border-top: 3px solid var(--thought); border-radius: 4px; padding: 8px 12px;
+                  font-size: 15px; line-height: 1.4; }
+  #statement b { display: block; color: var(--thought); font-size: 16px; }
   .numbers { display: flex; gap: 26px; font-variant-numeric: tabular-nums; }
   .numbers div { text-align: right; }
   .numbers b { display: block; font-size: 22px; line-height: 1.1; }
@@ -47,14 +55,43 @@
   footer { color: var(--quiet); font-size: 13px; }
   footer a { color: inherit; }
   [hidden] { display: none !important; }
-  nav { display: flex; gap: 6px; }
-  nav a { color: var(--quiet); text-decoration: none; padding: 3px 12px; border-radius: 4px; border: 1px solid var(--line); }
+  nav { display: flex; gap: 8px; justify-self: center; }
+  nav a { color: var(--text); text-decoration: none; font-size: 17px; font-weight: 600; padding: 8px 18px; border-radius: 6px;
+          border: 1px solid var(--quiet); white-space: nowrap; }
   nav a[aria-current] { color: var(--ground); background: var(--thought); border-color: var(--thought); }
   nav a:hover:not([aria-current]) { color: var(--text); }
   section[data-screen="lab"], section[data-screen="cv"] { max-width: 46rem; }
   section[data-screen] h2 { font-size: 22px; margin-bottom: 8px; }
   section[data-screen] p { margin-bottom: 10px; }
   section[data-screen] a { color: var(--way); }
+  #board .b-note, #board .b-state { color: var(--quiet); }
+  #board .b-switch { display: inline-flex; gap: 8px; align-items: center; margin: 2px 0 8px; color: var(--quiet); }
+  #board ol { list-style: none; padding: 0; margin: 0 0 16px; }
+  #board .b-ticket { border-top: 1px solid var(--line); border-left: 3px solid transparent; }
+  #board .b-work { border-left-color: var(--thought); background: var(--panel); }
+  #board summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 8px 6px; cursor: pointer; }
+  #board .b-rank { min-width: 2ch; text-align: right; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  #board .b-key { font-weight: 600; }
+  #board .b-title { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+  #board details:not([open]) .b-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #board .b-chip { color: var(--quiet); font-size: 14px; }
+  #board .b-state { font-size: 14px; }
+  #board .b-work .b-state { color: var(--thought); font-weight: 600; }
+  #board .b-body { padding: 2px 8px 12px 34px; }
+  #board .b-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #board h3 { font-size: 16px; margin: 12px 0 4px; }
+  #board .b-done { padding-left: 1.2em; list-style: none; }
+  #cv .cv-line, #cv .cv-meta { color: var(--quiet); }
+  #cv .cv-line { font-size: 18px; margin-bottom: 14px; }
+  #cv h3 { font-size: 17px; margin: 18px 0 6px; color: var(--thought); }
+  #cv p, #cv li { overflow-wrap: anywhere; }
+  #cv ul { padding-left: 1.2em; margin: 0 0 10px; }
+  #cv article { border-top: 1px solid var(--line); padding: 8px 0 4px; }
+  #cv .cv-meta { font-size: 14px; margin-bottom: 4px; }
+  #cv .cv-what { font-weight: 600; margin-bottom: 2px; }
+  #cv .cv-mail { display: block; max-width: 100%; height: auto; image-rendering: pixelated; }
+  @media (max-width: 1360px) { h1, header .numbers { position: static; justify-self: center; } header .numbers { order: 1; }
+                               #statement ul { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } canvas { height: 52vw; } ol.past { max-height: none; } }
   @media (prefers-reduced-motion: reduce) { .mind.busy .kind::after { animation: none; content: "..."; } }
 </style>
@@ -71,6 +108,17 @@
     <div><b id="count">0</b><small>ideas so far</small></div>
     <div><b id="best">not finished yet</b><small>best so far</small></div>
     <div><b id="bar">55.49 s</b><small>best human run</small></div>
+  </div>
+  <div id="statement" data-only="live">
+    <h2>What is this site?</h2>
+    <ul>
+      <li><b>An extended CV.</b> Its author builds software with a team of AI agents. This site and its speedrun agent were
+        built that way.</li>
+      <li><b>Media made by AI.</b> The game picture, the agent's commentary and the replays of its best attempts are made by
+        AI agents and their code.</li>
+      <li><b>A test of new formats.</b> Would speedrun communities watch an AI that learns and improves itself in public?
+        This page is that experiment.</li>
+    </ul>
   </div>
 </header>
 
@@ -98,22 +146,228 @@
 </section>
 
 <section data-screen="lab">
-  <h2>The Agentic Lab is being built</h2>
-  <p>This screen will follow the work on the project itself: the backlog, the agents at work and what each of them is doing.
-    It is being built, so there is nothing to see here yet.</p>
+  <h2>Agentic Lab</h2>
   <div id="lab-agents"></div>
-  <div id="lab-backlog"></div>
+  <div id="board">
+    <p class="b-note">Open tickets, in the order they are taken: in review, in progress, to do, backlog, each by rank.</p>
+    <label class="b-switch"><input type="checkbox" id="board-done"> Show done and cancelled <span id="board-count"></span></label>
+    <p class="b-state" id="board-state" role="status">Reading the board...</p>
+    <ol id="board-list"></ol>
+    <h3 id="board-closed-title" hidden>Done and cancelled</h3>
+    <ol id="board-closed"></ol>
+  </div>
 </section>
 
-<section data-screen="cv">
-  <h2>The CV is being built</h2>
-  <p>This screen will hold the maintainer's digital CV. It is being built, so for now there are only two public links.</p>
-  <p><a href="https://github.com/trivox-and-ai">GitHub</a> &nbsp; <a href="https://www.linkedin.com/in/alex-tikh/">LinkedIn</a></p>
-  <div id="cv-body"></div>
+<section data-screen="cv" id="cv">
+  <h2 id="cv-title">CV</h2>
+  <div id="cv-body">
+    <p id="cv-wait">The CV is being prepared.</p>
+    <p id="cv-lab" hidden>This site is part of it: the <a href="/lab">Agentic Lab</a> shows the agents building it, ticket by ticket.</p>
+  </div>
+  <h3 id="cv-contact" hidden>Contact</h3>
+  <p id="cv-links"><a href="https://github.com/trivox-and-ai">GitHub</a> &nbsp; <a href="https://www.linkedin.com/in/alex-tikh/">LinkedIn</a></p>
+  <div id="cv-email"></div>
 </section>
 
 <footer>A script plays the game, thought up by an AI agent. Game: Freedoom, copyright 2001-2024 Contributors to the Freedoom
   project, <a href="https://github.com/freedoom/freedoom/blob/master/COPYING.adoc">licence</a>. Prototype without sound.</footer>
+
+<script>
+"use strict";
+// The Agentic Lab list (AP-28). Its one entry is startLab(), called from show() when the Lab screen is shown.
+// Every string of the board is set as text, never as markup. The order is the server's (the board tool's) and is not
+// computed here. A failed or stale answer keeps the list that is shown; nothing here reloads the page.
+const LAB_REPO = "https://github.com/trivox-and-ai/agent-percent";
+const LAB_POLL = 30000;  // ms between two reads while the Lab is shown; the server keeps its answer 20 s: a change shows within 50 s
+const LAB_FILE = /^board\/(backlog|todo|in-progress|in-review|done|cancelled)\/[0-9]{3}-AP-[0-9]+\.md$/;
+const LAB_KITCHEN = /^runs\/AP-[0-9]+$/;
+const LAB_KEY = /^AP-[0-9]+$/;
+const LAB_CLOSED = ["done", "cancelled"];
+const LAB_KINDS = { ticket: labTicket };  // a new kind of line (a release, AP-38) is one more entry here
+const lab = { started: false, busy: false, again: false, good: null, done: false, open: new Set() };
+
+function labNow() { return Date.now(); }
+function labId(id) { return document.getElementById(id); }
+function labEl(tag, className, text) {
+  const part = document.createElement(tag);
+  if (className) part.className = className;
+  if (text !== undefined) part.textContent = String(text);
+  return part;
+}
+function labLink(text, address) {
+  const link = labEl("a", "", text);
+  link.href = address; link.rel = "noopener noreferrer";
+  return link;
+}
+function labSay(text) { labId("board-state").textContent = text; }
+function labAge(seconds) { return seconds < 90 ? Math.max(0, Math.round(seconds)) + " s" : Math.round(seconds / 60) + " min"; }
+
+function labState(item) {
+  if (LAB_CLOSED.includes(item.status)) return item.status;
+  const words = [];
+  if (item.status === "in-progress" || item.status === "in-review") words.push("in work");
+  const by = (Array.isArray(item.blocked_by) ? item.blocked_by : []).filter(key => LAB_KEY.test(key));
+  if (item.blocked_by_request) by.push("a request");
+  if (by.length) words.push("blocked by " + by.join(", "));
+  return words.join(" · ");
+}
+function labTicket(item, rank) {
+  const inWork = item.status === "in-progress" || item.status === "in-review";
+  const row = labEl("li", inWork ? "b-ticket b-work" : "b-ticket"), more = labEl("details"), head = labEl("summary");
+  head.append(labEl("span", "b-rank", rank || ""), labEl("b", "b-key", item.key), labEl("span", "b-title", item.title),
+    labEl("span", "b-chip", item.type), labEl("span", "b-chip", item.side || "no epic"), labEl("span", "b-chip", item.priority),
+    labEl("span", "b-state", labState(item)));
+  const body = labEl("div", "b-body"), links = labEl("p", "b-links"), text = labEl("div", "b-more");
+  if (typeof item.file === "string" && LAB_FILE.test(item.file)) links.append(labLink("Ticket file on GitHub", LAB_REPO + "/blob/main/" + item.file));
+  if (typeof item.kitchen === "string" && LAB_KITCHEN.test(item.kitchen)) links.append(" ", labLink("Kitchen on GitHub", LAB_REPO + "/tree/main/" + item.kitchen));
+  body.append(links, text);
+  more.append(head, body);
+  more.addEventListener("toggle", () => {
+    if (more.open) lab.open.add(item.key); else lab.open.delete(item.key);
+    if (more.open && !text.dataset.read) labText(item, text);
+  });
+  if (lab.open.has(item.key)) { more.open = true; labText(item, text); }
+  row.append(more);
+  return row;
+}
+async function labText(item, text) {
+  if (!LAB_KEY.test(item.key)) return;
+  text.dataset.read = "1";
+  text.replaceChildren(labEl("p", "", "Reading the ticket..."));
+  let data = null;
+  try {
+    const answer = await fetch("/board?key=" + encodeURIComponent(item.key));
+    if (answer.ok) data = await answer.json();
+  } catch { data = null; }
+  if (!data || typeof data.problem !== "string" || !Array.isArray(data.definition_of_done)) {
+    delete text.dataset.read;
+    text.replaceChildren(labEl("p", "", "The ticket could not be read just now. Close it and open it again."));
+    return;
+  }
+  const section = (name, body) => [labEl("h3", "", name), body];
+  const done = labEl("ul", "b-done");
+  data.definition_of_done.forEach(check => done.append(labEl("li", "", (check.done ? "[x] " : "[ ] ") + check.text)));
+  const plain = value => labEl("div", "b-text", value || "");
+  text.replaceChildren(...section("Problem", plain(data.problem)), ...section("Definition of Done", done),
+    ...section("Related", plain(data.related)), ...section("Comments", plain(data.comments)));
+}
+
+function labRender(answer) {
+  const shown = answer.items.map(item => [item, (LAB_KINDS[item.kind] || (() => null))]);
+  let rank = 0;
+  const lines = items => items.map(([item, make]) => make(item, LAB_CLOSED.includes(item.status) ? 0 : ++rank)).filter(Boolean);
+  const closed = lines(shown.filter(([item]) => LAB_CLOSED.includes(item.status)));
+  const open = lines(shown.filter(([item]) => !LAB_CLOSED.includes(item.status)));
+  labId("board-list").replaceChildren(...open);
+  labId("board-closed").replaceChildren(...closed);
+  labId("board-closed-title").hidden = !closed.length;
+  labId("board-count").textContent = lab.done ? "(" + closed.length + ")" : "";
+}
+async function labRead() {
+  if (lab.busy) { lab.again = true; return; }
+  lab.busy = true;
+  try {
+    let answer = null;
+    try {
+      const got = await fetch("/board" + (lab.done ? "?done=1" : ""));
+      if (got.ok) answer = await got.json();  // a 404 of the update's stand-in, or a page that is not JSON, ends in the catch
+    } catch { answer = null; }
+    const usable = answer && Array.isArray(answer.items) && !answer.updating;
+    if (usable) labRender(answer);
+    if (usable && !answer.stale) { lab.good = labNow(); labSay(""); }
+    else if (usable) labSay("The board could not be read just now. The list shown is " + labAge(answer.now - answer.fetched) + " old.");
+    else if (lab.good === null) labSay("The board could not be read just now.");
+    else labSay("The board could not be read just now. The list shown is " + labAge((labNow() - lab.good) / 1000) + " old.");
+  } finally {
+    lab.busy = false;
+    if (lab.again) { lab.again = false; labRead(); }
+  }
+}
+function labShown() { return !document.querySelector('section[data-screen="lab"]').hidden; }
+function startLab() {
+  if (lab.started) { labRead(); return; }  // shown again: read at once
+  lab.started = true;
+  const box = labId("board-done");
+  box.addEventListener("change", () => { lab.done = box.checked; labRead(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && labShown()) labRead(); });
+  const loop = () => setTimeout(() => { if (!document.hidden && labShown()) labRead(); loop(); }, LAB_POLL);
+  labRead(); loop();
+}
+</script>
+
+<script>
+"use strict";
+// The CV screen (AP-33). Its one entry is startCv(), called from show() the first time the CV screen is shown. It reads
+// /cv/text once (the CV changes when its file is edited; a reload shows it) and sets every string as text, never as
+// markup. The markup holds no CV content: without the script, or when anything is wrong, the screen keeps its placeholder.
+const cvId = id => document.getElementById(id);
+const cvText = value => (typeof value === "string" ? value : "");
+const cvList = value => (Array.isArray(value) ? value : []);
+const cv = { started: false };
+function cvMake(tag, text, className) {
+  const part = document.createElement(tag);
+  if (text !== undefined) part.textContent = text;
+  if (className) part.className = className;
+  return part;
+}
+function cvLines(into, block) {
+  cvList(block.paragraphs).forEach(line => into.append(cvMake("p", cvText(line))));
+  const points = cvList(block.points);
+  if (points.length) { const list = cvMake("ul"); points.forEach(point => list.append(cvMake("li", cvText(point)))); into.append(list); }
+}
+function cvEntry(item) {
+  const article = cvMake("article");
+  article.append(cvMake("p", cvText(item.what), "cv-what"));
+  const meta = [cvText(item.where), cvText(item.when)].filter(Boolean).join(" \u00b7 ");
+  if (meta) article.append(cvMake("p", meta, "cv-meta"));
+  cvLines(article, item);
+  return article;
+}
+function cvEmail(has) {
+  const box = cvId("cv-email");
+  const missing = () => box.replaceChildren(cvMake("p", "Email address not available just now", "cv-meta"));
+  if (!has) { missing(); return; }
+  const picture = cvMake("img", undefined, "cv-mail");
+  picture.alt = "email address, shown as an image";
+  picture.addEventListener("error", missing);
+  picture.addEventListener("load", () => { picture.style.width = (picture.naturalWidth / 2) + "px"; });
+  picture.src = "/cv/email.png";
+  box.replaceChildren(picture);
+}
+function cvRender(answer) {
+  const found = answer && answer.state === "ready" && answer.cv && typeof answer.cv === "object" ? answer.cv : null;
+  if (!found) { cvId("cv-wait").textContent = "The CV is being prepared."; return; }
+  const body = [cvMake("p", cvText(found.headline), "cv-line")];
+  const approach = found.approach && typeof found.approach === "object" ? found.approach : null;
+  if (approach) { body.push(cvMake("h3", cvText(approach.title))); const box = cvMake("div"); cvLines(box, approach); body.push(...box.children); }
+  const lab = cvId("cv-lab");
+  lab.hidden = false;
+  body.push(lab);
+  cvList(found.summary).forEach(line => body.push(cvMake("p", cvText(line))));
+  cvList(found.sections).forEach(item => {
+    body.push(cvMake("h3", cvText(item.title)));
+    const box = cvMake("div");
+    cvLines(box, item);
+    cvList(item.entries).forEach(entry => box.append(cvEntry(entry)));
+    body.push(...box.children);
+  });
+  cvId("cv-title").textContent = cvText(found.name);
+  cvId("cv-body").replaceChildren(...body);
+  cvId("cv-contact").hidden = false;
+  cvEmail(answer.email === true);
+}
+async function startCv() {
+  if (cv.started) return;
+  cv.started = true;
+  cvId("cv-wait").textContent = "Reading the CV...";
+  let answer = null;
+  try {
+    const got = await fetch("/cv/text");
+    answer = got.ok ? await got.json() : null;
+  } catch (e) { answer = null; }
+  cvRender(answer);
+}
+</script>
 
 <script>
 "use strict";
@@ -259,10 +513,29 @@ function draw() {
   requestAnimationFrame(draw);
 }
 
+// While the show is updated (AP-24) the stand-in answers {"updating": true}: the page says so and waits; it reloads only
+// when the page server's own commit (`started` of /version) changes, so that a merge of documents reloads nobody.
+let version = null, asked = 0;
+async function updated() {
+  if (Date.now() - asked < 10000) return;
+  asked = Date.now();
+  const answer = await fetch("/version");
+  if (!answer.ok) return;
+  const now = (await answer.json()).started;
+  if (version && now && now !== version) location.reload();
+  version = version || now;
+}
 async function listen() {
   try {
-    if (!level) { level = await (await fetch("/level")).json(); goals(); }
+    updated().catch(() => {});
+    if (!level) { const first = await (await fetch("/level")).json(); if (!(first && first.updating)) { level = first; goals(); } }
     const news = await (await fetch("/story?after=" + next)).json();
+    if (news.updating) {
+      at("label").textContent = news.failed ? "The update failed; the show returns when a fix arrives"
+        : "The show is being updated; it comes back by itself";
+      setTimeout(listen, 2000);
+      return;
+    }
     if (news.next < next) location.reload();
     shift = news.now - Date.now() / 1000; next = news.next;
     news.events.forEach(take);
@@ -292,6 +565,8 @@ function show(path) {
   });
   document.title = TITLES[name];
   if (name === "live") startLive();
+  if (name === "lab") startLab();
+  if (name === "cv") startCv();
 }
 // A click on a link of the nav changes the screen without a page load; without the script the same links are ordinary
 // addresses, and every screen can be opened directly.

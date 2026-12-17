@@ -3,9 +3,12 @@ the picture, and nothing else.
 
 Viewers from outside come through the VPN's public-address service, which forwards to this address.
 """
+import importlib.util
 import json
 import os
+import re
 import select
+import signal
 import socket
 import sys
 import threading
@@ -16,6 +19,42 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "runner" / "results"
+CHECKOUT = HERE.parents[2]
+COMMIT = re.compile(r"[0-9a-f]{40}")
+
+# The board list's module (AP-28), loaded by its path under a name of its own: `tools/board.py` is also called `board`
+# and the show's agent puts `tools/` first on sys.path. Its root is the checkout this server runs from.
+_made = importlib.util.spec_from_file_location("board_page", HERE / "board.py")
+board_page = importlib.util.module_from_spec(_made)
+_made.loader.exec_module(board_page)
+board_page.ROOT = CHECKOUT
+
+# The CV screen's data (AP-33), loaded the same way: it reads the folder that the setting AGENT_PERCENT_CV names, if any.
+_made = importlib.util.spec_from_file_location("cv_page", HERE / "cv.py")
+cv_page = importlib.util.module_from_spec(_made)
+_made.loader.exec_module(cv_page)
+
+
+def head(checkout=CHECKOUT):
+    """The commit the checkout stands at, read from its git folder without running git, or None (AP-24)."""
+    try:
+        git = checkout / ".git"
+        text = (git / "HEAD").read_text()[:200].strip()
+        if text.startswith("ref: refs/"):
+            ref = text[5:]
+            path = git / ref
+            if path.is_file():
+                text = path.read_text()[:200].strip()
+            else:
+                found = [line.split(" ")[0] for line in (git / "packed-refs").read_text().splitlines()
+                         if line.endswith(" " + ref)]
+                text = found[0] if found else ""
+        return text if COMMIT.fullmatch(text) else None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+STARTED = head()  # the commit this page server started from: open pages reload only when it changes
 
 
 def page_port(text):
@@ -151,6 +190,25 @@ class Page(BaseHTTPRequestHandler):
                         "application/json")
         elif address.path == "/picture":
             self.picture()
+        elif address.path == "/board":  # AP-28: the open tickets in the order they are taken; reads, never wakes the lab
+            status, answer = board_page.board_answer(address.query, time.monotonic())
+            if status == 200:
+                self.answer(json.dumps(answer).encode(), "application/json")
+            else:
+                self.send_error(status)
+        elif address.path == "/cv/text":  # AP-33: the CV from the private folder, read on every request; never wakes the lab
+            self.answer(json.dumps(cv_page.answer()).encode(), "application/json")
+        elif address.path == "/cv/email.png":  # AP-33: the email address drawn as a picture; 404 when there is none
+            picture = cv_page.picture()
+            if picture is None:
+                self.send_error(404)
+            else:
+                self.answer(picture, "image/png")
+        elif address.path == "/version":  # AP-24: the checkout's commit and the one this server started from
+            self.answer(json.dumps({"head": head(), "started": STARTED}).encode(), "application/json")
+        elif address.path == "/deploys":  # AP-24: the deploy's public records, a file of fixed fields
+            path = self.results / "deploys.json"
+            self.answer(path.read_bytes() if path.is_file() else b"[]", "application/json")
         else:
             self.send_error(404)
 
@@ -160,6 +218,7 @@ class Page(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Agent-Percent", "page")  # AP-24: the deploy's health check tells the page from the stand-in
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
         self.end_headers()
         self.wfile.write(data)
@@ -215,8 +274,32 @@ class Page(BaseHTTPRequestHandler):
         pass
 
 
+def passed_socket():
+    """The port handed over by the service manager (the page's socket unit, AP-24), or None outside it."""
+    if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
+        return None
+    for name in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+        os.environ.pop(name, None)
+    return socket.socket(fileno=3)
+
+
 def server(page=Page, port=PORT):
-    return Server((ADDRESS, port), page)
+    passed = passed_socket()
+    if passed is None:
+        return Server((ADDRESS, port), page)
+    made = Server((ADDRESS, port), page, bind_and_activate=False)
+    made.socket.close()
+    made.socket, made.server_name, made.server_port = passed, ADDRESS, port
+    return made
+
+
+def serve_until_stopped(made, settle=0.3):
+    """Serves until SIGTERM; then accepts nothing more and lets the requests under way finish (AP-24). Under the page's
+    socket unit a request not yet taken stays queued for the stand-in or the next page, so a hand-over refuses none."""
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=made.shutdown, daemon=True).start())
+    made.serve_forever(poll_interval=0.05)
+    made.server_close()  # a port of its own is free at once; a handed-over one stays open in the service manager
+    time.sleep(settle)
 
 
 def main(arguments):
@@ -224,9 +307,10 @@ def main(arguments):
     Page.presence = Presence(RESULTS)
     threading.Thread(target=Page.presence.run, daemon=True).start()
     try:
-        server().serve_forever()
+        serve_until_stopped(server())
     except KeyboardInterrupt:
         return 0
+    return 0
 
 
 if __name__ == "__main__":

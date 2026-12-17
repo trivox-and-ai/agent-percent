@@ -3,6 +3,7 @@ key: EPIC-03
 title: The live stream
 type: Epic
 status: active
+side: product
 created: 2026-12-14
 updated: 2026-12-14
 ---

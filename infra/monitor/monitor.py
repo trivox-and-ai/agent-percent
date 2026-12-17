@@ -54,6 +54,22 @@ STATE_MAX_BYTES = 2 * 10 ** 6  # a state file larger than this is not ours
 REQUEST_MAX_BYTES = 20_000  # a request text stops growing here: no more "seen again" lines
 
 
+LEFTOVER_SECONDS = 300  # a temporary request text older than this was left by a killed write, not one under way
+
+
+def write_whole(path, text):
+    """Publish a file another program reads (AP-48): the text goes to `<name>.tmp` in the same folder and a rename puts
+    it under the final name, so a reader meets the previous whole file or the new whole file, never half of one. A
+    write that fails removes its temporary file; a killed one leaves it, under a name no `*.md` or `*.json` glob reads."""
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(text)
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def utc(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc)
 
@@ -396,9 +412,7 @@ class Monitor:
         return state
 
     def save_state(self, state):
-        path = self.folder / "state.json"
-        path.with_suffix(".tmp").write_text(json.dumps(state, indent=1))
-        path.with_suffix(".tmp").replace(path)
+        write_whole(self.folder / "state.json", json.dumps(state, indent=1))
 
     def count(self, state, name, by=1):
         state["counters"][name] = state["counters"].get(name, 0) + by
@@ -602,6 +616,8 @@ class Monitor:
             return {"kind": "page", "level": None, "value": 0, "threshold": settings["failures"]}
         if restarts and now - restarts[-1] < settings["restart_grace_minutes"] * 60:
             return None  # the show is starting again
+        if (self.show_path("results") / "updating").exists():
+            return None  # the deploy is updating the show on purpose (AP-24): it checks and rolls back by itself
         state["page_failures"] = state.get("page_failures", 0) + 1
         if state["page_failures"] < settings["failures"]:
             return None
@@ -893,7 +909,7 @@ class Monitor:
                 alarm["seen_again"] = existing == filed
             return
         waiting.parent.mkdir(exist_ok=True)
-        waiting.write_text(self.request_text(name, alarm, now))
+        write_whole(waiting, self.request_text(name, alarm, now))
         self.count(state, "requests")
 
     def request_text(self, name, alarm, now):
@@ -947,6 +963,12 @@ class Monitor:
         for old in sorted(filed.glob("*.md")):  # once its request is answered and the alarm is closed, a new
             if not self.open_request(target, old.stem) and old.stem not in open_alarms:  # occurrence is filed again
                 old.unlink()
+        for leftover in (self.folder / "outbox").glob("*.md.tmp"):  # a text whose writer was killed (AP-48)
+            try:
+                if time.time() - leftover.stat().st_mtime > LEFTOVER_SECONDS:
+                    leftover.unlink()
+            except OSError:
+                pass
         scan, written = check_private.Scan(), 0
         for text in sorted(p for p in (self.folder / "outbox").glob("*.md") if p.is_file()):
             key = text.stem
@@ -962,7 +984,7 @@ class Monitor:
             if (target / name).exists():
                 print(f"{key}: a file of that name exists; it stays in the outbox", file=self.out)
                 continue
-            (target / name).write_text(content)
+            write_whole(target / name, content)
             text.replace(filed / text.name)
             written += 1
             print(f"written: admin/requests/{name}", file=self.out)
@@ -1154,7 +1176,7 @@ class Monitor:
         self.update_alarms(findings, state, now, push)
         self.push_all(state)
         public = {"at": iso(now), "lines": [public_line(alarm) for alarm in state["alarms"].values()]}
-        (self.folder / "alarms-public.json").write_text(json.dumps(public, indent=1))
+        write_whole(self.folder / "alarms-public.json", json.dumps(public, indent=1))
         reading["cost"] = {"cpu_s": round(self.probes.cpu(), 4),
                            "daemon_s": round(max(self.probes.daemon_cpu() - daemon, 0), 4)}
         self.history(reading, state, now)
