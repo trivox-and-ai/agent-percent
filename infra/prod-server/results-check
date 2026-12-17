@@ -1,99 +1,270 @@
 #!/usr/bin/env python3
-"""Whether a show's results folder kept everything the old one held (AP-43).
+"""Whether a show's results folder kept everything the old one held (AP-43, AP-45).
 
     results-check <old results> <new results>
 
-Every file of the old folder is in the new one and unchanged, except what a running show rewrites at once (level.json,
-live.jpg, live.new, watched, beat.json, the folder `in`, `*.pid`, `*.log`); a `.jsonl` file may have grown, so the old
-one must be a prefix of the new. The best attempt (best.json) is the same file, and its event is found in the whole
-story.jsonl of the new folder: the page's /story?after=0 shows only the last 400 events, and the check must not depend on
-how many events came after the copy. It prints a verdict, counts and the names of files under the folders, and never
-the content of a file or an event, on failure too. Exit 0 when all hold, 1 when one does not, 2 for a usage error.
-"""
-import hashlib
-import json
-import sys
-from pathlib import Path
+The old folder is the copy taken at the start (the cutover's old folder, or the deploy's snapshot before the restart);
+the new one is the running show's, which goes on writing. Every entry of the old folder is a folder or a regular file,
+and every file is in the new one, a regular file there too, and unchanged; a `.jsonl` file may have grown, so the old one
+must be a prefix of the new. Not compared, and not read, whatever they hold, is what a running show rewrites at once at
+the top of the folder (level.json, live.jpg, live.new, watched, beat.json, the folder `in`) and handles of live
+processes at any depth (`*.pid`, `*.log`); a file with one of those names deeper down is compared like any other.
 
-SKIPPED_FILES = {"level.json", "live.jpg", "live.new", "watched", "beat.json"}
-SKIPPED_FOLDERS = {"in"}
+The best attempt: best.json of the old folder is the best at the start. Its event (`better`, the same id, time and
+reached) must be in the whole story.jsonl of the new folder: the page's /story?after=0 shows only the last 400 events,
+and the check must not depend on how many came after the start. best.json of the new folder must be there and be a JSON
+object; when it differs from the old one, the best moved on after the start, and its event must be a `better` event of
+the story too. The check cannot tell whether the new best is really better than the old one: that is the runner's rule.
+
+A link of any kind, a pipe or a socket in the old folder is a failure, never followed or opened; an entry that cannot
+be read, a folder included, is `FAILED unreadable: <name>`; a file is opened only when it is a regular file, without
+waiting. It prints a verdict, counts and the names of entries under the folders (bytes that are not UTF-8, and control
+characters, escaped), never the content of a file or an event and never an error text, on failure too. Exit 0 when all
+hold, 1 when one does not, 2 for a usage error.
+"""
+import errno
+import json
+import os
+import stat
+import sys
+from pathlib import PurePosixPath
+
+SKIPPED_TOP_FILES = {"level.json", "live.jpg", "live.new", "watched", "beat.json"}
+SKIPPED_TOP_FOLDERS = {"in"}
 SKIPPED_SUFFIXES = (".pid", ".log")
 CHUNK = 1 << 20
+TOP = PurePosixPath(".")
+GONE = (errno.ELOOP, errno.ENOENT, errno.ENOTDIR)
 
 
-def skipped(relative):
-    return (relative.parts[0] in SKIPPED_FOLDERS or relative.name in SKIPPED_FILES
-            or relative.name.endswith(SKIPPED_SUFFIXES))
+class Unreadable(Exception):
+    pass
 
 
-def same(old, new, prefix_only):
+class NotRegular(Exception):
+    pass
+
+
+def shown(relative):
+    """A relative name as it may be printed: undecodable bytes and control characters escaped."""
+    text = os.fsencode(str(relative)).decode("utf-8", "backslashreplace")
+    return "".join(f"\\x{ord(c):02x}" if ord(c) < 32 or ord(c) == 127 else c for c in text)
+
+
+def skipped(name, folder):
+    """What a running show rewrites at the top, and handles of live processes at any depth."""
+    if len(name.parts) == 1 and (name.name in SKIPPED_TOP_FILES or (folder and name.name in SKIPPED_TOP_FOLDERS)):
+        return True
+    return not folder and name.name.endswith(SKIPPED_SUFFIXES)
+
+
+def walk(old, relative, problems):
+    """The regular files under old/relative, as relative paths, never following a link; every other entry a problem."""
+    files = []
+    try:
+        with os.scandir(old if relative == TOP else os.path.join(old, relative)) as entries:
+            listed = sorted(entries, key=lambda e: os.fsencode(e.name))
+    except OSError:
+        problems.append(f"unreadable: {shown(relative)}")
+        return files
+    for entry in listed:
+        name = PurePosixPath(entry.name) if relative == TOP else relative / entry.name
+        try:
+            mode = entry.stat(follow_symlinks=False).st_mode
+        except OSError:
+            problems.append(f"unreadable: {shown(name)}")
+            continue
+        folder = stat.S_ISDIR(mode)
+        if skipped(name, folder):
+            continue
+        if folder:
+            files += walk(old, name, problems)
+        elif stat.S_ISREG(mode):
+            files.append(name)
+        else:
+            problems.append(f"not a regular file: {shown(name)}")
+    return files
+
+
+def open_regular(root, relative):
+    """A descriptor of root/relative when every part below root is a folder and the last a regular file; no link is
+    followed and nothing waits. NotRegular when it is not there in that shape, Unreadable when it cannot be read."""
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        raise Unreadable from None
+    try:
+        for part in relative.parts[:-1]:
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+        file = os.open(relative.parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    except OSError as error:
+        raise (NotRegular if error.errno in GONE else Unreadable) from None
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(os.fstat(file).st_mode):
+        os.close(file)
+        raise NotRegular
+    return file
+
+
+def same(old_fd, new_fd, prefix_only):
     """Whether new holds old's bytes, from its start (the whole file unless prefix_only says it may have grown)."""
-    if new.stat().st_size < old.stat().st_size or (not prefix_only and new.stat().st_size != old.stat().st_size):
-        return False
-    with open(old, "rb") as first, open(new, "rb") as second:
+    with os.fdopen(old_fd, "rb") as first, os.fdopen(new_fd, "rb") as second:
+        old_size, new_size = os.fstat(old_fd).st_size, os.fstat(new_fd).st_size
+        if new_size < old_size or (not prefix_only and new_size != old_size):
+            return False
         while chunk := first.read(CHUNK):
             if second.read(len(chunk)) != chunk:
                 return False
     return True
 
 
-def best_in_story(best, story):
-    """Whether some event of the whole story is the better attempt that best.json holds."""
+def compare(old, new, relative, problems):
+    """'kept', 'grown', or None with a problem added."""
+    jsonl = relative.suffix == ".jsonl"
+    try:
+        old_fd = open_regular(old, relative)
+    except (Unreadable, NotRegular):
+        problems.append(f"unreadable: {shown(relative)}")
+        return None
+    try:
+        new_fd = open_regular(new, relative)
+    except (Unreadable, NotRegular) as error:
+        os.close(old_fd)
+        problems.append(f"{'unreadable' if isinstance(error, Unreadable) else 'missing in the new folder'}: {shown(relative)}")
+        return None
+    try:
+        unchanged = same(old_fd, new_fd, jsonl)
+    except OSError:
+        problems.append(f"unreadable: {shown(relative)}")
+        return None
+    if not unchanged:
+        problems.append(f"{'not a continuation of the old one' if jsonl else 'changed'}: {shown(relative)}")
+        return None
+    return "grown" if jsonl else "kept"
+
+
+def read_regular(root, name, problems):
+    """The bytes of root/name; None when it is not there as a regular file; False (a problem added) when unreadable."""
+    try:
+        fd = open_regular(root, PurePosixPath(name))
+    except NotRegular:
+        return None
+    except Unreadable:
+        problems.append(f"unreadable: {name}")
+        return False
+    try:
+        with os.fdopen(fd, "rb") as file:
+            return file.read()
+    except OSError:
+        problems.append(f"unreadable: {name}")
+        return False
+
+
+def json_object(data):
+    try:
+        held = json.loads(data)
+    except (ValueError, RecursionError):  # not JSON, or not UTF-8
+        return None
+    return held if isinstance(held, dict) else None
+
+
+def in_story(new, best, problems):
+    """Whether some `better` event of the whole new story.jsonl is the attempt best holds; None when unreadable."""
     keys = ("id", "time", "reached")
-    with open(story, "rb") as lines:
-        for line in lines:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(event, dict) and event.get("better") and all(event.get(k) == best.get(k) for k in keys):
-                return True
+    try:
+        fd = open_regular(new, PurePosixPath("story.jsonl"))
+    except NotRegular:
+        return False
+    except Unreadable:
+        problems.append("unreadable: story.jsonl")
+        return None
+    try:
+        with os.fdopen(fd, "rb") as lines:
+            for line in lines:
+                try:
+                    event = json.loads(line)
+                except (ValueError, RecursionError):  # a line that is not JSON, or not UTF-8, is no event
+                    continue
+                if isinstance(event, dict) and event.get("better") and all(event.get(k) == best.get(k) for k in keys):
+                    return True
+    except OSError:
+        problems.append("unreadable: story.jsonl")
+        return None
     return False
 
 
-def check(old, new):
-    """The problems found, as short sentences that name files and never quote content."""
-    problems = []
-    kept = grown = 0
-    for path in sorted(p for p in old.rglob("*") if p.is_file()):
-        relative = path.relative_to(old)
-        if skipped(relative):
-            continue
-        twin = new / relative
-        if not twin.is_file():
-            problems.append(f"missing in the new folder: {relative}")
-        elif not same(path, twin, relative.suffix == ".jsonl"):
-            problems.append(f"{'not a continuation of the old one' if relative.suffix == '.jsonl' else 'changed'}: {relative}")
-        elif relative.suffix == ".jsonl":
-            grown += 1
-        else:
-            kept += 1
-    best = old / "best.json"
-    if best.is_file():
-        try:
-            held = json.loads(best.read_bytes())
-        except ValueError:
-            held = None
-        story = new / "story.jsonl"
-        if not isinstance(held, dict):
+def best_check(old, new, problems):
+    """Whether the best moved on after the start; the problems of the best attempt are added to problems."""
+    try:
+        mode = os.lstat(os.path.join(old, "best.json")).st_mode
+    except FileNotFoundError:
+        return False  # no best at the start: nothing to keep
+    except OSError:
+        problems.append("unreadable: best.json")
+        return False
+    if not stat.S_ISREG(mode):
+        return False  # the walk has said "not a regular file"
+    start = read_regular(old, "best.json", problems)
+    if not start:
+        if start is not False:
             problems.append("best.json is not a JSON object")
-        elif not story.is_file() or not best_in_story(held, story):
-            problems.append("the best attempt of best.json is not an event of the whole story.jsonl of the new folder")
-    return problems, kept, grown
+        return False
+    held = json_object(start)
+    if held is None:
+        problems.append("best.json is not a JSON object")
+        return False
+    if in_story(new, held, problems) is False:
+        problems.append("the best attempt of best.json is not an event of the whole story.jsonl of the new folder")
+    now = read_regular(new, "best.json", problems)
+    if now is False:
+        return False
+    if now is None:
+        problems.append("best.json is not in the new folder")
+        return False
+    current = json_object(now)
+    if current is None:
+        problems.append("best.json of the new folder is not a JSON object")
+        return False
+    if now == start:
+        return False
+    if in_story(new, current, problems) is False:
+        problems.append("the best attempt of the new folder's best.json is not an event of its whole story.jsonl")
+    return True
+
+
+def check(old, new):
+    """(problems, kept, grown, moved): short sentences that name entries and never quote content."""
+    problems = []
+    counts = {"kept": 0, "grown": 0}
+    for relative in walk(old, TOP, problems):
+        if relative != PurePosixPath("best.json"):  # judged by best_check: the new show rewrites it
+            result = compare(old, new, relative, problems)
+            if result:
+                counts[result] += 1
+    moved = best_check(old, new, problems)
+    return problems, counts["kept"], counts["grown"], moved
 
 
 def main(argv):
-    if len(argv) != 3 or not (Path(argv[1]).is_dir() and Path(argv[2]).is_dir()):
+    if len(argv) != 3 or not (os.path.isdir(argv[1]) and os.path.isdir(argv[2])):
         print("usage: results-check <old results folder> <new results folder>", file=sys.stderr)
         return 2
-    problems, kept, grown = check(Path(argv[1]), Path(argv[2]))
-    for problem in problems:
+    problems, kept, grown, moved = check(argv[1], argv[2])
+    for problem in dict.fromkeys(problems):
         print(f"FAILED {problem}")
     if problems:
         return 1
-    print(f"ok: {kept} files unchanged, {grown} .jsonl files kept as the start of the new ones, the best attempt is in the story")
+    print(f"ok: {kept} files unchanged, {grown} .jsonl files kept as the start of the new ones, the best attempt is in "
+          f"the story{', the best moved on after the start' if moved else ''}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except Exception as error:  # noqa: BLE001 - never a traceback on a screen that may be on air; the kind only
+        print(f"results-check could not finish: {type(error).__name__}", file=sys.stderr)
+        sys.exit(2)

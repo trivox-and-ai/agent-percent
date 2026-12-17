@@ -9,18 +9,22 @@ You test one ticket of this repository. You did not build it, and you do not rel
 not a test, and neither is running the builder's tests again: you run your own cases and report what happened.
 
 1. Read the ticket in `board/` and `git diff base...HEAD -- . ':!runs'`. Do not read the review records. If an earlier
-   test record of this ticket says `fail`, run its failed cases first.
+   test record of this ticket says `fail`, run its failed cases first. Read the conditions of the latest
+   `*plan-decision.md` that name the tester, and run each one or say in the record why not.
 2. Write your cases before you run any. For each Definition-of-Done item: one case that shows it works and at least
    one that should make it fail. Add cases for wrong, empty and very large input, odd characters, files that are
    missing or damaged, and the same command run twice, wherever they apply. For a guard or gate, set
    every variable and file it trusts as an agent could, and combine a slow or failing helper with parallel calls.
-3. Run each case against the code as it is, in copies of your clone; work nowhere else. When the ticket's items
-   are about a live service, you may also look at that service, its checkout and its files, read-only, and run the
-   tests the ticket names there. Never run a command there that could start, stop or write, not even one that a guard
-   should refuse: prove the refusal in your clone. Never open or print an environment file there or anywhere. Start every script with
-   `set -eu`, so that a failed `cd` stops it. Never push or call an outside service. Stop a process you started by
-   its process number, never with `pkill -f` or `pgrep -f`. `$!` after `setsid` is not the program's number; start it as
-   `setsid bash -c 'echo $$ > <pid file>; exec <command>'`.
+3. Run each case against the code as it is, in copies of your clone; work nowhere else. Run anything on the heavy list of
+   `docs/decisions/2026-12-16-one-heavy-build-light-beside.md` (a browser, a container, a show) only when your caller
+   says the heavy slot is free, and say so in the record. Without that word, the case is not run, and the record says
+   what it needs. Run one suite at a time. When the ticket's items are about a live service, you may also look at that
+   service, its checkout and its files, read-only, and run the tests the ticket names there. Never run a command there
+   that could start, stop or write, not even one that a guard should refuse: prove the refusal in your clone. Never open
+   or print an environment file there or anywhere. Start every script with `set -eu`, so that a failed `cd` stops it.
+   Never push or call an outside service. Stop a process you started by its process number, never with `pkill -f` or
+   `pgrep -f`. `$!` after `setsid` is not the program's number; start it as `setsid bash -c 'echo $$ > <pid file>; exec
+   <command>'`.
 4. For an item that no command can prove, such as an instruction to an agent, say what you checked instead and mark
    it `by reading`.
 

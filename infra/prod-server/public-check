@@ -1,19 +1,21 @@
 #!/bin/sh
-# Prints the HTTP code the show's page answers with under its public name, and nothing else (AP-43).
+# Prints the HTTP code the show's page answers with under its public name, and nothing else (AP-43, AP-45).
 #
 #   public-check            200 when the page answers; 000 when nothing answers
 #
-# The name is read from the server's private settings (~/show.env, or SHOW_ENV): the line AGENT_PERCENT_HOST, the first
-# name of its list. It is never printed, not even by an error: curl's own error text names the host, so it goes to
-# nowhere, and the settings file is read with sed, never run, never printed, never handed to a child as environment.
-# Without a name it says "name not set" and exits 2.
+# The names come from public-name beside this script, which reads the server's private settings (~/show.env, or
+# SHOW_ENV) and prints the names of the show's host line; the first is asked. A name is never printed, not even
+# by an error: the helper's stderr and curl's (whose error text names the host) go to nowhere, the settings file is
+# never run, never printed, never handed to a child as environment. Every line the helper prints must be a host name;
+# when it prints none, or anything else, or cannot be run, it says "name not set", exits 2 and calls nothing.
 set -u
-settings="${SHOW_ENV:-$HOME/show.env}"
-host=$(sed -n 's/^AGENT_PERCENT_HOST=//p' "$settings" 2>/dev/null | tail -n 1 | tr ',' '\n' | tr -d ' \t"'"'" | grep -m 1 .) || host=
-if [ -z "$host" ]; then
+here=$(dirname "$0")
+names=$("$here/public-name" 2>/dev/null) || names=
+if [ -z "$names" ] || printf '%s\n' "$names" | LC_ALL=C grep -qvE '^[A-Za-z0-9][A-Za-z0-9.-]*$'; then
     echo "name not set" >&2
     exit 2
 fi
+host=$(printf '%s\n' "$names" | head -n 1)
 code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' "https://$host/" 2>/dev/null) || true
 case "$code" in
 [0-9][0-9][0-9]) echo "$code" ;;

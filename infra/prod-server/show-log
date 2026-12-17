@@ -1,15 +1,62 @@
 #!/bin/sh
-# What the show's service says, for a person to read on a screen that may be on air (AP-43).
+# What the show's service says, for a person to read on a screen that may be on air (AP-43, AP-45).
 #
 #   show-log [lines]        the service's state, then the last lines (20) of its journal
 #
-# The public name and the home folder are taken out: a line of the journal that holds the name is dropped (the show
-# prints its address when it starts), and the home folder reads `~`. The name is read as public-check reads it.
+# Allowed through is what is left once these are taken out: a line that holds any public name, in any letter case, is
+# dropped (the show prints its address when it starts); the machine's name is replaced by `host`, both where the
+# journal's `short` format puts it (the fourth word of a line that starts with a time stamp, whatever it says) and
+# anywhere else on a line, as `uname -n` and its first label give it, in any letter case, matched as text; the home
+# folder reads `~`. The names come from public-name, as public-check reads them; when there is none, or the helper
+# cannot be run or prints anything but host names, it says "name not set", exits 2 and shows nothing: this filter is
+# what stands between the journal and the stream, so without its policy it denies. The argument is a number of lines
+# and nothing else (usage, exit 2), so it cannot change the journal's format. The filter reads bytes (LC_ALL=C) in awk,
+# never through grep, which would print "Binary file matches" instead of a line that holds an odd byte. It does not
+# cover a host name the journal prints in another form than `uname -n` (a pretty name) and not as the fourth word.
 set -u
-settings="${SHOW_ENV:-$HOME/show.env}"
-host=$(sed -n 's/^AGENT_PERCENT_HOST=//p' "$settings" 2>/dev/null | tail -n 1 | tr ',' '\n' | tr -d ' \t"'"'" | grep -m 1 .) || host=
+usage() { echo "usage: show-log [lines]" >&2; exit 2; }
+[ $# -le 1 ] || usage
+lines=${1-20}
+case "$lines" in '' | *[!0-9]*) usage ;; esac
+here=$(dirname "$0")
+names=$("$here/public-name" 2>/dev/null) || names=
+if [ -z "$names" ] || printf '%s\n' "$names" | LC_ALL=C grep -qvE '^[A-Za-z0-9][A-Za-z0-9.-]*$'; then
+    echo "name not set" >&2
+    exit 2
+fi
+me=$(uname -n 2>/dev/null) || me=
+SHOW_LOG_NAMES=$names SHOW_LOG_ME=$me
+export SHOW_LOG_NAMES SHOW_LOG_ME
 clean() {
-    if [ -n "$host" ]; then grep -vF -e "$host"; else cat; fi | sed "s#$HOME#~#g"
+    LC_ALL=C awk '
+    function swap(text, old, new,   lower, at, out) {
+        if (old == "") return text
+        old = tolower(old); out = ""
+        while ((at = index(tolower(text), old)) > 0) {
+            out = out substr(text, 1, at - 1) new
+            text = substr(text, at + length(old))
+        }
+        return out text
+    }
+    BEGIN {
+        count = split(ENVIRON["SHOW_LOG_NAMES"], names, "\n")
+        me = ENVIRON["SHOW_LOG_ME"]; label = me; sub(/\..*/, "", label)
+        home = ENVIRON["HOME"]
+    }
+    {
+        lower = tolower($0)
+        for (i = 1; i <= count; i++) if (names[i] != "" && index(lower, tolower(names[i])) > 0) next
+        line = $0
+        if (match(line, /^[A-Z][a-z][a-z] +[0-9]+ [0-9][0-9]:[0-9][0-9]:[0-9][0-9] /)) {
+            head = substr(line, 1, RLENGTH); rest = substr(line, RLENGTH + 1)
+            at = index(rest, " ")
+            line = head "host" (at > 0 ? substr(rest, at) : "")
+        }
+        line = swap(line, me, "host")
+        line = swap(line, label, "host")
+        if (home != "" && home != "/") line = swap(line, home, "~")
+        print line
+    }'
 }
 systemctl --user show --property=ActiveState,SubState,Result agent-percent-show 2>&1 | clean
-journalctl --user -u agent-percent-show --no-pager --lines="${1:-20}" 2>&1 | clean
+journalctl --user -u agent-percent-show --no-pager --output=short --lines="$lines" 2>&1 | clean

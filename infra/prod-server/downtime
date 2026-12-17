@@ -1,30 +1,43 @@
 #!/bin/sh
-# Seconds the page was down, from a probe log of lines `HH:MM:SS code`, one per sample (AP-43).
+# Seconds the page was down, from a probe log of lines `HH:MM:SS code`, one per sample (AP-43, AP-45).
 #
 #   downtime <log>          for example the log of the README's watcher, one sample a second
 #
 # A sample is down when its code is anything but 200: 000 (no answer), 502, 503. Each outage counts from its first
 # failed sample to the first good sample after it, and the outages are added up, so a second outage counts too. A
-# sample that hangs shows as a longer gap between two time stamps and counts as those seconds. Time stamps that go
-# back (midnight) go on from the day before. A log that ends while the page is down says "still down" and exits 1; a
-# line that is not a sample, or an empty log, exits 2; blank lines and CRLF line ends are ignored. It prints counts, never anything else from the log.
+# sample that hangs shows as a longer gap between two time stamps and counts as those seconds. Time is taken from the
+# difference between two samples: a step back of more than 12 hours is midnight (the next day goes on); a smaller one,
+# 12:00:00 included, is the clock stepped back (an NTP step, the end of summer time), which counts as no time and is
+# noted on stderr as "clock stepped back N times", the exit unchanged. So a log is of a watcher that never pauses for 12
+# hours across midnight, and a clock that jumps forward counts as the time it jumped. A time is a time of the day
+# (00-23:00-59:00-60, 60 for a leap second). A log that ends while the page is down says "still down" and exits 1; a
+# line that is not a sample, an odd byte included, or an empty log, exits 2; blank lines and CRLF line ends are ignored.
+# The log must be a regular file: a folder, a pipe or a link to nowhere is a usage error. The first line on stdout
+# starts "<seconds> seconds down in <n> outage(s)", which the deploy reads. It prints counts, never anything from the log.
 set -u
-[ $# -eq 1 ] && [ -r "$1" ] || { echo "usage: downtime <log of lines HH:MM:SS code>" >&2; exit 2; }
-awk '
+[ $# -eq 1 ] && [ -f "$1" ] && [ -r "$1" ] || { echo "usage: downtime <log of lines HH:MM:SS code>" >&2; exit 2; }
+LC_ALL=C awk '
 function seconds(t,   p) { split(t, p, ":"); return p[1] * 3600 + p[2] * 60 + p[3] }
+function plural(n, word) { return n " " word (n == 1 ? "" : "s") }
 { sub(/\r$/, "") }
 NF == 0 { next }
-NF != 2 || $1 !~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ || $2 !~ /^[0-9][0-9][0-9]$/ { bad = 1; next }
+NF != 2 || $1 !~ /^([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)$/ || $2 !~ /^[0-9][0-9][0-9]$/ { bad = 1; next }
 {
-    now = seconds($1) + day
-    if (now < last) { day += 86400; now += 86400 }
-    last = now
+    raw = seconds($1)
+    if (samples) {
+        step = raw - previous
+        if (step < -43200) step += 86400
+        else if (step < 0) { step = 0; stepped++ }
+        now += step
+    }
+    previous = raw
     samples++
     if ($2 != "200" && !down) { down = 1; since = now; outages++ }
     else if ($2 == "200" && down) { down = 0; total += now - since }
 }
 END {
     if (bad || !samples) { print "not a probe log: lines of HH:MM:SS code expected" > "/dev/stderr"; exit 2 }
-    if (down) { print "still down: the log ends while the page is down (" outages " " (outages == 1 ? "outage" : "outages") " so far, " total + 0 " seconds before the last)" > "/dev/stderr"; exit 1 }
-    print total + 0 " seconds down in " outages + 0 " outages, " samples " samples"
-}' "$1"
+    if (stepped) print "clock stepped back " plural(stepped, "time") > "/dev/stderr"
+    if (down) { print "still down: the log ends while the page is down (" plural(outages, "outage") " so far, " total + 0 " seconds before the last)" > "/dev/stderr"; exit 1 }
+    print total + 0 " seconds down in " plural(outages + 0, "outage") ", " samples " samples"
+}' < "$1"
