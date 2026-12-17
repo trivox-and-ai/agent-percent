@@ -383,7 +383,7 @@ class Item4Agents(unittest.TestCase):
         self.assertTrue(reviewer["at_work"])
         self.assertEqual(reviewer["work"], [{
             "ticket": "AP-900", "title": "A made-up ticket for the test", "stage": "review",
-            "action": "reviews the change against its Definition of Done", "since": devstate.iso(world.now - 60),
+            "action": "reviews the change against its Definition of Done", "since": devstate.iso(round(world.now - 60, 1)),
             "next": [{"step": "test", "if": "merge"}, {"step": "build", "if": "change"}, {"step": "park", "if": "park"}],
             "expected": "test"}])
         self.assertEqual(reviewer["role"], "Reviews a change.")
