@@ -3,6 +3,7 @@ key: EPIC-07
 title: The Agentic Lab
 type: Epic
 status: active
+side: product
 created: 2026-12-15
 updated: 2026-12-15
 ---

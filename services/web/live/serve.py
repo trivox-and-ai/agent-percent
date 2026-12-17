@@ -3,6 +3,7 @@ the picture, and nothing else.
 
 Viewers from outside come through the VPN's public-address service, which forwards to this address.
 """
+import importlib.util
 import json
 import os
 import re
@@ -20,6 +21,13 @@ HERE = Path(__file__).resolve().parent
 RESULTS = HERE.parents[1] / "runner" / "results"
 CHECKOUT = HERE.parents[2]
 COMMIT = re.compile(r"[0-9a-f]{40}")
+
+# The board list's module (AP-28), loaded by its path under a name of its own: `tools/board.py` is also called `board`
+# and the show's agent puts `tools/` first on sys.path. Its root is the checkout this server runs from.
+_made = importlib.util.spec_from_file_location("board_page", HERE / "board.py")
+board_page = importlib.util.module_from_spec(_made)
+_made.loader.exec_module(board_page)
+board_page.ROOT = CHECKOUT
 
 
 def head(checkout=CHECKOUT):
@@ -177,6 +185,12 @@ class Page(BaseHTTPRequestHandler):
                         "application/json")
         elif address.path == "/picture":
             self.picture()
+        elif address.path == "/board":  # AP-28: the open tickets in the order they are taken; reads, never wakes the lab
+            status, answer = board_page.board_answer(address.query, time.monotonic())
+            if status == 200:
+                self.answer(json.dumps(answer).encode(), "application/json")
+            else:
+                self.send_error(status)
         elif address.path == "/version":  # AP-24: the checkout's commit and the one this server started from
             self.answer(json.dumps({"head": head(), "started": STARTED}).encode(), "application/json")
         elif address.path == "/deploys":  # AP-24: the deploy's public records, a file of fixed fields

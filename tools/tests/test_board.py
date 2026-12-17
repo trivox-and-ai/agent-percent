@@ -1,10 +1,17 @@
 """Tests of tools/board.py. Each one runs the real command against a throwaway board."""
+import contextlib
+import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import board  # noqa: E402
 
 TOOL = Path(__file__).resolve().parent.parent / "board.py"
 BODY = "## Problem\n\nIt hurts.\n\n## Definition of Done\n\n- [ ] it stops\n\n## Related\n\n## Comments\n"
@@ -20,7 +27,7 @@ class BoardTest(unittest.TestCase):
         (self.root / "admin" / "requests").mkdir(parents=True)
         (self.root / "board" / "README.md").write_text("**Next free key: AP-1.**\n")
         (self.root / "board" / "epics" / "01-x.md").write_text(
-            "---\nkey: EPIC-01\ntitle: X\ntype: Epic\nstatus: active\n---\n\nAbout X.\n")
+            "---\nkey: EPIC-01\ntitle: X\ntype: Epic\nstatus: active\nside: support\n---\n\nAbout X.\n")
 
     def run_tool(self, *args, body=None):
         return subprocess.run([sys.executable, str(TOOL), "--root", str(self.root), *args],
@@ -468,6 +475,81 @@ class BoardTest(unittest.TestCase):
         self.new()
         self.edit("backlog/001-AP-1.md", "priority: P3", "priority: P9")
         self.refused("not valid", "export")
+
+    # the queue, the export's added fields and the epics' side
+
+    def put(self, column, rank, number, priority="P3", epic="", blocked_by="", title=None):
+        """Write a ticket straight into a column, so that names, keys and priorities need not follow the rank."""
+        key = f"AP-{number}"
+        done = "- [x] it stopped" if column == "done" else "- [ ] it stops"
+        (self.root / "board" / column / f"{rank:03d}-{key}.md").write_text(
+            f"---\nkey: {key}\ntitle: {title or 'T' + str(number)}\ntype: Task\nstatus: {column}\n"
+            f"priority: {priority}\nepic: {epic}\nui: no\nestimate:\nblocked_by: {blocked_by}\nsource: maintainer\n"
+            f"created: 2026-12-16\nupdated: 2026-12-16\n---\n\n## Problem\n\nIt hurts.\n\n"
+            f"## Definition of Done\n\n{done}\n\n## Related\n\n## Comments\n")
+        (self.root / "board" / "README.md").write_text("**Next free key: AP-99.**\n")
+
+    def shuffled(self):
+        """Name order, key order and priority order all differ from the rank."""
+        self.put("todo", 1, 12, "P4")
+        self.put("todo", 2, 3, "P1")
+        self.put("todo", 3, 20, "P2")
+        self.put("backlog", 1, 30, "P1")
+        self.put("backlog", 2, 2, "P3")
+        self.put("in-progress", 1, 8, "P4")
+        self.put("in-review", 1, 15, "P4")
+        self.put("done", 1, 1, "P1")
+        (self.root / "board" / "cancelled").mkdir(exist_ok=True)
+        self.put("cancelled", 1, 4, "P1")
+
+    def exported(self):
+        return json.loads(self.ok("export", "--out", "-"))
+
+    def test_queue_is_in_review_in_progress_todo_backlog_each_by_rank(self):
+        self.shuffled()
+        expected = ["AP-15", "AP-8", "AP-12", "AP-3", "AP-20", "AP-30", "AP-2"]
+        self.assertEqual(board.Board(self.root).queue(), expected)
+        self.assertEqual(self.exported()["queue"], expected)
+
+    def test_the_queue_follows_the_sentence_in_the_workflow(self):
+        text = (Path(__file__).resolve().parents[2] / "docs" / "workflow.md").read_text()
+        found = re.search(r"in-review before\s+in-progress before\s+todo before\s+backlog", text)
+        self.assertTrue(found, "the sentence on the order of the columns is gone from docs/workflow.md")
+        written = re.split(r"\s+before\s+", found[0])
+        self.assertEqual(board.QUEUE_COLUMNS, written)
+
+    def test_export_adds_side_blockers_file_and_kitchen(self):
+        self.put("done", 1, 1)
+        self.put("todo", 1, 2, epic="EPIC-01", blocked_by="AP-1")
+        self.put("todo", 2, 3, blocked_by="AP-4, request/nothing")
+        self.put("backlog", 1, 4)
+        (self.root / "runs" / "AP-2").mkdir(parents=True)
+        tickets = {ticket["key"]: ticket for ticket in self.exported()["tickets"]}
+        self.assertEqual((tickets["AP-2"]["side"], tickets["AP-3"]["side"]), ("support", ""))
+        self.assertEqual(tickets["AP-2"]["open_blockers"], [], "a done ticket clears a blocker")
+        self.assertEqual(tickets["AP-3"]["open_blockers"], ["AP-4", "request/nothing"])
+        self.assertEqual(tickets["AP-2"]["file"], "board/todo/001-AP-2.md")
+        self.assertEqual((tickets["AP-2"]["kitchen"], tickets["AP-3"]["kitchen"]), ("runs/AP-2", ""))
+
+    def test_an_epic_needs_a_known_side(self):
+        epic = "epics/01-x.md"
+        self.edit(epic, "side: support\n", "")
+        self.refused("side is empty", "validate")
+        self.edit(epic, "status: active\n", "status: active\nside: both\n")
+        self.refused("side is both", "validate")
+        self.edit(epic, "side: both", "side: product")
+        self.ok("validate")
+
+    def test_export_to_stdout_reads_only_and_runs_no_git(self):
+        self.shuffled()
+        before = sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*"))
+        out = io.StringIO()
+        with mock.patch.object(board.Board, "git", side_effect=AssertionError("git was run")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(board.main(["--root", str(self.root), "export", "--out", "-"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["queue"][0], "AP-15")
+        self.assertEqual(sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*")), before)
+        self.assertFalse((self.root / "dist").exists())
 
 
 if __name__ == "__main__":

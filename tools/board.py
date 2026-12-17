@@ -17,6 +17,9 @@ TYPES = ["Story", "Task", "Bug"]
 PRIORITIES = ["P1", "P2", "P3", "P4"]
 FIELDS = ["key", "title", "type", "status", "priority", "epic", "ui", "estimate", "blocked_by", "source",
           "created", "updated"]
+# The order in which the next ticket is taken (docs/workflow.md, "Choosing the next ticket"), then rank.
+QUEUE_COLUMNS = ["in-review", "in-progress", "todo", "backlog"]
+SIDES = ["product", "support"]
 FILE_NAME = re.compile(r"(\d{3})-(AP-\d+)\.md")
 # Files that may change after a review and a test: they record the work, they are not the work.
 RECORDS = re.compile(r"STATUS\.md|CHANGELOG\.md|(board|runs|admin|docs/decisions)/.+\.(md|txt|log|png|jpg)")
@@ -148,6 +151,11 @@ class Board:
             elif not any(other.file_key == ref for other in self.tickets("done")):
                 blockers.append(ref)
         return blockers
+
+    def queue(self):
+        """The keys of the open tickets in the order the next one is taken: by column, then by rank."""
+        return [ticket.file_key for column in QUEUE_COLUMNS for ticket in sorted(self.tickets(column),
+                                                                                   key=lambda ticket: ticket.rank)]
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True)
@@ -333,6 +341,10 @@ class Board:
                 except Refused as error:
                     found.append(f"{column}/{error}")
         epics = [item.get("key") for item in self.epics()]
+        for epic in self.epics():
+            if epic.get("side") not in SIDES:
+                found.append(f"epics/{epic.path.name}: side is {epic.get('side') or 'empty'}, "
+                             f"not one of {', '.join(SIDES)}")
         keys, ranks = {}, {}
         for ticket in tickets:
             where = f"{ticket.column}/{ticket.path.name}"
@@ -366,22 +378,32 @@ class Board:
             found.append(f"README.md: the next free key must be above AP-{highest}")
         return found
 
-    def export(self, out):
+    def export_data(self):
+        """The board as one JSON-ready dictionary. Reads files only: no git, no write."""
         problems = self.problems()
         if problems:
             raise Refused(f"the board is not valid ({len(problems)} problems); run validate")
+        epics = [{**epic.fields, "description": epic.body.strip()} for epic in self.epics()]
+        sides = {epic["key"]: epic.get("side", "") for epic in epics}
         tickets = []
         for ticket in self.tickets():
             parts = sections(ticket.body)
             items = [{"done": done, "text": text} for done, text in dod_items(ticket.body)]
+            key = ticket.file_key
             tickets.append({**{name: ticket.get(name) for name in FIELDS}, "rank": ticket.rank,
+                            "side": sides.get(ticket.get("epic"), ""),
+                            "open_blockers": self.open_blockers(ticket),
+                            "file": f"board/{ticket.column}/{ticket.path.name}",
+                            "kitchen": f"runs/{key}" if (self.root / "runs" / key).is_dir() else "",
                             "definition_of_done": items, "problem": parts.get("Problem", ""),
                             "related": parts.get("Related", ""), "comments": parts.get("Comments", "")})
-        epics = [{**epic.fields, "description": epic.body.strip()} for epic in self.epics()]
+        return {"columns": COLUMNS, "queue": self.queue(), "epics": epics, "tickets": tickets}
+
+    def export(self, out):
+        data = self.export_data()
         out.parent.mkdir(parents=True, exist_ok=True)
-        data = {"columns": COLUMNS, "epics": epics, "tickets": tickets}
         out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return f"exported {len(tickets)} tickets and {len(epics)} epics to {out}"
+        return f"exported {len(data['tickets'])} tickets and {len(data['epics'])} epics to {out}"
 
 
 def main(argv=None):
@@ -409,7 +431,7 @@ def main(argv=None):
     ready.add_argument("key")
     commands.add_parser("validate", help="report every inconsistency on the board")
     export = commands.add_parser("export", help="write the board as one JSON file")
-    export.add_argument("--out", type=Path, help="default: dist/board.json")
+    export.add_argument("--out", type=Path, help="default: dist/board.json; - prints it and writes nothing")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -434,7 +456,10 @@ def main(argv=None):
                 return 1
             print(f"board is valid: {len(board.tickets())} tickets")
         elif args.command == "export":
-            print(board.export(args.out or args.root / "dist" / "board.json"))
+            if str(args.out) == "-":
+                print(json.dumps(board.export_data(), ensure_ascii=False, indent=2))
+            else:
+                print(board.export(args.out or args.root / "dist" / "board.json"))
         else:
             parser.error("a command is needed")
     except (Refused, OSError) as error:
