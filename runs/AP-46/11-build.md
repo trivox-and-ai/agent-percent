@@ -5,7 +5,7 @@ role: developer
 result: done
 commit:
 model: opus
-tokens_out: total 0
+tokens_out: total 75000
 started: 2026-12-17
 ended: 2026-12-17
 ---
@@ -28,9 +28,10 @@ ruling 1(d)).
 
 **One method changed: F1.** The plan's `journalctl … | grep Consumed` finds 0 lines for the monitor. systemd writes its
 "Consumed … CPU time" line at info level only for runs over its mention-worthy thresholds (about 1 s of CPU), and a
-monitor run uses about 0.25 s. A sum of 0 lines would be a false pass, so F1 is measured from systemd's own per-run
+monitor run uses about 0.3 s. A sum of 0 lines would be a false pass, so F1 is measured from systemd's own per-run
 accounting instead (`CPUUsageNSec`, step 6). As a result, condition 11's "recomputed from the journal itself" cannot be
-met as worded.
+met as worded. **F1's figure: 60 runs, 18.086 s of CPU from 15:00 to 16:00 UTC, which is 0.502 % of one core** (budget
+1 %).
 
 No stop condition fired. No rollback was needed. No Bug was filed.
 
@@ -129,7 +130,38 @@ then was the file read, off air (no stream exists). Found: **no host name** (the
 
 ## Step 6. F1: the monitor's hour (light)
 
-Pending: 15:00 to 16:00 UTC.
+The hour: **15:00:00 to 16:00:00 UTC**, the first whole hour after the install at 14:17:42.
+
+**Why the plan's extraction was not used.** `journalctl --user -u agent-percent-monitor.service -o cat --since
+"2026-12-17 15:00:00" --until "2026-12-17 16:00:00" --utc | grep -c Consumed` gives **0**, while the same window has 60
+`Finished` lines. systemd logs a unit's "Consumed … CPU time" at info level only when the run passes its mention-worthy
+thresholds (about 1 s of CPU). No monitor run came near that (the largest was 0.834 s). Summed, the plan's method would
+say 0 s, which is a false pass. The deploy's run (above the threshold) does have its line, which shows the logging itself
+works.
+
+**Method used.** systemd keeps each oneshot run's CPU time in the unit's `CPUUsageNSec` property until the next start. A
+detached loop of the builder's read it every 15 s with `systemctl --user show agent-percent-monitor.service -p
+ActiveState -p ExecMainStartTimestamp -p CPUUsageNSec --timestamp=utc`, kept only samples taken while the unit was
+`inactive` (a run that had ended), and wrote `start cpu_ns`. One row per distinct start is kept (the last sample wins).
+The sum of the CPU seconds is divided by 3600 s and multiplied by 100, which is the % of one core. Pass: at most 1 % (36 s).
+The loop is not part of the monitor and does not count in its cgroup. It ran from 14:27:36 to 16:01:30 and ended by itself.
+
+**Result** (`runs/AP-46/f1-monitor.txt`, 60 rows, scanned `0 0 0`, all private-value counts 0):
+
+| Figure | Value |
+|---|---|
+| Runs in the hour | 60 (60 distinct minutes; the journal's `Finished` lines in the same window: 60; failures: 0) |
+| CPU of the monitor | **18.086 s** |
+| Largest single run | 0.834 s |
+| Average | **0.502 % of one core**, about half the 1 % budget |
+| Seen to fail | the same sum over a copy with one added run of 40 s: 58.086 s, **1.613 %**, which fails |
+| No model call | `infra/monitor/monitor.py`: 0 matches for `anthropic`, `openai`, `claude`, `messages.create` or `api.anthropic`; its imports are the standard library and its only outbound request is the optional push (`http.client`). The matches in `seen_to_fail.py` and `test_monitor.py` are the checks that forbid a model client |
+
+**Condition 11 is not met as worded.** It asks the tester to recompute F1 "from the journal itself". The journal holds
+the number of runs but not their CPU times, so it cannot give the figure. The tester can recompute it by the same method
+over an hour of its own (read-only: `systemctl --user show`), and can check that run count against the journal's
+`Finished` lines. The decider should rule on this method change. The `CPUUsageNSec` of an ended run comes from systemd's
+own cgroup accounting, the same source as the "Consumed" line, which is just not logged below the threshold.
 
 ## Evidence committed (each scanned `0 0 0` and given the step-4 counts)
 
@@ -140,6 +172,7 @@ Pending: 15:00 to 16:00 UTC.
 | `first-deploy.jsonl` | the first line of `deploys.jsonl` | 3 token-like, all on line 1: the 40-hex commits `before`, `target`, `after` |
 | `first-deploy-probe.log` | the deploy's probe log, copied before the next deploy | all 0 |
 | `poll.log` | the 1 s poll, step 0.10 to 2 min after step 3 | all 0 |
+| `f1-monitor.txt` | F1: one row per monitor run, 15:00 to 16:00 UTC, `start cpu_ns` | all 0 |
 
 Kept in the private folder only: `step2.out`, `show-log.txt`, the show unit's journal extracts, `/version`, `/deploys`,
 the page and story fetches, step 5's outputs and the deploy samples.
@@ -156,7 +189,9 @@ The coordinator runs `rm -r ~/.local/state/agent-percent-AP-46` at the close and
 - F5: the awk of the plan over 14:20:02 to 14:23:30 gives 0; the updating seconds agree with the probe log and the
   record's `updating_seconds: 4`; no `000` in the window.
 - F3: `/deploys` itself, and `downtime` recomputed on `first-deploy-probe.log`.
-- F1: see step 6, by the per-run method; the journal method finds 0 lines (seen).
+- F1: recompute the sum of `runs/AP-46/f1-monitor.txt` (18.086 s, 0.502 %), and see it fail with an added 40 s row.
+  Check that the 60 rows agree with the journal's 60 `Finished` lines in the hour. Repeat the `CPUUsageNSec` sampling
+  read-only over an hour of its own. The journal's "Consumed" lines cannot be used: 0 in the hour (seen).
 - F2: `is-enabled`, `list-timers`, `Linger=yes`, `Persistent=true` in both timers.
 - F9: `show-log 200` into a private file of its own, with the same counts.
 
