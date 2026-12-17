@@ -12,11 +12,30 @@ last_updated: 2026-12-17
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
 (`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
 
-**Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43,
-deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). AP-24 is done: the server takes a merged change from `main` by itself (`infra/prod-server/deploy`, a timer every five
-minutes, health check and rollback) and installs the monitor; it is not yet installed on the live show, which is AP-46.
-AP-28 is done: the Agentic Lab lists the open tickets from the page server's `/board`, which asks the board tool on
-its own checkout at most every 20 s (live once AP-46 installs the deploy). AP-45 is done: the four deploy checks of AP-43 no longer hang, leak a name or crash on odd files. Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`): every merge into `main` goes live by itself through AP-24's deploy, with no release candidates; once AP-46 has installed it on the live show, every merge reaches the page within about ten minutes. AP-21 is done (the page's header and navigation, live with AP-46). Next, in order, after the maintainer's feedback of 2026-12-17 that the CV and the Agentic Lab are the showstoppers: AP-53 done (the deploy's snapshot names what it could not copy; live with the first deploy after AP-46); AP-57, the disk kept above what a lab build needs (light, filed by AP-46's decider: one merge that changes the lab would otherwise hold every later merge at 4217 MB free against 4368 MB needed); AP-55 (an obvious bug filed by AP-52's decider: since the red key every attempt scores 99999, so none can be better; its heavy part is minutes in a throwaway container; blocked by AP-57 so that it cannot merge into a held deploy); then the first live deploy (AP-46), the next heavy build, because nothing merged since 12aa399 is live (its plan is approved; its close waits for the maintainer's answer on F4's one-time outage, `admin/requests/2026-12-17-ap46-f4-cutover-outage.md`, and its observation items over the following days moved to AP-56, which also waits for a server restart, `admin/requests/2026-12-17-server-restart.md`); then the CV screen (AP-33, whose screenshots take the heavy slot after AP-46 and before AP-25) and the real CV in the server's private folder (AP-54, light, after AP-33 and AP-46); then the development system's state that the Lab reads (AP-25), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after AP-55's merge), with the support tickets AP-47 and AP-23 taking their turns where support falls behind. Beside them as light work: AP-57, AP-55's stages up to the plan, the stages up to the plan of AP-19 and then AP-32, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's backlog list, AP-21's header and the CV placeholder once AP-46 is done, the CV screen once AP-33 merges, the maintainer's real CV once AP-54 is done, the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
+**Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43). The
+monitor writes the files other programs read whole (AP-48, done). AP-24 built the deploy (`infra/prod-server/deploy`, a
+timer every five minutes, health check and rollback), and AP-46 has installed it on the live show: its timer's first
+deploy took `main` to the live page, so releases are rolling now (`docs/decisions/2026-12-17-rolling-release.md`) and
+every merge into `main` reaches the page within about ten minutes. AP-46's build finishes its measurement and goes to
+its checks; its close waits for the maintainer's answer on F4's one-time outage
+(`admin/requests/2026-12-17-ap46-f4-cutover-outage.md`), and its observation items over the following days are AP-56,
+which also waits for a server restart (`admin/requests/2026-12-17-server-restart.md`). AP-53 is done: the deploy's
+snapshot names what it could not copy. AP-28 (the Lab's backlog list), AP-45 and AP-21 (the page's header) are done and
+live. Order, after the maintainer's feedback of 2026-12-17 that the CV and the Agentic Lab are the showstoppers: the CV
+screen (AP-33, in its retro, merges next), then the real CV in the server's private folder (AP-54, light, no longer
+waiting for AP-46's close); AP-57, the disk kept above what a lab build needs (light, building; it now also carries the
+maintainer's rule that a disk hold ends at its room level, `docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`,
+and clean-up only of what is provably this project's); AP-55 (an obvious bug: since the red key every attempt scores
+99999, so none can be better; blocked by AP-57, whose build found that the project alone cannot free the margin, see the
+disk item below); AP-58 (an obvious bug: the deploy's results check cannot see a change to the 10.7 MB `story.jsonl`,
+light, built after AP-57's merge because both change the deploy); then the heavy slot's next build, the development
+system's state that the Lab reads (AP-25), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
+the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
+AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
+turns where support falls behind. Beside them as light work: AP-55's and AP-58's stages up to the plan, the stages up to
+the plan of AP-19 and then AP-32, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's
+backlog list, AP-21's header and the CV placeholder now, the CV screen once AP-33 merges, the maintainer's real CV once
+AP-54 is done, the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
 `deploy` takes about 9 of its 12 minutes; AP-12 owns that. One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
 before both; the pm re-applies these rules at every pick. The order is
@@ -27,7 +46,7 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 ## Open items
 
 - [ ] Stack and hosting of the two spaces (AP-4, ADR-002). The first server is in use, shared with another project
-      until it moves out; set it up by script (AP-23); the deploy from `main` is built (AP-24) and goes live with AP-46.
+      until it moves out; set it up by script (AP-23); the deploy from `main` (AP-24) is live since AP-46.
 - [ ] API account, key and monthly ceiling for autonomous running: the maintainer's action, after AP-10 has a
       cost estimate from measured stages.
 - [ ] An account on a streaming platform: the maintainer's action, after AP-1 and AP-4. Videos are hosted on the
@@ -58,11 +77,11 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] Ideas from published guides, demo files and videos of runs (AP-39): priority to be estimated by AP-29 and AP-30;
       the terms of each source kind are read before use, and a doubt goes to the maintainer as a request.
 - [ ] The shared server's disk was 86 % used on 2026-12-15, up from 78 % the same morning, and 87 % (4.7 GB free) on
-      2026-12-16: the resource monitor (AP-40, `docs/monitoring.md`) is built in `infra/monitor/` and not installed
-      yet. Its alarms show at the start of every session, in request texts that a session files into
+      2026-12-16: the resource monitor (AP-40, `docs/monitoring.md`) is built in `infra/monitor/` and
+      installed on the live show by AP-46. Its alarms show at the start of every session, in request texts that a session files into
       `admin/requests/`, and through ntfy once the maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the film writer's hold and the
-      show's build check are in; AP-24's deploy (built, `infra/prod-server/deploy`) installs it and holds its own builds, AP-46 measures its cost on the
-      live show; the page line is AP-25's and AP-32's. On 2026-12-17 it had 4217 MB free, below the 4368 MB a deploy needs to build the lab; AP-57 frees and keeps that room before any lab-changing merge.
+      show's build check are in; AP-24's deploy (`infra/prod-server/deploy`, installed by AP-46) holds its own builds, AP-46 measures the monitor's cost on the
+      live show; the page line is AP-25's and AP-32's. On 2026-12-17 it had 4427 MB free (decimal MB; the earlier "4217" was MiB), against the 4565 MB that a lab build needs under AP-57's stricter rule and 5565 MB with its margin. The project alone cannot free that: the build cache carries no label and cannot be told apart from the other project's on the same daemon, and the maintainer's direction of 2026-12-17 keeps every clean-up to what is provably this project's. `admin/requests/2026-12-17-disk-room-for-lab-builds.md` (filed by AP-57's build, on its branch) asks the maintainer; once AP-57's rule is live and until the request is answered, a merge that changes the lab is held by the deploy, so AP-55 waits. A hold of the monitor is to end at AP-57's room level, never while critical (the maintainer, `docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`; built in AP-57).
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.
