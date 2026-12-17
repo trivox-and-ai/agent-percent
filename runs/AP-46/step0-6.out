@@ -1,0 +1,2 @@
+/usr/bin/docker
+[name=seccomp,profile=builtin name=rootless name=cgroupns]
