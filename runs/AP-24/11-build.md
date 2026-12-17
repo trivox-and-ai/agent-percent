@@ -868,8 +868,43 @@ made both board edits, with a dated comment on each ticket, in commit 81b4198.
 
 ### Condition 3: a `set_aside` that does nothing, against the whole suite
 
-COND3
+The round-3 tester made `set_aside` a no-op and ran the `TheDeploy` tests, which still passed (`20-test.md`, row 8).
+Its own cases caught it. `seen_to_fail_deploy.py` already holds "round 3: nothing set aside", but that mutation aims
+at the `Shapes` tests, which the tester did not run. As condition 3 asks, both forms were run against the whole of
+`test_deploy.py`, each in a fresh copy of the tree at 2c014a2 (whose code is the same as b7942b8's):
+
+- the existing mutation, which keeps the regular-file check and drops the move aside;
+- the tester's form, where the whole body of `set_aside` becomes `return False`.
+
+The script that ran them (kept outside the repository) uses `seen_to_fail_deploy.py`'s own copy and mutation strings,
+and runs `python3 -m unittest -v test_deploy` in the copy:
+
+```
+## round 3: nothing set aside
+Ran 92 tests in 362.204s / FAILED (failures=3)
+Ran 92 tests in 362.204s
+exit 1; failing tests: 3
+  test_a_state_file_of_another_shape_neither_stops_nor_hangs_the_deploy (Shapes)
+  test_an_installed_unit_or_settings_file_of_another_shape_is_set_aside_and_written_again (Shapes)
+  test_files_of_the_show_of_another_shape_are_read_as_nothing_and_never_waited_on (Shapes)
+
+## the tester's form: the whole body of set_aside replaced by `return False`
+Ran 92 tests in 350.417s / FAILED (failures=3)
+Ran 92 tests in 350.417s
+exit 1; failing tests: 3
+  test_a_state_file_of_another_shape_neither_stops_nor_hangs_the_deploy (Shapes)
+  test_an_installed_unit_or_settings_file_of_another_shape_is_set_aside_and_written_again (Shapes)
+  test_files_of_the_show_of_another_shape_are_read_as_nothing_and_never_waited_on (Shapes)
+```
+
+**Both forms are caught**, each by all three `Shapes` tests, and by no other class. `TheDeploy` passing under them
+matches the tester's finding: those tests never put a file of another shape in the deploy's way, and the `Shapes`
+class is where that is tested. The tester's form needs no new test and no new mutation, so none was added. The existing
+mutation stays as it is.
 
 ### Condition 4
 
-COND4
+No change to `deploy`, the units, `updating.py`, `serve.py`, the show or any test in this round. Condition 3 needed
+no test change, so the full suite and the mutation run of round 3 (on 0536ac6 and b7942b8: 92 tests OK, 129 mutations
+with all caught after b7942b8's test fix) still hold for this code. Round 4's commits change only this record. The board
+edits are in 81b4198, made by the `pm`.
