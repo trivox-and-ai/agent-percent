@@ -46,8 +46,9 @@ included, reaches `main` through its own pull request first; never merge such a 
    again. No check starts on a commit CI has not passed.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
-   describe the change to any of them. Tell the tester whether the heavy slot is free
-   (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). When an item can be proven only by a running service,
+   describe the change to any of them. Tell each of the three whether it holds the heavy slot
+   (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Give it to one at a time: the tester first. A reviewer
+   that needs a heavy run gets the slot after the test record is in. When an item can be proven only by a running service,
    and the slot is free, tell the tester it may run one test show of its own (`LAB_NAME=agent-percent-lab-<suffix>` and
    a port of its own), never the live one.
    When an item is proven by files the tester puts in `runs/<KEY>/` (screenshots, recordings), the tester runs alone
