@@ -1,11 +1,11 @@
 ---
 title: A disk hold of the monitor cannot end by itself on today's disk
-status: open
+status: answered
 kind: loosening a guard
 raised_by: the decider of AP-57's plan (`runs/AP-57/03-plan-decision.md`, ruling 5)
 blocks: nothing now; nothing is held
 created: 2026-12-17
-answered:
+answered: 2026-12-17
 ---
 
 ## What is needed
@@ -21,3 +21,10 @@ through the rolling release, until a person acts. Ending a hold sooner loosens a
 to bring the disk below 85 % (about 1.6 GB more); (c) the disk is enlarged (money); (d) keep it as it is and act by
 hand if it happens. Recommended: (a), with (b) when possible. Nothing is held now. (`runs/AP-57/03-plan-decision.md`,
 ruling 5)
+
+## Answer
+
+The maintainer, admin session 2026-12-17 (`admin/sessions/2026-12-17-disk-hold-end.md`): "Approve option (a) for the
+disk hold request". A hold of the monitor ends when the free space is back above the room a lab build needs plus its
+margin (AP-57's level), which is still above critical. Recorded in `docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`;
+the `pm` puts it on the board.

@@ -47,6 +47,10 @@ which names the lab from the show's settings.
 The unit reads its settings from `~/show.env`, which is not in the repository. Neither the script nor these steps
 print it; never `cat` it on the server, the screen may be on air.
 
+One optional setting there is for the CV screen (AP-33): `AGENT_PERCENT_CV`, the absolute path of a folder outside every
+clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It has no default; without it
+the screen shows its placeholder. Its value is never written in this repository, in a record or on a screen.
+
 ## The deploy: `deploy` (AP-24)
 
 A merged change reaches the show by itself. The user timer `agent-percent-deploy.timer` looks at the public repository
@@ -69,7 +73,7 @@ function, `build_need` in `infra/monitor/monitor.py`, read from `infra/monitor/t
 worked out is a hold with its own words). When the room is short, once per deploy and while holding the lock, call
 `monitor.py make-room --locked` (the monitor removes the project's own dangling images) and ask again; then build the lab's image with the labels `agent-percent.project=1`
 and `agent-percent.lab-tree=<tree>` and `--pull=false` while the old show runs, the old image kept as `:previous`;
-copy the results for `results-check`; write `results/updating`; wait for an idea under way, up to `IDEA_LIMIT` (10 min),
+copy the results for `results-check` (every entry is copied, skipped as `results-check` skips it, or named as not copied; a file is opened without following a link or waiting, large ones are linked only after they open); write `results/updating`; wait for an idea under way, up to `IDEA_LIMIT` (10 min),
 after which the stop ends it and the agent keeps it as "Cut off by an update."; install the units of the target and
 `daemon-reload` when one changed; switch the clone; restart through units only (*show*: stop the page, start the
 stand-in, restart the show, start the page; *page*: start the stand-in, restart the page; *nothing*: none); check the four
@@ -108,7 +112,11 @@ before. While `results/updating` is there, the monitor restarts nothing.
 served at `/deploys`: start and end in UTC, the commits before, targeted and after, the ticket key (`AP-<n>` from the
 merge subject only), the group, what was restarted, seconds of the stand-in, the idea (none, ended, cut), each health
 part, the rollback, the verdicts of `public-check`, `downtime` (from the deploy's own probe log of one sample a second,
-the stand-in counted as 503) and `results-check`, the image's size and the free space. Nothing else: no host name,
+the stand-in counted as 503) and `results-check`, the image's size and the free space. What the snapshot of the results
+could not copy is named in `checks.not_copied` (at most 20 paths under the results folder, `\xNN` for odd bytes, each cut at
+200 characters) with its count in `checks.not_copied_count`; a comparison of less than the results is `not-run`, never `ok`
+(`failed` still wins when a loss is found in what was copied). Both are `null` when no snapshot was taken, and after a
+rollback they stay with `results_check` `null`. Nothing else: no host name,
 address, login, path or text from outside. A poll that finds nothing new writes only the time of the last poll. The
 record waits for the foreman's login (`admin/requests/2026-12-14-foreman-github-login.md`) to be written into `runs/`;
 the server pushes nothing until then.
@@ -178,7 +186,7 @@ or `services/runner/` is not a command. A command written any other way (in an i
 |---|---|
 | `infra/prod-server/public-check` | the HTTP code the page answers with under its public name (the first of the list, never printed, not even by an error); `name not set`, exit 2, when there is none |
 | `infra/prod-server/downtime <log>` | seconds the page was down, from the watcher's log: any code but `200` is down, every outage counts from its first failed sample to the next good one, a log across midnight is right; a step back of the clock of up to 12 hours (summer time ending, an NTP step) counts as no time and is noted as `clock stepped back N times`, a longer one is midnight; a log that ends down exits 1 with `still down`; a time that is not one (`99:99:99`), an odd byte, or a log that is not a regular file is refused, exit 2, without quoting it |
-| `infra/prod-server/results-check <old> <new>` | `ok` and counts, or `FAILED` and names of files: every old file is in the new folder unchanged, each `.jsonl` is the start of the new one, the best attempt at the start (`best.json` of the old folder) is an event of the whole `story.jsonl` (the page's `/story?after=0` shows only the last 400 events, so a check on the page would give another answer an hour later), and the new folder's `best.json`, which the running show may move on, is one too; an entry that cannot be read is `FAILED unreadable`, and a link, a pipe or a socket in the old folder `FAILED not a regular file`, never followed |
+| `infra/prod-server/results-check <old> <new>` | `ok` and counts, or `FAILED` and names of files: every old file is in the new folder unchanged, each `.jsonl` is the start of the new one, the best attempt at the start (`best.json` of the old folder) is an event of the whole `story.jsonl` (the page's `/story?after=0` shows only the last 400 events, so a check on the page would give another answer an hour later), and the new folder's `best.json`, which the running show may move on, is one too; an entry that cannot be read is `FAILED unreadable`, and a link, a pipe or a socket in the old folder `FAILED not a regular file`, never followed; the deploy's old folder is a snapshot that names what it could not copy (`checks.not_copied`) |
 | `infra/prod-server/show-log [lines]` | the service's state and the last lines of its journal, without the lines that hold any public name in any letter case, with `host` for the machine's name and `~` for the home folder; `name not set`, exit 2 and nothing shown when there is no name |
 | `infra/prod-server/public-name` | not run by a person: it prints the public names for the two scripts above, which read the settings (`~/show.env`, or `SHOW_ENV`) through it alone; a name that is not a host name, or a settings file that is not a regular file, counts as no name |
 

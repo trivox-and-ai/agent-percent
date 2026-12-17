@@ -18,10 +18,11 @@ from pathlib import Path
 
 PIDFILE = Path(__file__).resolve().parents[2] / "runner" / "results" / "page.pid"
 UNKNOWN = "unknown.example.org"
-KNOWN_PATHS = ("/", "/level", "/story", "/lab", "/cv", "/board")
+KNOWN_PATHS = ("/", "/level", "/story", "/lab", "/cv", "/board", "/cv/text")
 OTHER_PATHS = ("/agent.log", "/../agent.log", "/%2e%2e/serve.py", "/ideas.jsonl", "/serve.py", "/check.py",
                "/lab/", "/cv/", "/LAB", "/labs", "/cv.html", "/index.html", "/lab%2f..%2fserve.py",
-               "/board/", "/BOARD", "/board.json", "/dist/board.json")
+               "/board/", "/BOARD", "/board.json", "/dist/board.json", "/cv/text/", "/CV/text", "/cv/email",
+               "/cv/cv.json", "/cv/email.txt", "/cv/../cv/text", "/cv/cv.py")
 
 
 def listening(pid):

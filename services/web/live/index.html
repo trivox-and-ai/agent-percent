@@ -81,6 +81,15 @@
   #board .b-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   #board h3 { font-size: 16px; margin: 12px 0 4px; }
   #board .b-done { padding-left: 1.2em; list-style: none; }
+  #cv .cv-line, #cv .cv-meta { color: var(--quiet); }
+  #cv .cv-line { font-size: 18px; margin-bottom: 14px; }
+  #cv h3 { font-size: 17px; margin: 18px 0 6px; color: var(--thought); }
+  #cv p, #cv li { overflow-wrap: anywhere; }
+  #cv ul { padding-left: 1.2em; margin: 0 0 10px; }
+  #cv article { border-top: 1px solid var(--line); padding: 8px 0 4px; }
+  #cv .cv-meta { font-size: 14px; margin-bottom: 4px; }
+  #cv .cv-what { font-weight: 600; margin-bottom: 2px; }
+  #cv .cv-mail { display: block; max-width: 100%; height: auto; image-rendering: pixelated; }
   @media (max-width: 1360px) { h1, header .numbers { position: static; justify-self: center; } header .numbers { order: 1; }
                                #statement ul { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } canvas { height: 52vw; } ol.past { max-height: none; } }
@@ -149,11 +158,15 @@
   </div>
 </section>
 
-<section data-screen="cv">
-  <h2>The CV is being built</h2>
-  <p>This screen will hold the maintainer's digital CV. It is being built, so for now there are only two public links.</p>
-  <p><a href="https://github.com/trivox-and-ai">GitHub</a> &nbsp; <a href="https://www.linkedin.com/in/alex-tikh/">LinkedIn</a></p>
-  <div id="cv-body"></div>
+<section data-screen="cv" id="cv">
+  <h2 id="cv-title">CV</h2>
+  <div id="cv-body">
+    <p id="cv-wait">The CV is being prepared.</p>
+    <p id="cv-lab" hidden>This site is part of it: the <a href="/lab">Agentic Lab</a> shows the agents building it, ticket by ticket.</p>
+  </div>
+  <h3 id="cv-contact" hidden>Contact</h3>
+  <p id="cv-links"><a href="https://github.com/trivox-and-ai">GitHub</a> &nbsp; <a href="https://www.linkedin.com/in/alex-tikh/">LinkedIn</a></p>
+  <div id="cv-email"></div>
 </section>
 
 <footer>A script plays the game, thought up by an AI agent. Game: Freedoom, copyright 2001-2024 Contributors to the Freedoom
@@ -279,6 +292,80 @@ function startLab() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden && labShown()) labRead(); });
   const loop = () => setTimeout(() => { if (!document.hidden && labShown()) labRead(); loop(); }, LAB_POLL);
   labRead(); loop();
+}
+</script>
+
+<script>
+"use strict";
+// The CV screen (AP-33). Its one entry is startCv(), called from show() the first time the CV screen is shown. It reads
+// /cv/text once (the CV changes when its file is edited; a reload shows it) and sets every string as text, never as
+// markup. The markup holds no CV content: without the script, or when anything is wrong, the screen keeps its placeholder.
+const cvId = id => document.getElementById(id);
+const cvText = value => (typeof value === "string" ? value : "");
+const cvList = value => (Array.isArray(value) ? value : []);
+const cv = { started: false };
+function cvMake(tag, text, className) {
+  const part = document.createElement(tag);
+  if (text !== undefined) part.textContent = text;
+  if (className) part.className = className;
+  return part;
+}
+function cvLines(into, block) {
+  cvList(block.paragraphs).forEach(line => into.append(cvMake("p", cvText(line))));
+  const points = cvList(block.points);
+  if (points.length) { const list = cvMake("ul"); points.forEach(point => list.append(cvMake("li", cvText(point)))); into.append(list); }
+}
+function cvEntry(item) {
+  const article = cvMake("article");
+  article.append(cvMake("p", cvText(item.what), "cv-what"));
+  const meta = [cvText(item.where), cvText(item.when)].filter(Boolean).join(" \u00b7 ");
+  if (meta) article.append(cvMake("p", meta, "cv-meta"));
+  cvLines(article, item);
+  return article;
+}
+function cvEmail(has) {
+  const box = cvId("cv-email");
+  const missing = () => box.replaceChildren(cvMake("p", "Email address not available just now", "cv-meta"));
+  if (!has) { missing(); return; }
+  const picture = cvMake("img", undefined, "cv-mail");
+  picture.alt = "email address, shown as an image";
+  picture.addEventListener("error", missing);
+  picture.addEventListener("load", () => { picture.style.width = (picture.naturalWidth / 2) + "px"; });
+  picture.src = "/cv/email.png";
+  box.replaceChildren(picture);
+}
+function cvRender(answer) {
+  const found = answer && answer.state === "ready" && answer.cv && typeof answer.cv === "object" ? answer.cv : null;
+  if (!found) { cvId("cv-wait").textContent = "The CV is being prepared."; return; }
+  const body = [cvMake("p", cvText(found.headline), "cv-line")];
+  const approach = found.approach && typeof found.approach === "object" ? found.approach : null;
+  if (approach) { body.push(cvMake("h3", cvText(approach.title))); const box = cvMake("div"); cvLines(box, approach); body.push(...box.children); }
+  const lab = cvId("cv-lab");
+  lab.hidden = false;
+  body.push(lab);
+  cvList(found.summary).forEach(line => body.push(cvMake("p", cvText(line))));
+  cvList(found.sections).forEach(item => {
+    body.push(cvMake("h3", cvText(item.title)));
+    const box = cvMake("div");
+    cvLines(box, item);
+    cvList(item.entries).forEach(entry => box.append(cvEntry(entry)));
+    body.push(...box.children);
+  });
+  cvId("cv-title").textContent = cvText(found.name);
+  cvId("cv-body").replaceChildren(...body);
+  cvId("cv-contact").hidden = false;
+  cvEmail(answer.email === true);
+}
+async function startCv() {
+  if (cv.started) return;
+  cv.started = true;
+  cvId("cv-wait").textContent = "Reading the CV...";
+  let answer = null;
+  try {
+    const got = await fetch("/cv/text");
+    answer = got.ok ? await got.json() : null;
+  } catch (e) { answer = null; }
+  cvRender(answer);
 }
 </script>
 
@@ -479,6 +566,7 @@ function show(path) {
   document.title = TITLES[name];
   if (name === "live") startLive();
   if (name === "lab") startLab();
+  if (name === "cv") startCv();
 }
 // A click on a link of the nav changes the screen without a page load; without the script the same links are ordinary
 // addresses, and every screen can be opened directly.

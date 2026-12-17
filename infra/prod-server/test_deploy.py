@@ -7,6 +7,7 @@ with its limits made short. Nothing real is started, stopped, built or pruned. t
 that need the real manager and the real daemon, with test names only.
 """
 import contextlib
+import errno
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -1943,7 +1944,7 @@ class Records(unittest.TestCase):
     def test_the_snapshot_is_private_and_gone_on_every_way_out(self):
         world = World(self)
         world.lab_running()
-        (world.results / "best.json").write_text("{}")
+        (world.results / "score.json").write_text("{}")
         world.state.mkdir(mode=0o700)
         leftover = world.state / "snapshot"
         leftover.mkdir()
@@ -1965,6 +1966,319 @@ class Records(unittest.TestCase):
         self.assertEqual(seen, [0o700])
         self.assertFalse(leftover.exists(), "removed on the way out of a crash")
         self.assertEqual(world.head(), sh(REAL_GIT, "-C", str(world.checkout), "rev-parse", "HEAD").stdout.strip())
+
+
+class TheSnapshot(unittest.TestCase):
+    """AP-53: the snapshot accounts for every entry (copied, skipped as results-check skips, or named), and a comparison
+    of less than the results is never `ok`. Stubs only; the mode-000 cases fail as root and prove the mode bites."""
+
+    def unreadable(self, path):
+        if os.geteuid() == 0:
+            self.fail("run as root: chmod 000 does not stop a read, so these cases would test nothing")
+        mode = path.stat().st_mode
+        path.chmod(0)
+        self.addCleanup(path.chmod, mode)
+        with self.assertRaises(PermissionError):  # a filesystem that ignores modes fails here, not silently
+            os.listdir(path) if path.is_dir() else open(path, "rb").close()
+
+    def runner_deploy(self, world, **stubs):
+        world.lab_running()
+        world.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+        return world.deploy()
+
+    def last_checks(self, world):
+        return world.records()[-1]["checks"]
+
+    def snap(self, world, module=None):
+        module = module or world.load()
+        module.RESULTS = world.results
+        folder = world.root / "snap"
+        folder.mkdir(exist_ok=True)
+        return module, folder, module.snapshot(folder)
+
+    def held(self, folder):
+        return sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
+
+    def test_an_unreadable_results_file_is_named_and_the_check_is_not_ok(self):  # A
+        world = World(self)
+        (world.results / "score.json").write_text("{}")
+        (world.results / "films" / "1").mkdir(parents=True)
+        (world.results / "films" / "1" / "a.json").write_text("TOPSECRET-CONTENT")
+        self.unreadable(world.results / "films" / "1" / "a.json")
+        code, text = self.runner_deploy(world)
+        self.assertEqual(code, 0)
+        checks = self.last_checks(world)
+        self.assertEqual((checks["results_check"], checks["not_copied"], checks["not_copied_count"]),
+                         ("not-run", ["films/1/a.json"], 1))
+        shown = (world.state / "deploys.jsonl").read_text() + text
+        for private in (str(world.root), "TOPSECRET-CONTENT", "Permission"):
+            self.assertNotIn(private, shown)
+        scan(self, world.outputs())
+
+    def test_a_deploy_that_copied_everything_records_ok_and_an_empty_list(self):  # B
+        world = World(self)
+        (world.results / "score.json").write_text("{}")
+        self.assertEqual(self.runner_deploy(world)[0], 0)
+        checks = self.last_checks(world)
+        self.assertEqual((checks["results_check"], checks["not_copied"], checks["not_copied_count"]), ("ok", [], 0))
+
+    def test_the_snapshot_skips_what_results_check_skips_by_behaviour(self):  # C, D, condition 1
+        world = World(self)
+        module = world.load()
+        loader = importlib.machinery.SourceFileLoader("results_check_tool", str(world.checkout / "infra" / "prod-server" / "results-check"))
+        spec = importlib.util.spec_from_loader("results_check_tool", loader)
+        check = importlib.util.module_from_spec(spec)
+        loader.exec_module(check)
+        for constant in ("SKIPPED_TOP_FILES", "SKIPPED_TOP_FOLDERS", "SKIPPED_SUFFIXES"):
+            self.assertEqual(getattr(module, constant), getattr(check, constant), constant)
+        top = ["level.json", "live.jpg", "live.new", "watched", "beat.json", "in", "x.log", "x.pid", "other.txt", "log", "in.txt"]
+        names = top + [f"a/{n}" for n in top] + ["films/1/watched", "a/in/b", "x.log/inner.txt"]
+        seen = {}
+        for name in names:
+            for folder in (False, True):  # a file, a folder; a link is not a folder, so it answers as a file
+                path = module.PurePosixPath(name)
+                seen[name, folder] = module.skipped(path, folder)
+                self.assertEqual(seen[name, folder], check.skipped(path, folder), (name, folder))
+        self.assertTrue(seen["in", True] and not seen["in", False], "in: skipped as a folder only")
+        self.assertTrue(seen["watched", True] and seen["watched", False], "a top-level name: any type")
+        self.assertTrue(seen["x.log", False] and not seen["x.log", True], "a suffix: files only")
+        self.assertFalse(seen["a/watched", False] or seen["a/watched", True] or seen["a/in", False], "only the top is special")
+
+    def test_the_snapshot_copies_exactly_the_expected_set(self):  # C, D
+        world = World(self)
+        r = world.results
+        for name in ("level.json", "live.jpg", "live.new", "watched", "beat.json", "a.pid", "b.log", "keep.txt", "in"):
+            (r / name).write_text("x")
+        (r / "films" / "1").mkdir(parents=True)
+        (r / "films" / "1" / "watched").write_text("x")
+        (r / "a").mkdir()
+        (r / "a" / "level.json").write_text("x")
+        (r / "x.log").mkdir()
+        (r / "x.log" / "inner.txt").write_text("x")
+        os.symlink("keep.txt", r / "link.log")
+        os.mkfifo(r / "p.log")
+        os.symlink("keep.txt", r / "link.txt")
+        module, folder, missed = self.snap(world)
+        self.assertEqual(self.held(folder), sorted(["a/level.json", "films/1/watched", "in", "keep.txt", "story.jsonl",
+                                                    "x.log/inner.txt"]))
+        self.assertEqual([str(m) for m in missed], ["link.txt"], "a link not on the skip list is named, never followed")
+        other = World(self)
+        (other.results / "in").mkdir()
+        (other.results / "in" / "x").write_text("x")
+        os.symlink("in", other.results / "inlink")
+        os.symlink("in", other.results / "in2")
+        module, folder, missed = self.snap(other)
+        self.assertEqual(self.held(folder), ["story.jsonl"], "the folder in is skipped whole")
+        self.assertEqual([str(m) for m in missed], ["in2", "inlink"])
+
+    def test_a_top_level_link_named_in_is_named_like_results_check_does(self):  # cond. 1
+        world = World(self)
+        os.symlink("elsewhere", world.results / "in")
+        module, folder, missed = self.snap(world)
+        self.assertEqual([str(m) for m in missed], ["in"])
+
+    def test_an_unreadable_folder_is_named_as_the_folder(self):  # E
+        world = World(self)
+        (world.results / "films").mkdir()
+        (world.results / "films" / "a.json").write_text("x")
+        (world.results / "keep.json").write_text("x")
+        self.unreadable(world.results / "films")
+        module, folder, missed = self.snap(world)
+        self.assertEqual([str(m) for m in missed], ["films"])
+        self.assertEqual(self.held(folder), ["keep.json", "story.jsonl"])
+        self.assertEqual(self.runner_deploy(world)[0], 0)
+        self.assertEqual((self.last_checks(world)["results_check"], self.last_checks(world)["not_copied"]), ("not-run", ["films"]))
+
+    def test_a_link_a_pipe_and_a_dangling_link_are_named_and_never_opened(self):  # F
+        world = World(self)
+        outside = world.root / "outside"
+        outside.mkdir()
+        (outside / "secret.txt").write_text("OUTSIDE-CONTENT")
+        r = world.results
+        (r / "file.txt").write_text("x")
+        os.mkfifo(r / "fifo")
+        os.symlink("file.txt", r / "link")
+        os.symlink("nowhere", r / "dangling")
+        os.symlink(outside, r / "outside")
+        os.symlink("loop", r / "loop")
+        module = world.load()
+        module.RESULTS = r
+        folder = world.root / "snap"
+        folder.mkdir()
+        done = {}
+        pipe_is_open = []
+
+        def work():
+            done["listing"] = module.snapshot(folder)
+            done["direct"] = module.copy_entry(folder, module.PurePosixPath("fifo")), \
+                module.copy_entry(folder, module.PurePosixPath("link")), module.copy_entry(folder, module.PurePosixPath("loop"))
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        thread.join(15)  # its own deadline: a hang is an assertion, not a stuck suite
+        if thread.is_alive():
+            pipe_is_open.append(os.open(r / "fifo", os.O_RDWR))  # lets a blocked open end
+            self.addCleanup(os.close, pipe_is_open[0])
+            thread.join(5)
+            self.fail("the snapshot waited on a pipe")
+        self.assertEqual([str(m) for m in done["listing"]], ["dangling", "fifo", "link", "loop", "outside"])
+        self.assertEqual(done["direct"], (False, False, False), "the open itself refuses a pipe and a link")
+        self.assertEqual(self.held(folder), ["file.txt", "story.jsonl"])
+        self.assertNotIn("OUTSIDE-CONTENT", "".join(p.read_text() for p in folder.rglob("*") if p.is_file()))
+
+    def test_a_failed_copy_is_named_and_leaves_no_partial_file(self):  # G
+        world = World(self)
+        (world.results / "half.json").write_text("0123456789")
+        module = world.load()
+        fired = []
+
+        def half(source, target):
+            fired.append(target.name)
+            target.write_bytes(source.read(4))
+            raise OSError(errno.EIO, "disk")
+        module.copy_open = half
+        module, folder, missed = self.snap(world, module)
+        self.assertEqual([str(m) for m in missed], ["half.json", "story.jsonl"])
+        self.assertEqual(fired, ["half.json", "story.jsonl"], "the stub fired once per file")
+        self.assertEqual(self.held(folder), [], "no half-written target stays")
+
+    def test_an_entry_that_vanishes_during_the_copy_is_not_a_loss(self):  # H
+        world = World(self)
+        (world.results / "gone.txt").write_text("x")
+        (world.results / "score.json").write_text("{}")
+        world.lab_running()
+        world.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+        module = world.load()
+        fired = []
+        real = module.copy_open
+        snapshot_folder = world.state / "snapshot"
+
+        def vanishing(source, target):
+            if target.name != "gone.txt":
+                return real(source, target)
+            fired.append(target.name)
+            (world.results / "gone.txt").unlink()
+            raise FileNotFoundError(errno.ENOENT, "gone")
+        module.copy_open = vanishing
+        self.assertEqual(world.deploy()[0], 0)
+        checks = self.last_checks(world)
+        self.assertEqual(fired, ["gone.txt"])
+        self.assertEqual((checks["results_check"], checks["not_copied"]), ("ok", []))
+
+    def test_the_names_are_escaped_cut_capped_and_relative(self):  # I
+        world = World(self)
+        r = world.results
+        odd = os.fsencode(r) + b"/bad\xff\nname.txt"
+        long = r / ("l" * 250)
+        for path in (odd, long):
+            with open(path, "w") as out:
+                out.write("TOPSECRET-CONTENT")
+        self.unreadable(Path(os.fsdecode(odd)))
+        self.unreadable(long)
+        code, text = self.runner_deploy(world)
+        self.assertEqual(code, 0)
+        checks = self.last_checks(world)
+        self.assertEqual(checks["not_copied_count"], 2)
+        self.assertEqual(sorted(checks["not_copied"], key=len), ["bad\\xff\\x0aname.txt", "l" * 200])
+        shown = (world.state / "deploys.jsonl").read_text() + text
+        for private in (str(world.root), "TOPSECRET-CONTENT"):
+            self.assertNotIn(private, shown)
+        scan(self, world.outputs())
+        many = World(self)
+        (many.results / "u").mkdir()
+        for number in range(25):
+            (many.results / "u" / f"f{number:02d}").write_text("x")
+            self.unreadable(many.results / "u" / f"f{number:02d}")
+        self.runner_deploy(many)
+        checks = self.last_checks(many)
+        self.assertEqual((checks["not_copied_count"], len(checks["not_copied"]), checks["results_check"]), (25, 20, "not-run"))
+        self.assertEqual(checks["not_copied"][0], "u/f00")
+
+    def test_a_failed_comparison_wins_and_a_check_that_did_not_run_is_not_run(self):  # J
+        world = World(self)
+        (world.results / "changed.txt").write_text("same")
+        (world.results / "locked.txt").write_text("x")
+        self.unreadable(world.results / "locked.txt")
+        world.lab_running()
+        world.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+        module = world.load()
+        fired = []
+        real = module.snapshot
+
+        def change_after(folder):
+            fired.append("snapshot")
+            missed = real(folder)
+            (world.results / "changed.txt").write_text("different")
+            return missed
+        module.snapshot = change_after
+        self.assertEqual(world.deploy()[0], 0)
+        self.assertEqual(fired, ["snapshot"])
+        self.assertEqual((self.last_checks(world)["results_check"], self.last_checks(world)["not_copied"]), ("failed", ["locked.txt"]))
+        for code in (2, None, 7):
+            other = World(self)
+            other.lab_running()
+            other.commit("runner", {"services/runner/x.py": "x\n"}, push=True)
+            module = other.load()
+            real_tool = module.tool
+            asked = []
+
+            def tool(name, *args, env=None, code=code):
+                if name == "results-check":
+                    asked.append(code)
+                    return code, ""
+                return real_tool(name, *args, env=env)
+            module.tool = tool
+            self.assertEqual(other.deploy()[0], 0)
+            self.assertEqual(asked, [code], "the stub fired once")
+            self.assertEqual(self.last_checks(other)["results_check"], "not-run", code)
+
+    def test_the_checks_of_a_record_have_these_keys_and_a_deploy_without_a_snapshot_has_none(self):  # K
+        world = World(self)
+        world.lab_running()
+        self.assertEqual(self.runner_deploy(world)[0], 0)
+        self.assertEqual(sorted(self.last_checks(world)), ["downtime_seconds", "not_copied", "not_copied_count", "public_check",
+                                                           "results_check"])
+        world.commit("a note", {"docs/note.md": "b\n"}, push=True)
+        self.assertEqual(world.deploy()[0], 0)
+        checks = self.last_checks(world)
+        self.assertEqual((checks["results_check"], checks["not_copied"], checks["not_copied_count"]), (None, None, None))
+
+    def test_a_large_unreadable_file_is_named_and_not_linked(self):  # condition 2
+        world = World(self)
+        big = world.results / "big.bin"
+        with open(big, "wb") as out:
+            out.truncate(9 * 2 ** 20)
+        self.unreadable(big)
+        module, folder, missed = self.snap(world)
+        self.assertEqual([str(m) for m in missed], ["big.bin"])
+        self.assertFalse((folder / "big.bin").exists())
+        small = world.load(SNAPSHOT_COPY=10)
+        (world.results / "mid.bin").write_bytes(b"x" * 100)
+        self.unreadable(world.results / "mid.bin")
+        shutil.rmtree(world.root / "snap")
+        module, other, missed = self.snap(world, small)
+        self.assertEqual(sorted(str(m) for m in missed), ["big.bin", "mid.bin"], "small and large are named alike")
+
+    def test_a_readable_large_file_is_linked_and_still_compared(self):  # condition 2, B
+        world = World(self)
+        big = world.results / "big.bin"
+        with open(big, "wb") as out:
+            out.truncate(9 * 2 ** 20)
+        module, folder, missed = self.snap(world)
+        self.assertEqual(missed, [])
+        self.assertEqual((folder / "big.bin").stat().st_ino, big.stat().st_ino)
+
+    def test_a_rollback_keeps_what_the_snapshot_left_out_and_no_verdict(self):  # condition 7
+        world = World(self)
+        world.lab_running()
+        world.commit("Merge pull request #1 from trivox-and-ai/agent/AP-70-good", {"docs/a.md": "a\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 0)
+        (world.results / "locked.txt").write_text("x")
+        self.unreadable(world.results / "locked.txt")
+        world.commit("Merge pull request #2 from trivox-and-ai/agent/AP-71-bad", {"broken": "1\n", "services/runner/x.py": "x\n"}, push=True)
+        self.assertEqual(world.deploy("auto")[0], 1)
+        record = world.records()[-1]
+        self.assertEqual(record["result"], "rolled-back")
+        self.assertEqual((record["checks"]["results_check"], record["checks"]["not_copied"]), (None, ["locked.txt"]))
 
 
 class Cutover(unittest.TestCase):
