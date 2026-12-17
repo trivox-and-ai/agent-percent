@@ -41,6 +41,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       on its build.
 - [ ] Whether the usage guard lets a few read-only checks through while it pauses the line:
       `admin/requests/2026-12-16-read-only-checks-in-a-pause.md`, the maintainer's decision (it loosens a guard).
+- [ ] Whether a check the tester may not run goes to the decider before the next round, not only after the third:
+      `admin/requests/2026-12-17-unrunnable-check-to-the-decider.md`, the maintainer's decision (it loosens a gate).
 - [ ] The list of private values is empty, so names and streets are not checked:
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
