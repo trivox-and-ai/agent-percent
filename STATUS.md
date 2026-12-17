@@ -15,7 +15,7 @@ through the maintainer's VPN; the page is public there and linked from the READM
 **Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43,
 deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). AP-24 is done: the server takes a merged change from `main` by itself (`infra/prod-server/deploy`, a timer every five
 minutes, health check and rollback) and installs the monitor; it is not yet installed on the live show, which is AP-46.
-AP-28 is in build (part A done, part B after AP-24). The backlog in rank: the edges
+AP-28 is built in two parts and waits for its checks (the Lab lists the open tickets from the page server's `/board`, which asks the board tool on its own checkout at most every 20 s). The backlog in rank: the edges
 the deploy checks of AP-43 get wrong (AP-45, an obvious bug, next), the maintainer's fixes to the page (AP-21: navigation centred at the top and a first screen that says what the site is, notes of 2026-12-16; its stages up to the plan run as light work after AP-28's plan is decided, its build takes the next heavy slot), the development system's state on the page with the monitor's alarms (AP-25), the Agentic Lab
 lists the backlog (AP-28), the first live deploy (AP-46), then AP-47 and the server set up by script (AP-23). One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes

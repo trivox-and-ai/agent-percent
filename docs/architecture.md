@@ -2,7 +2,7 @@
 title: Agent% architecture outline
 status: draft
 owner: the architect
-last_updated: 2026-12-14
+last_updated: 2026-12-17
 ---
 
 # Architecture outline
@@ -48,6 +48,6 @@ A picture to argue with, not a decision. Decisions are ADRs; the stack is AP-4.
    the agents' real tool calls. The second is far cheaper; the first is the more literal show.
 4. Capture and encoding, and which streaming and video platforms.
 5. Where chat lives and how it is moderated.
-6. How the board export and pipeline status reach the website (static files from CI, or a small read API).
+6. How the board export and pipeline status reach the website (static files from CI, or a small read API). For the board, answered for now (AP-28): the page server's read-only `/board` runs the board tool's export on the checkout it runs from, at most every 20 s, and sends the open tickets in the order they are taken; pipeline status is still open.
 7. Hosting: how the operational space is isolated on the shared computer, how the website is reached without exposing
    a home address, when a second computer is worth it, GPU or not, and the monthly ceiling.
