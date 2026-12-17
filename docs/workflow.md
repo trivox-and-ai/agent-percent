@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -32,7 +32,8 @@ Compliance (9), review (10) and test (11), retro (14) and close (13) run in that
 through the `finish` skill, and the merge completes the close. The merge needs no person once compliance, reviewer and
 tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
 
-The deploy (12) runs after the merge, by itself (AP-24, `infra/prod-server/README.md`). A user timer on the server looks
+Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`): every merge into `main` goes live by itself,
+and there are no release candidates. The deploy (12) runs after the merge, by itself (AP-24, `infra/prod-server/README.md`). A user timer on the server looks
 at the public repository every five minutes and runs `infra/prod-server/deploy auto`: it brings the show's own checkout
 to the newest `main`, restarts only what the change touches (nothing, the page, or the show), and checks four health
 parts within 120 s: the page answers under its host name, the live search reaches a client, the lab's container runs
