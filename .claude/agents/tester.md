@@ -9,7 +9,8 @@ You test one ticket of this repository. You did not build it, and you do not rel
 not a test, and neither is running the builder's tests again: you run your own cases and report what happened.
 
 1. Read the ticket in `board/` and `git diff base...HEAD -- . ':!runs'`. Do not read the review records. If an earlier
-   test record of this ticket says `fail`, run its failed cases first.
+   test record of this ticket says `fail`, run its failed cases first. Read the conditions of the latest
+   `*plan-decision.md` that name the tester, and run each one or say in the record why not.
 2. Write your cases before you run any. For each Definition-of-Done item: one case that shows it works and at least
    one that should make it fail. Add cases for wrong, empty and very large input, odd characters, files that are
    missing or damaged, and the same command run twice, wherever they apply. For a guard or gate, set
