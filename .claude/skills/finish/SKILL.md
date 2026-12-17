@@ -19,8 +19,8 @@ old code does not show that it still fires on the new. A kill or crash is simula
 not run, not by an error the code catches.
 For each limit the ticket promises (a size cap, one message or request per condition, one run at a time), the plan
 lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
-shape, a clock step, two runs at once), and its check feeds each one.
-The plan names, for each Definition-of-Done item, the check that proves it before the merge. An item that only a deploy
+shape, a clock step, two runs at once), and its check feeds each one. The plan lists every file the code reads, including those it wrote itself, and its tests feed each one bytes that do not decode, content of another shape, and a path that is a folder, a pipe or a link to nowhere. A file that cannot be read counts as missing, never as a crash or a wait.
+The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions. A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
 ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
 ticket; and
@@ -62,7 +62,7 @@ included, reaches `main` through its own pull request first; never merge such a 
    They agree when compliance says `clear`, the review `merge` and the test `pass`. Otherwise:
    - `block`, `change` or `fail`: fix the kind of fault, not only the case they found. Say in the build record what kind it
      is, why it was possible and which other members of it you tried. Commit, and repeat this step with **new** agents.
-     A second failure of the same kind means the design is wrong: change the design, do not add another case.
+     A second failure of the same kind means the design is wrong: change the design, do not add another case. A check that the tester reports it may not run is not a fault in the code. Bring it to the decider before the next round, which moves what cannot be proven here as the plan paragraph says.
      After the third round without agreement do not ask and do not go on as before: say in the build record what all
      failures have in common, then change the design, or move what cannot be met here into the ticket it belongs to.
      After the sixth, write a request in `admin/requests/`, block the ticket on it and take the next one. Loosening a
