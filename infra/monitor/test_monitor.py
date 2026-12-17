@@ -189,9 +189,11 @@ class Box:
         self.films = self.results / "films"
         self.other = self.root / "home" / "other-project"
         self.scratch_root = self.root / "scratch" / "claude-root"
+        # This project's folder under the scratch root, named by the agent tool's rule after the listed checkout (AP-57)
+        self.scratch_own = self.scratch_root / monitor.scratch_name(str(self.checkout))
         self.state = self.root / "state"
         self.topic = self.root / "topic"
-        for folder in (self.films, self.other, self.scratch_root / "project", self.checkout / "runs",
+        for folder in (self.films, self.other, self.scratch_own, self.checkout / "runs",
                        self.checkout / "admin" / "requests"):
             folder.mkdir(parents=True)
         os.chmod(self.scratch_root, 0o700)
@@ -210,6 +212,7 @@ class Box:
         config["show"]["checkout"] = str(self.checkout)
         config["parts"]["checkouts"] = [str(self.root / "home" / "work" / "agent-percent*")]
         config["cleanup"]["scratch_roots"] = [str(self.scratch_root)]
+        config["cleanup"]["scratch_checkouts"] = [str(self.checkout)]
         self.config = config
         self.probes = Fake(self)
         self.probes.watch(self.home, 38 * GB, 20 * GB)
@@ -442,21 +445,153 @@ class Levels(Case):
 
 
 class Hold(Case):
-    def test_at_critical_builds_are_refused_until_below_warning(self):
+    """A hold set at critical ends when the main disk has room for a lab build again (AP-57). As in `Room`: a 38 GB disk
+    and a 1 GB lab image, so the need is 4540 MB free and need plus margin 5540 MB; the warning level is 5700 MB free."""
+
+    def room(self, image=GB):
         box = self.box
+        box.config["filesystems"]["main"].update(build_headroom_images=1.5, build_room_margin_gb=1)
+        box.probes.lab_image = image
+        return box
+
+    def held(self):
+        return "hold" in self.box.state_json()
+
+    def test_at_critical_builds_are_refused_until_the_room_is_back(self):
+        # Rewritten from AP-40's "until below warning": 88 % used was the old rule's "still held" and stays so here,
+        # because 4560 MB free is below need plus margin; 80 % used (7600 MB free) ends the hold.
+        box = self.room()
         box.set_main(95)
         box.run()
         monitor_ = box.monitor()
         self.assertEqual(monitor_.allows_build(), 1)
         self.assertIn("No image is built", box.out.getvalue())
         self.assertTrue((box.results / "disk-hold").exists())
-        box.set_main(88)  # below critical, above warning: still held
+        box.set_main(88)  # below critical, above warning, below the room: still held
         box.run()
         self.assertEqual(box.monitor().allows_build(), 1)
         box.set_main(80)
         box.run()
         self.assertEqual(box.monitor().allows_build(), 0)
         self.assertFalse((box.results / "disk-hold").exists())
+
+    def test_m_the_hold_ends_at_the_room_level_above_the_warning_level(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        self.assertTrue(self.held())
+        # About 5620 MB free (85.2 % used): a warning, but above need plus margin. The fake counts each byte the round
+        # writes in the home folder (the hold marker, about 140) as a megabyte, so 140 MB more are given.
+        box.set_main(0, free=5760 * 10 ** 6)
+        box.run()
+        self.assertEqual(box.state_json()["alarms"]["disk:main"]["level"], "warning")
+        self.assertFalse(self.held())
+        self.assertFalse((box.results / "disk-hold").exists())
+        self.assertEqual(box.monitor().allows_build(), 0)
+
+    def test_n_no_room_figure_ends_a_hold_while_the_disk_is_critical(self):
+        # The box's own levels have no headroom and no margin: the room target is the critical level itself.
+        box = self.box
+        self.assertEqual(box.config["filesystems"]["main"]["build_headroom_images"], 0)
+        self.assertEqual(box.config["filesystems"]["main"]["build_room_margin_gb"], 0)
+        # The fake counts each byte written in the home folder (the hold marker) as a megabyte; here nothing is counted,
+        # so the free space is exactly the one set.
+        box.probes.trees[box.home] = str(box.other)
+        box.probes.initial[box.home] = box.probes.tree_size(str(box.other))
+        box.set_main(95)
+        box.run()
+        box.set_main(92)  # exactly 92 % used: free equals the target, and the disk is critical
+        for _ in range(2):
+            box.run(minutes=16)
+            self.assertTrue(self.held())
+        state = box.monitor().load_state()
+        self.assertFalse(box.monitor().room_regained(state))  # its own reading is critical
+
+    def test_o_between_the_need_and_the_target_the_hold_stays(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        box.set_main(0, free=5000 * 10 ** 6)  # above the need (4540 MB), below need plus margin (5540 MB)
+        box.run()
+        self.assertTrue(self.held())
+        box.set_main(0, free=5760 * 10 ** 6)  # about 5620 MB once the hold marker is counted (see case M)
+        box.run()
+        self.assertFalse(self.held())
+
+    def test_p_a_room_that_cannot_be_worked_out_keeps_the_hold(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        box.set_main(80)
+        state = box.monitor().load_state()
+        box.probes.fail = {"disk": "unreadable"}
+        self.assertFalse(box.monitor().room_regained(state))  # the main disk cannot be read
+        box.probes.fail = {}
+        broken = copy.deepcopy(box.config)
+        broken["filesystems"]["main"]["build_room_margin_gb"] = "1"
+        self.assertFalse(monitor.Monitor(broken, box.state, box.probes, topic_file=box.topic,
+                                         out=box.out).room_regained(state))  # build_need() raises
+        box.config["filesystems"]["main"]["build_room_margin_gb"] = "1"
+        box.run()
+        self.assertTrue(self.held())
+        box.config["filesystems"]["main"]["build_room_margin_gb"] = 1
+        box.run()
+        self.assertFalse(self.held())
+
+    def test_q_the_brief_names_the_room_not_the_warning_level(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        brief = box.monitor().brief()
+        self.assertIn("held until the disk has room for a lab build again", brief)
+        self.assertNotIn("warning level", brief)
+
+    def test_s_a_pace_warning_keeps_the_hold_until_it_clears(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        # Two hours ago 70 % was used; now 80 %: below the warning level, well above the room, filling toward critical
+        # within a day.
+        state = box.state_json()
+        state["pace"]["main"] = [[box.probes.t - 7200, int(38 * GB * 0.70)]]
+        (box.state / "state.json").write_text(json.dumps(state))
+        box.set_main(80)
+        box.run()
+        self.assertTrue(box.state_json()["alarms"]["disk:main"]["pace"])
+        self.assertTrue(self.held())
+        box.set_main(69)  # below the oldest point: no growth, the pace clears
+        box.run()
+        self.assertFalse(self.held())
+
+    def test_t_no_reading_of_the_main_disk_this_round_keeps_the_hold(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        box.set_main(80)
+        real, calls = box.probes.statvfs, []
+
+        def first_read_fails(path):  # the round's own reading fails; the room's reading after it succeeds
+            calls.append(path)
+            if path == box.home and calls.count(box.home) == 1:
+                raise OSError("unreadable")
+            return real(path)
+
+        box.probes.statvfs = first_read_fails
+        box.run()
+        self.assertGreater(calls.count(box.home), 1)  # the room's own reading came after the failed one
+        self.assertTrue(self.held())
+        box.run()
+        self.assertFalse(self.held())
+
+    def test_the_end_of_a_hold_uses_the_kept_image_size_and_asks_no_daemon(self):
+        # Condition 3 of runs/AP-57/07-plan-decision.md: the last size the room part kept, else 1 GB; no daemon call.
+        box = self.room(image=GB)
+        box.set_main(0, free=int(6.5 * GB))  # enough for a 1 GB image (target 5.54 GB), not for 2 GB (7.04 GB)
+        monitor_ = box.monitor()
+        before = len(box.probes.calls)
+        self.assertTrue(monitor_.room_regained({"room": {}}))
+        self.assertFalse(monitor_.room_regained({"room": {"image": 2 * GB, "image_at": START}}))
+        self.assertEqual(box.probes.calls[before:], [])
 
     def test_the_marker_comes_back_after_the_results_are_put_away(self):
         # Decision condition 6: `show forget` moves the results folder away; the next run writes the marker again.
@@ -485,16 +620,16 @@ class CleanUp(Case):
         self.with_film("shown", days=30)
         self.with_film("old-render.part", days=10, size=1200, complete=False)
         os.symlink(box.other / "precious.txt", box.films / "link.lmp")
-        old = box.scratch_root / "project" / "old-session"
+        old = box.scratch_own / "old-session"
         old.mkdir()
         (old / "notes").write_bytes(b"s" * 1000)
         box.old(old, days=2)
-        fresh = box.scratch_root / "project" / "fresh-session"
+        fresh = box.scratch_own / "fresh-session"
         fresh.mkdir()
         (fresh / "notes").write_bytes(b"s" * 1000)
         box.old(fresh, days=0.1)
-        os.symlink(box.other, box.scratch_root / "project" / "link-session")
-        box.old(box.scratch_root / "project" / "link-session", days=5)
+        os.symlink(box.other, box.scratch_own / "link-session")
+        box.old(box.scratch_own / "link-session", days=5)
         # The scratch root lies on the main disk in this world, so that the main disk's clean-up may use it.
         box.probes.trees[box.home] = [box.home, str(box.scratch_root)]
         box.probes.initial[box.home] = box.probes.tree_size(box.probes.trees[box.home])
@@ -508,9 +643,9 @@ class CleanUp(Case):
         box.run()
         for kept in ("shown", "old-render.part", "link.lmp"):
             self.assertTrue(os.path.lexists(box.films / kept), kept)
-        self.assertFalse((box.scratch_root / "project" / "old-session").exists())
-        self.assertTrue((box.scratch_root / "project" / "fresh-session").exists())
-        self.assertTrue(os.path.lexists(box.scratch_root / "project" / "link-session"))
+        self.assertFalse((box.scratch_own / "old-session").exists())
+        self.assertTrue((box.scratch_own / "fresh-session").exists())
+        self.assertTrue(os.path.lexists(box.scratch_own / "link-session"))
         self.assertEqual((box.other / "precious.txt").read_text(), "not ours")
 
     def test_regenerable_things_go_first_and_it_stops_when_enough(self):
@@ -522,7 +657,7 @@ class CleanUp(Case):
         self.assertEqual(commands, [("info", "--format"), ("image", "prune")])  # the build cache is never pruned
         image = next(c[1] for c in box.probes.calls if c[1][:2] == ("image", "prune"))
         self.assertEqual(image, ("image", "prune", "--force", "--filter", "label=agent-percent.project=1"))
-        self.assertTrue((box.scratch_root / "project" / "old-session").exists())
+        self.assertTrue((box.scratch_own / "old-session").exists())
         self.assertEqual(list(self.cleanup_log()[0]["kinds"]), ["images"])
 
     def test_the_clean_up_is_recorded_without_paths(self):
@@ -545,19 +680,76 @@ class CleanUp(Case):
             self.assertTrue((box.films / name).exists(), name)
         self.assertTrue((box.films / "shown" / "complete").exists())
 
+    def test_r_scratch_folders_are_taken_only_by_the_exact_name_of_a_listed_checkout(self):
+        # AP-57, condition 4 of runs/AP-57/07-plan-decision.md: names that only look like this project's are kept.
+        box = self.critical_world()
+        others = ["-x-other-project", "-x-other-agent-percent", "-x-work-agent-percent-fork",
+                  box.scratch_own.name + "-fork"]
+        for name in others:
+            session = box.scratch_root / name / "old-session"
+            session.mkdir(parents=True)
+            (session / "notes").write_bytes(b"o" * 1000)
+            box.old(box.scratch_root / name, days=5)  # older than ours: an unfiltered step would take them first
+        (box.scratch_root / "tool-file.json").write_text("{}")  # the agent tool's own entry at that level
+        box.old(box.scratch_root / "tool-file.json", days=5)
+        box.probes.initial[box.home] = box.probes.tree_size(box.probes.trees[box.home])
+        box.run()
+        for name in others:
+            self.assertTrue((box.scratch_root / name / "old-session" / "notes").exists(), name)
+        self.assertTrue((box.scratch_root / "tool-file.json").exists())
+        self.assertFalse((box.scratch_own / "old-session").exists())
+        self.assertTrue((box.scratch_own / "fresh-session").exists())
+        logs = "".join(path.read_text() for path in box.state.glob("*.log"))
+        for name in others + [box.scratch_own.name, str(box.root)]:
+            self.assertNotIn(name, logs)
+
+    def test_an_empty_list_or_a_listed_path_that_is_not_there_removes_nothing(self):
+        for listed in ([], ["~/never-a-folder-ap57"]):
+            with self.subTest(listed=listed):
+                self.tearDown()
+                self.setUp()
+                box = self.critical_world()
+                box.config["cleanup"]["scratch_checkouts"] = listed
+                gone = box.scratch_root / monitor.scratch_name(os.path.expanduser("~/never-a-folder-ap57"))
+                (gone / "old-session").mkdir(parents=True)
+                box.old(gone, days=5)
+                box.run()
+                self.assertTrue((box.scratch_own / "old-session").exists())
+                self.assertTrue((gone / "old-session").exists())
+
+    def test_the_scratch_name_is_the_agent_tools(self):
+        # The rule seen on the server for the project's checkout: every character but a letter or a digit becomes "-".
+        self.assertEqual(monitor.scratch_name("/srv/x/work/agent-percent"), "-srv-x-work-agent-percent")
+        self.assertEqual(monitor.scratch_name("/srv/x.y/a_b"), "-srv-x-y-a-b")
+
+    def test_the_levels_file_lists_exact_checkouts_and_refuses_a_pattern(self):
+        self.assertEqual(monitor.load_config()["cleanup"]["scratch_checkouts"], ["~/work/agent-percent"])
+        text = (HERE / "thresholds.toml").read_text()
+        line = re.search(r"(?m)^scratch_checkouts = .*$", text)[0]
+        path = Path(self.folder.name, "levels.toml")
+        for bad in ('["~/work/agent-percent*"]', '["~/work/agent-percent-?"]', '["~/work/[a]gent-percent"]',
+                    '"~/work/agent-percent"', '[1]', '["work/agent-percent"]', '[""]', None):
+            with self.subTest(bad=bad):
+                path.write_text(text.replace(line, f"scratch_checkouts = {bad}" if bad else ""))
+                with self.assertRaises(ValueError) as caught:
+                    monitor.load_config(path)
+                self.assertNotIn(self.folder.name, str(caught.exception))
+        path.write_text(text.replace(line, "scratch_checkouts = []"))
+        self.assertEqual(monitor.load_config(path)["cleanup"]["scratch_checkouts"], [])
+
     def test_a_scratch_root_others_can_write_is_skipped(self):
         # Decision condition 3.
         box = self.critical_world()
         os.chmod(box.scratch_root, 0o777)
         box.run()
-        self.assertTrue((box.scratch_root / "project" / "old-session").exists())
+        self.assertTrue((box.scratch_own / "old-session").exists())
 
     def test_nothing_on_another_filesystem_is_deleted(self):
         # Decision condition 3: the main disk is critical, but these files are on another device.
         box = self.critical_world()
         box.probes.devs[box.home] = os.stat(box.home).st_dev + 7
         box.run()
-        self.assertTrue((box.scratch_root / "project" / "old-session").exists())
+        self.assertTrue((box.scratch_own / "old-session").exists())
 
     def test_no_prune_on_a_daemon_that_is_not_the_users_rootless_one(self):
         # Decision condition 4.
@@ -754,8 +946,8 @@ class Private(Case):
             box.probes.unit = "failed"  # meant to be on: the page is checked, fails with the text, is restarted
             box.set_main(99)
             box.probes.disks[box.scratch] = [int(1.9 * GB), int(0.01 * GB)]
-            (box.scratch_root / "project" / PRIVATE["host name"]).mkdir()
-            box.old(box.scratch_root / "project" / PRIVATE["host name"])
+            (box.scratch_own / PRIVATE["host name"]).mkdir()
+            box.old(box.scratch_own / PRIVATE["host name"])
             self.with_film(PRIVATE["host name"] + ".lmp")
             for _ in range(4):
                 box.run()

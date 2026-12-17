@@ -34,11 +34,11 @@ runs only on the project's own folders, and a folder reached through a link is n
 | What | Warning | Critical | What the project does |
 |---|---|---|---|
 | main disk | 85 % used, or the pace of the last six hours reaches critical within a day | 92 % used, or less than 3 GB free | at critical: holds image builds, pulls and new films; cleans up (below); a person when that is not enough |
-| scratch space (about 2 GB) | 85 % used, or the pace as above | 92 % used (no absolute level: the space is too small for it) | cleans up old scratch; holds nothing |
+| scratch space (about 2 GB) | 85 % used, or the pace as above | 92 % used (no absolute level: the space is too small for it) | cleans up old scratch of this project's own, by exact folder name; holds nothing |
 | memory | below 10 % available in five readings in a row | | a person, when the game uses less than half of what is in use |
 | load | 15-minute average above 8 | | a person, when the game causes less than half of it |
 | the game, while the agent rests | above 25 % of one core over ten minutes | | watched (AP-22 keeps it low) |
-| room for a lab build (AP-57) | free space below the need of a lab build plus `build_room_margin_gb` (1 GB) | free space below the need: the deploy holds every change of the lab | frees the project's own dangling images by label (below); a person when that is not enough |
+| room for a lab build (AP-57) | free space below the need of a lab build plus `build_room_margin_gb` (1 GB) | free space below the need: the deploy holds every change of the lab | frees the project's own dangling images by label (below); a person when that is not enough; its level (need plus margin) also ends a hold at critical |
 | the page | | no answer to two checks in a row while the show is meant to be on | restarts the show once; a second failure within an hour goes to a person |
 
 An alarm says what was measured, the level, since when and what is done. It clears by itself when the value is back
@@ -60,12 +60,18 @@ the figures and change nothing. The build cache cannot be told apart from the ot
 
 1. **Hold.** The monitor writes a hold marker. `monitor.py allows-build` then refuses, so no image is built or pulled,
    and the game's film writer records no new film and cuts a render under way; `show start` builds no image and starts
-   from the one it has, or refuses in plain words when there is none. The hold ends when the disk
-   is below its warning level.
+   from the one it has, or refuses in plain words when there is none. The hold ends when the free space is back
+   above the room a lab build needs plus its margin (the `room` level above), and never while the disk is critical or
+   while a pace warning says it fills toward critical; the warning and critical levels are unchanged
+   (`docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`, `runs/AP-57/07-plan-decision.md`). The monitor
+   judges the end with the image size it last measured (1 GB when it has none) and asks the container daemon nothing;
+   the deploy measures the image again before it builds.
 2. **Clean up what the project owns**, regenerable things first and the oldest first within each kind, until the disk
    is 1 GB below critical: dangling container images of the project (found by the label `agent-percent.project=1`; the daemon may hold
    the other project's images too, and the build cache has no label, so it is never pruned: AP-57); the agents' scratch
-   folders whose newest file is older than a day. Only on the user's own rootless
+   folders of this project's own, by exact folder name, whose newest file is older than a day. Under the user's scratch
+   root, only the folder named after a checkout listed in `scratch_checkouts` is this project's; every other entry
+   there, the agent tool's own and folders whose names only look like this project's, is kept whole (AP-57). Only on the user's own rootless
    container daemon, only folders of the user that nobody else can write to, only files on the full filesystem, never
    through a link. Films are never deleted by the monitor: the lab keeps its own (one shown and one being rendered). What was deleted is recorded as a
    kind, a count and bytes, never a path.

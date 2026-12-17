@@ -65,6 +65,7 @@ PROJECT_LABEL = "agent-percent.project=1"  # on every image the project builds; 
 ROOM_MARGIN_GB = 1     # when thresholds.toml names none (it does: build_room_margin_gb)
 IMAGE_UNKNOWN = GB     # the size of a lab image that cannot be read counts as 1 GB, as the deploy counts it
 INSPECT_SECONDS = 30   # `docker image inspect` of the lab's image
+WILDCARD = re.compile(r"[*?\[]")  # a scratch checkout is one exact path, never a pattern (AP-57)
 LEFTOVER_SECONDS = 300  # a temporary request text older than this was left by a killed write, not one under way
 
 
@@ -192,7 +193,7 @@ CONFIG_SHAPE = {
              "second_failure_hours": number},
     "show": {"checkout": str, "unit": str, "container": str, "results": str, "hold_marker": str, "films": str},
     "parts": {"interval_minutes": number, "checkouts": list},
-    "cleanup": {"scratch_roots": list, "scratch_depth": number, "scratch_age_hours": number,
+    "cleanup": {"scratch_roots": list, "scratch_checkouts": list, "scratch_depth": number, "scratch_age_hours": number,
                 "every_minutes": number},
     "history": {"cap_mb": number, "minute_hours": number, "log_mb": number},
     "push": {"base": str, "tries": number},
@@ -227,7 +228,17 @@ def load_config(path=CONFIG):
             raise ValueError("the configuration has a missing or wrong value in a filesystem")
         if not all(number(settings[name]) and settings[name] >= 0 for name in ROOM_NAMES if name in settings):
             raise ValueError("the configuration has a missing or wrong value in a filesystem")
+    if not all(isinstance(path, str) and path.startswith(("~/", "/")) and not WILDCARD.search(path)
+               for path in config["cleanup"]["scratch_checkouts"]):
+        raise ValueError("the configuration has a missing or wrong value in cleanup")
     return config
+
+
+def scratch_name(path):
+    """The name the agent tool gives the scratch folder of a session started in `path`: every character that is not
+    a letter or a digit becomes `-` (AP-57; seen on this server for the project's checkout). A wrong rule matches
+    nothing, so the scratch step then removes nothing."""
+    return re.sub(r"[^A-Za-z0-9]", "-", path)
 
 
 def clean_state(raw):
@@ -710,12 +721,45 @@ class Monitor:
         held = [findings.get(f"disk:{label}") for label, settings, _ in self.filesystems() if settings.get("holds")]
         if any(f and f["level"] == "critical" for f in held):
             state.setdefault("hold", now)
-        elif any(f and f["level"] is None for f in held):
+        elif "hold" in state and self.hold_may_end(findings, state):
             state.pop("hold", None)
         for label, settings, _ in self.filesystems():
             if f"disk:{label}" in findings:
                 findings[f"disk:{label}"]["held"] = bool(settings.get("holds")) and "hold" in state
         self.write_hold(state)
+
+    def hold_may_end(self, findings, state):
+        """True when a hold may end this round (AP-57, docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md and
+        runs/AP-57/07-plan-decision.md, condition 1): every holding filesystem, the main one included, has a finding
+        this round, none is critical, none carries a pace warning, and the main disk has room for a lab build again."""
+        for label, settings, _ in self.filesystems():
+            if not (settings.get("holds") or label == "main"):
+                continue
+            finding = findings.get(f"disk:{label}")
+            if not finding:
+                return False  # not read this round: the hold stays
+            if finding["level"] == "critical":
+                return False
+            if finding.get("pace"):
+                return False  # filling fast toward critical: the hold stays (07, ruling 1)
+        return self.room_regained(state)
+
+    def room_regained(self, state):
+        """True when the main disk's free space is at or above the room a lab build needs plus its margin, by a reading
+        of its own that is not critical either. The image size is the last one the room part kept, else 1 GB: no lab
+        image is built during a hold, and the deploy measures the image again before it builds. Fails closed."""
+        try:
+            main = self.main_disk()
+            if not main:
+                return False
+            settings, _, info = main
+            disk = {"used_pct": 100 * (info["total"] - info["free"]) / info["total"], "free": info["free"]}
+            if self.disk_level(settings, disk) == "critical":
+                return False
+            figures = self.room_figures(info, state["room"].get("image", IMAGE_UNKNOWN))
+            return info["free"] >= figures["target"]
+        except Exception:
+            return False
 
     def write_hold(self, state):
         """The hold markers: in the state folder, and again on every run in the show's results folder, which
@@ -962,6 +1006,16 @@ class Monitor:
                 report["skipped"] += 1
         return roots
 
+    def scratch_names(self):
+        """The first-level scratch folder names that are this project's: one per listed checkout that exists as a
+        folder, by the agent tool's naming rule (AP-57, runs/AP-57/07-plan-decision.md, ruling 4). Never printed."""
+        names = set()
+        for listed in self.config["cleanup"]["scratch_checkouts"]:
+            path = os.path.expanduser(listed)
+            if os.path.isdir(path):
+                names.add(scratch_name(path))
+        return names
+
     def safe(self, path, root, dev):
         """True for a candidate that may be deleted: not a link, the user's own, on the critical filesystem, and
         inside the root once every link is resolved."""
@@ -999,6 +1053,7 @@ class Monitor:
     def clean_scratch(self, dev, report, enough, now):
         depth = self.config["cleanup"]["scratch_depth"]
         cutoff = now - self.config["cleanup"]["scratch_age_hours"] * 3600
+        names = self.scratch_names()
         for root in self.scratch_roots(report):
             if os.lstat(root).st_dev != dev:
                 continue  # it would free nothing on the critical filesystem (decision condition 3)
@@ -1008,7 +1063,9 @@ class Monitor:
                 for folder in level:
                     with os.scandir(folder) as entries:
                         for entry in entries:
-                            if not self.safe(entry.path, root, dev):
+                            if step == 0 and entry.name not in names:
+                                report["skipped"] += 1  # not provably this project's: kept whole, counted, not named
+                            elif not self.safe(entry.path, root, dev):
                                 report["skipped"] += 1
                             elif step == depth - 1 or entry.is_dir(follow_symlinks=False):
                                 below.append(entry.path)
@@ -1414,7 +1471,8 @@ class Monitor:
             seen = " Seen again; its request is already filed." if alarm.get("seen_again") else ""
             lines.append(f"- {self.describe(alarm, now)}{seen}")
         if "hold" in state:
-            lines.append("- image builds, pulls and new films are held until the disk is below its warning level")
+            lines.append("- image builds, pulls and new films are held until the disk has room for a lab build again "
+                         "(need plus margin), never while it is critical or filling fast")
         age = now - state.get("last_run", path.stat().st_mtime)
         if age > 300:
             lines.append(f"- the monitor has not run for {int(age // 60)} minutes")

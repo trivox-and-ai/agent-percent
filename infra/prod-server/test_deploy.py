@@ -2499,7 +2499,7 @@ class Monitor(unittest.TestCase):
             for number in range(200):
                 (box.root / "home" / "work" / f"agent-percent-{number}").mkdir(parents=True)
             for number in range(5000):
-                (box.scratch_root / "project" / f"e{number}").mkdir()
+                (box.scratch_own / f"e{number}").mkdir()
             began = time.process_time()
             box.run()
             costly = time.process_time() - began

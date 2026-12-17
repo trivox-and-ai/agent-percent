@@ -493,6 +493,11 @@ MUTATIONS = [
      "Room.test_the_monitor_finds_the_deploys_lock_where_the_deploy_keeps_it"),
     ("AP-57: the unit's time below the clean-up's", "infra/prod-server/agent-percent-deploy.service",
      [("TimeoutStartSec=4620", "TimeoutStartSec=4200")], "ByItself.test_the_units_time_limit_covers_every_bound_of_the_deploy"),
+    # AP-57, 07-plan-decision.md condition 3: the deploy is the second gate after the monitor ends a hold; with the
+    # monitor allowing a build, it still measures the image itself and holds when free space is below the need.
+    ("AP-57 cond. 3: held() trusts the monitor alone", D,
+     [('    if figures["free"] < figures["need"]:\n        return TOO_LITTLE_ROOM\n', '    if False:\n        return TOO_LITTLE_ROOM\n')],
+     "Hold.test_too_little_room_for_the_build_is_a_hold"),
 ]
 
 # Cases of the limits table and the conditions without a mutation of their own, and why.

@@ -22,6 +22,8 @@ build_headroom_images = 1.5  # the lab image is tagged :previous and a new one i
 # (found by their label; the build cache has no label and cannot be told from the other project's, so it is left
 # alone) and raises the `room` alarm when that is not enough, before the deploy holds. 1 GB is above the measured cost of one lab build (0.6 to 0.9 GB, runs/AP-57/01-plan.md); lowering it needs a
 # decider's record and a measured build cost (runs/AP-57/03-plan-decision.md, ruling 2).
+# The same need + margin ends a hold of the monitor: a hold set at critical lasts until free space is back at that
+# level, the disk is not critical and fills at no warning pace (docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md).
 build_room_margin_gb = 1
 
 [filesystems.scratch]
@@ -67,8 +69,12 @@ checkouts = ["~/work/agent-percent*"]
 
 [cleanup]
 # The user's own scratch root; candidates are the folders `scratch_depth` levels below it whose newest file is
-# older than `scratch_age_hours`. A root that others can write to is skipped whole.
+# older than `scratch_age_hours`, inside a first-level folder of this project's own (by exact name, below). A root
+# that others can write to is skipped whole.
 scratch_roots = ["/tmp/claude-{uid}"]
+# Only folders named after these exact checkouts are this project's (a pattern could match another project's clone of
+# this public repository; runs/AP-57/07-plan-decision.md, ruling 4). No wildcard; an empty list removes nothing.
+scratch_checkouts = ["~/work/agent-percent"]
 scratch_depth = 2
 scratch_age_hours = 24
 every_minutes = 15               # at most one clean-up round per filesystem in this time
