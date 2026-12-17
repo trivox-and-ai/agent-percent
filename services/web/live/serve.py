@@ -29,6 +29,11 @@ board_page = importlib.util.module_from_spec(_made)
 _made.loader.exec_module(board_page)
 board_page.ROOT = CHECKOUT
 
+# The CV screen's data (AP-33), loaded the same way: it reads the folder that the setting AGENT_PERCENT_CV names, if any.
+_made = importlib.util.spec_from_file_location("cv_page", HERE / "cv.py")
+cv_page = importlib.util.module_from_spec(_made)
+_made.loader.exec_module(cv_page)
+
 
 def head(checkout=CHECKOUT):
     """The commit the checkout stands at, read from its git folder without running git, or None (AP-24)."""
@@ -191,6 +196,14 @@ class Page(BaseHTTPRequestHandler):
                 self.answer(json.dumps(answer).encode(), "application/json")
             else:
                 self.send_error(status)
+        elif address.path == "/cv/text":  # AP-33: the CV from the private folder, read on every request; never wakes the lab
+            self.answer(json.dumps(cv_page.answer()).encode(), "application/json")
+        elif address.path == "/cv/email.png":  # AP-33: the email address drawn as a picture; 404 when there is none
+            picture = cv_page.picture()
+            if picture is None:
+                self.send_error(404)
+            else:
+                self.answer(picture, "image/png")
         elif address.path == "/version":  # AP-24: the checkout's commit and the one this server started from
             self.answer(json.dumps({"head": head(), "started": STARTED}).encode(), "application/json")
         elif address.path == "/deploys":  # AP-24: the deploy's public records, a file of fixed fields
