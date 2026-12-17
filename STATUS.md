@@ -16,7 +16,7 @@ through the maintainer's VPN; the page is public there and linked from the READM
 deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). AP-24 is done: the server takes a merged change from `main` by itself (`infra/prod-server/deploy`, a timer every five
 minutes, health check and rollback) and installs the monitor; it is not yet installed on the live show, which is AP-46.
 AP-28 is done: the Agentic Lab lists the open tickets from the page server's `/board`, which asks the board tool on
-its own checkout at most every 20 s (live once AP-46 installs the deploy). AP-45 is done: the four deploy checks of AP-43 no longer hang, leak a name or crash on odd files. Next, in order, after the maintainer's feedback of 2026-12-17 that the CV and the Agentic Lab are the showstoppers: in the heavy slot AP-21 (the page's header and navigation, building now); then the first live deploy (AP-46), because nothing merged since 12aa399 is live and after it every merge reaches the page within about ten minutes; then the development system's state that the Lab reads (AP-25), the CV screen (AP-33, before AP-25 if its plan is approved first), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and the operational agent (AP-19), the stuck speedrun agent (AP-52) and the Lab's matrix (AP-31), with the support tickets AP-47 and AP-23 taking their turns where support falls behind. Beside them as light work: AP-53's build, the stages up to the plan of AP-33, AP-19 and then AP-32, AP-52's decider, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's backlog list and the CV placeholder once AP-46 is done, the CV once AP-33 merges, the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
+its own checkout at most every 20 s (live once AP-46 installs the deploy). AP-45 is done: the four deploy checks of AP-43 no longer hang, leak a name or crash on odd files. Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`): every merge into `main` goes live by itself through AP-24's deploy, with no release candidates; once AP-46 has installed it on the live show, every merge reaches the page within about ten minutes. Next, in order, after the maintainer's feedback of 2026-12-17 that the CV and the Agentic Lab are the showstoppers: in the heavy slot AP-21 (the page's header and navigation, its build done, its checks next); then the first live deploy (AP-46), the next heavy build, whose stages up to the plan run now, because nothing merged since 12aa399 is live; then the development system's state that the Lab reads (AP-25), the CV screen (AP-33, before AP-25 if its plan is approved first), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52), with the support tickets AP-47 and AP-23 taking their turns where support falls behind. Beside them as light work: AP-53's build (an obvious bug, ranked second so that it is in before AP-46), the stages up to the plan of AP-46, AP-33, AP-19 and then AP-32, AP-52's decider, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's backlog list and the CV placeholder once AP-46 is done, the CV once AP-33 merges, the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
 `deploy` takes about 9 of its 12 minutes; AP-12 owns that. One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
 before both; the pm re-applies these rules at every pick. The order is
@@ -48,9 +48,13 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
-- [ ] What a release is, when its candidate is cut and what a regression found in it does: a proposal for the
-      maintainer to accept (AP-35); then the regression suite (AP-36), the board tool (AP-37) and releases on the
-      Agentic Lab (AP-38). Merging each ticket to `main` stays as it is.
+- [ ] Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`), and nothing yet finds what a merge broke
+      before a viewer does: where the full regression runs and what a regression found in it does, a proposal for the
+      maintainer to accept (AP-35); then the regression suite (AP-36), the regression mark in the board tool (AP-37) and
+      what is live on the Agentic Lab (AP-38). Deferred to AP-35: the test-levels decision of 2026-12-14 still says the
+      full regression runs "before every release" and that only the commit that passed it is released, which a rolling
+      release contradicts; AP-35's accepted proposal supersedes it with a new entry, and AP-12 and AP-16 follow; AP-16 also settles the audit "before each release" of
+      `docs/decisions/2026-12-14-compliance-and-security.md`.
 - [ ] Ideas from published guides, demo files and videos of runs (AP-39): priority to be estimated by AP-29 and AP-30;
       the terms of each source kind are read before use, and a doubt goes to the maintainer as a request.
 - [ ] The shared server's disk was 86 % used on 2026-12-15, up from 78 % the same morning, and 87 % (4.7 GB free) on
@@ -75,3 +79,6 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - The public show runs only from its own checkout of `main`, `~/show/agent-percent`, brought to a newer `main` by
   `infra/prod-server/show-checkout` (AP-41); the user service starts it from there since the cutover (AP-42).
 - Ticket keys: `AP-n`, next free number in `board/README.md`.
+- Releases are rolling: every merge into `main` goes live by itself through `infra/prod-server/deploy auto` (a timer
+  every five minutes, health check, rollback); there are no release candidates and no release trains
+  (`docs/decisions/2026-12-17-rolling-release.md`). A merge whose deploy fails or rolls back reopens its ticket.
