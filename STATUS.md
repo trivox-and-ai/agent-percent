@@ -16,11 +16,7 @@ through the maintainer's VPN; the page is public there and linked from the READM
 deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). AP-24 is done: the server takes a merged change from `main` by itself (`infra/prod-server/deploy`, a timer every five
 minutes, health check and rollback) and installs the monitor; it is not yet installed on the live show, which is AP-46.
 AP-28 is done: the Agentic Lab lists the open tickets from the page server's `/board`, which asks the board tool on
-its own checkout at most every 20 s (live once AP-46 installs the deploy). Next, in order: the edges the deploy checks of AP-43 get wrong
-(AP-45, an obvious bug, in review), the
-maintainer's fixes to the page (AP-21, the next heavy build, once AP-28 has merged: both change `index.html`), the
-development system's state on the page (AP-25), the first live deploy (AP-46, after AP-45), and the speedrun agent
-changing how it searches when it is stuck at one place (AP-52, filed 2026-12-17); then AP-47 and AP-23. The CI job
+its own checkout at most every 20 s (live once AP-46 installs the deploy). Next, in order: the edges the deploy checks of AP-43 get wrong (AP-45, an obvious bug, in review); the maintainer's fixes to the page (AP-21, the heavy build now that AP-28 has merged); beside it as light work the deploy's snapshot that leaves out what it cannot read (AP-53, a bug filed 2026-12-17, after AP-45 merges) and the plan of the speedrun agent changing how it searches when it is stuck (AP-52); then in the heavy slot AP-52, the development system's state on the page (AP-25) and the first live deploy (AP-46); then AP-47 and AP-23. The `show think 15` runs wait for a free heavy slot. The CI job
 `deploy` takes about 9 of its 12 minutes; AP-12 owns that. One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
 before both; the pm re-applies these rules at every pick. The order is
