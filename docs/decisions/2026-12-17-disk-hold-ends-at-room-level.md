@@ -31,4 +31,7 @@ hold every lab build, and with it every later merge through the rolling release
 ## What it changes
 
 - The monitor's hold rule (`act_on_disks()`); the `pm` decides whether AP-57 carries it or a ticket of its own.
-- Option (b) of the request, the other project freeing space, stays welcome and needs nothing from this project.
+- Option (b) of the request, the other project freeing space, is dropped: the maintainer's direction in the same session
+  is that clean-up stays within this project. Every clean-up removes only what is provably this project's (its own
+  images, containers, build cache and folders, selected by this project's names or labels); what cannot be told apart
+  from the other project's is left alone, and no unfiltered prune of the shared container daemon is used.

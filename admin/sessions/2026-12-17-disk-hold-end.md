@@ -16,3 +16,9 @@ last_updated: 2026-12-17
   level, about 5.6 GB today), which is still above critical. Ending a hold sooner loosens a guard (`RULES.md` §4), and
   this session is the maintainer's approval of that one loosening, no other.
 - **Recorded in** `docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`. The `pm` places the change on the board.
+- **The maintainer, same session:** "Consider cleanup that does not affect [the other project's] entities (cleanup only
+  within this project)". The project's name is left out here on purpose. Every clean-up of this project, AP-57's and
+  any later one, removes only what is provably this project's: its own images, containers, build cache and folders,
+  selected by this project's names or labels. Anything that cannot be told apart from the other project's is left
+  alone, and an unfiltered prune of the shared container daemon is not used. Asking the other project to free space,
+  option (b) of the request, is dropped.
