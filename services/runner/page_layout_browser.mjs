@@ -2,10 +2,12 @@
 // in a headless Chrome at 1440x780 and at 390x660 (mobile emulation, scale 3) on /, /lab and /cv. Heavy: run it only in the
 // heavy slot, against a page server of a clone on a loopback port, never against the show's port.
 //
-// Run: node services/runner/page_layout_browser.mjs <devtools port> <page port> [folder for the six screenshots]
+// Run: node services/runner/page_layout_browser.mjs <devtools port> <page port> [empty folder for the six screenshots]
+// (the caller has started the headless Chrome and the page server of a clone; exit 2 when there is no page server on the
+// page port or the folder is not empty)
 // It prints one line per case and size and address ("pass" or "FAIL", then the measure) and exits 1 when a case fails.
 // It finds things by nav, #statement, data-screen and data-only only; it starts and ends nothing but its own tab.
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 
 const [devtools, port, shots] = process.argv.slice(2);
 const SIZES = [
@@ -63,6 +65,9 @@ function cases(m, size) {
 }
 
 async function main() {
+  if (shots && readdirSync(shots).length) { console.error(`the screenshot folder ${shots} is not empty`); process.exit(2); }
+  const up = await fetch(`http://127.0.0.1:${port}/`).then(r => r.status === 200, () => false);
+  if (!up) { console.error(`no page server on 127.0.0.1:${port}`); process.exit(2); }
   const tab = await (await fetch(`http://127.0.0.1:${devtools}/json/new?about:blank`, { method: "PUT" })).json();
   const socket = new WebSocket(tab.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
