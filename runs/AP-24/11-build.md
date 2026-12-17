@@ -3,7 +3,7 @@ ticket: AP-24
 stage: build
 role: developer
 result: done
-commit:             # the code commits are 8213c98 to 8a4040b and the merge of main d359fb7 (round 1), then 7e1d38c and f4af3d9 (round 2), then d84edd3, 0536ac6 and a test fix after it (round 3), on agent/AP-24-deploy; this field is for checks only
+commit:             # the code commits are 8213c98 to 8a4040b and the merge of main d359fb7 (round 1), then 7e1d38c and f4af3d9 (round 2), then d84edd3, 0536ac6 and b7942b8 (round 3); round 4 changes no code, on agent/AP-24-deploy; this field is for checks only
 model: opus
 tokens_out: total 304366
 started: 2026-12-16
@@ -835,3 +835,41 @@ re-run belongs to AP-49 (the forge), which gives a separate manager; the coordin
   `open_regular` instead; the mutation was run again and is caught (`1 mutations, 0 not caught`), and the `Idea` tests
   pass. A mutation suite that passes on an unchanged copy did not show this; only the mutation did.
 - Live run 6 on d84edd3: all passed (above).
+
+## Round 4
+
+After the checks of round 3 on b7942b8 (`18-compliance.md` clear, `19-review.md` merge, `20-test.md` fail) and the
+decider's ruling in `21-decision.md` (result: move). This section carries out conditions 2 to 4 of that ruling and
+nothing else. The board edits of the move are in commit 81b4198, before this section.
+
+### What the three rounds had in common
+
+Every round's test failed on the same item: "`deploy install` ... proven with test names on the real user manager, and
+seen to fail". On this machine the only user manager runs the live show. Checkers may not touch it, and a private
+`systemd --user` was refused, so only the builder could run that proof. In round 1 it was not run by a checker; in
+round 2 its code had changed after my last live run (83d883e) and no check ran it again; in round 3 the tester's
+permission check refused a private manager. No number of rounds could change that: the proof was bound to a resource
+the checkers may not use. The other kind found along the way, a file the deploy reads back that may be damaged or of
+another shape, was fixed in rounds 2 and 3 and has converged (round 3's tester ran its shape cases, all passed).
+
+### The proposal that was not taken
+
+After round 3 the proposal was to tick the item on my run 6 together with the stubbed-manager tests. The decider did not
+take it: it would make one item proven by the builder alone, which `RULES.md` section 3 and the `finish` skill do not
+allow, and only the maintainer may allow it. My six live runs stay above as evidence of the build. They are not counted
+as a check, and this round adds no claim that they prove an item.
+
+### Where the clause went
+
+The clause "with test names on the real user manager, and seen to fail" left AP-24 word for word and is now an item of
+AP-49, whose forge gives a user manager that holds no live show, so a tester can run it there. AP-24's item now claims
+the install proven with test names against a stand-in user manager (a stubbed `systemctl`), and seen to fail. The `pm`
+made both board edits, with a dated comment on each ticket, in commit 81b4198.
+
+### Condition 3: a `set_aside` that does nothing, against the whole suite
+
+COND3
+
+### Condition 4
+
+COND4
