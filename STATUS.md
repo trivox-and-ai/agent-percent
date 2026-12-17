@@ -22,7 +22,7 @@ its checks; its close waits for the maintainer's answer on F4's one-time outage
 which also waits for a server restart (`admin/requests/2026-12-17-server-restart.md`). AP-53 is done: the deploy's
 snapshot names what it could not copy. AP-28 (the Lab's backlog list), AP-45 and AP-21 (the page's header) are done and
 live. Order, after the maintainer's feedback of 2026-12-17 that the CV and the Agentic Lab are the showstoppers: the CV
-screen (AP-33, in its retro, merges next), then the real CV in the server's private folder (AP-54, light, no longer
+screen (AP-33, done: it shows the CV from the server's private folder, a neutral placeholder until AP-54 fills it), then the real CV in the server's private folder (AP-54, light, no longer
 waiting for AP-46's close); AP-57, the disk kept above what a lab build needs (light, building; it now also carries the
 maintainer's rule that a disk hold ends at its room level, `docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`,
 and clean-up only of what is provably this project's); AP-55 (an obvious bug: since the red key every attempt scores
@@ -36,7 +36,7 @@ the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun a
 AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
 turns where support falls behind. Beside them as light work: AP-54 once AP-33 merges, AP-60's stages up to the plan (now), AP-55's and AP-58's stages up to the plan, the stages up to
 the plan of AP-19 and then AP-32, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's
-backlog list (a table once AP-60 merges), AP-21's header and the CV placeholder now, the CV screen once AP-33 merges, the maintainer's real CV once
+backlog list (a table once AP-60 merges), AP-21's header and the CV placeholder now, the CV screen (placeholder) now, the maintainer's real CV once
 AP-54 is done, the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
 `deploy` takes about 9 of its 12 minutes; AP-12 owns that. One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
