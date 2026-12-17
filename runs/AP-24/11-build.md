@@ -3,11 +3,11 @@ ticket: AP-24
 stage: build
 role: developer
 result: done
-commit:             # the code commits are 8213c98 to 8a4040b and the merge of main d359fb7 (round 1), then 7e1d38c and f4af3d9 (round 2), on agent/AP-24-deploy; this field is for checks only
+commit:             # the code commits are 8213c98 to 8a4040b and the merge of main d359fb7 (round 1), then 7e1d38c and f4af3d9 (round 2), then d84edd3 and 0536ac6 (round 3), on agent/AP-24-deploy; this field is for checks only
 model: opus
 tokens_out: total 304366
 started: 2026-12-16
-ended: 2026-12-16
+ended: 2026-12-17
 ---
 
 ## Summary
@@ -639,3 +639,192 @@ FAILS | round 2: the agent's pid file read as text (the code before round 2) | F
 FAILS | round 2, L12: the head's cap checked only before its last piece | FAILED (failures=1)
 no mutation of its own | round 2: a deeply nested marker (the deploy's and the stand-in's reading) | 
 ```
+
+## Round 3
+
+After the checks of round 2 on bdde87c (`15-compliance.md` clear, `16-review.md` change, `17-test.md` fail). The code
+commit is d84edd3; 0536ac6 only adds a line to the list of what is not mutated.
+
+### The kind of fault, and its members
+
+Row 17 of `17-test.md`: a state file that is a folder (`good`, `failed`, `alarms.json`) made every deploy end with "the
+deploy failed (IsADirectoryError)". Round 2 had made every reader survive any *bytes*; it had not asked what happens when
+the path is not a regular file at all. The kind is "a path the deploy reads or writes is taken to be a regular file".
+Three shapes were tried for every path in round 2's table and for every path the deploy writes: a folder, a named pipe
+and a link to nowhere. Before this round:
+
+- a folder: crash (`IsADirectoryError`) wherever the deploy writes the path (`write()` renames over it, the record log
+  is appended to, the lock is opened, the marker is unlinked), on every run;
+- a pipe: any reader that opens it waits for a writer for ever (the state's lists and JSON files, the pid files,
+  `ideas.jsonl`, `thresholds.toml`, the show's settings, the stand-in's marker), and so would the record log, the lock
+  and the probe's log when opened to write;
+- a link to nowhere: the record log, the lock and the deploy's settings file would be created at the link's target, a
+  write through a link.
+
+### What the code does now
+
+- `open_regular` opens without blocking and returns a file only when `fstat` says regular; `read_bytes` uses it. Every
+  reader in round 2's table goes through it (`State.commits`, `State.read`, the installed units, `deploy.env`,
+  `agent.pid`, `page.pid`, `ideas.jsonl`, `updating`, `thresholds.toml`, `show.env`), so anything else reads as missing.
+- `set_aside` moves a path that should be a regular file but is not to `<name>.damaged`: never emptied, never written
+  through. `write()` calls it for the target and its temporary file; in the state folder `State.mend` calls it and raises
+  the `state-damaged` alarm (its words now cover a file of another shape). The record log, its rotated copies, the
+  lock, `last-poll`, `held.json`, `probe.log` and the marker's removal all go through it.
+- The lock, the record log and the deploy's settings file are opened with `O_NOFOLLOW`.
+- A marker of another shape is read as "an earlier deploy stopped half-way" (as a damaged marker was in round 2): the
+  deploy finishes it and the next poll deploys the new commit.
+- The stand-in's `failed()` in `updating.py` opens its marker the same way, so a pipe cannot stop it answering.
+- `serve.py` already read `deploys.json` only when `is_file()`; the monitor only tests the marker's existence.
+
+### Tests and their failure first
+
+Class `Shapes` in `test_deploy.py`, three tests, each shape tried in turn, each call run in a thread that fails the test
+(and lets the pipe go) if it waits more than 60 s:
+
+- `test_a_state_file_of_another_shape_neither_stops_nor_hangs_the_deploy`: `good`, `failed`, `alarms.json`,
+  `recent.json`, `held.json`, `deploys.jsonl`, `last-poll`, `lock`, `probe.log`, each as a folder, a pipe and a link to
+  nowhere (27 deploys of a page change): exit 0, the new commit deployed, nothing written through the link, the path a
+  regular file or gone afterwards, a folder's contents kept in `<name>.damaged`, the brief names the damage.
+- `test_files_of_the_show_of_another_shape_are_read_as_nothing_and_never_waited_on`: `agent.pid`, `page.pid`,
+  `ideas.jsonl`, `updating` in each shape; the readers return nothing at once, the stand-in reads "being updated", the
+  deploy recovers and then deploys; `thresholds.toml` in each shape gives the default 3 GB.
+- `test_an_installed_unit_or_settings_file_of_another_shape_is_set_aside_and_written_again`: a unit file and
+  `deploy.env` in each shape: install is needed, install writes them again (mode 600), a second install changes
+  nothing; `show.env` as a pipe is refused as missing, without waiting.
+
+Run on the code of bdde87c (the tests added, the code not yet changed):
+
+```
+FAIL: test_a_state_file_of_another_shape_neither_stops_nor_hangs_the_deploy
+AssertionError: 1 != 0 : ('folder', 'good', 'the deploy failed (IsADirectoryError)\n')
+FAIL: test_an_installed_unit_or_settings_file_of_another_shape_is_set_aside_and_written_again
+AssertionError: 1 != 0 : ('folder', 'the deploy failed (IsADirectoryError)\n')
+FAIL: test_files_of_the_show_of_another_shape_are_read_as_nothing_and_never_waited_on
+AssertionError: 1 != 0 : ('folder', 'an earlier deploy stopped half-way: finishing it\nthe deploy failed (IsADirectoryError)\n')
+Ran 3 tests in 3.953s
+FAILED (failures=3)
+```
+
+They pass on d84edd3. One older test had to change: `Install.test_the_settings_file_has_its_mode_before_any_value_is_written`
+watched every `os.fdopen`, and the show's settings are now read through one too; it now counts only descriptors opened
+for writing.
+
+`seen_to_fail_deploy.py` has 14 round-3 mutations (the pipe opened blocking, in the deploy and in the stand-in; nothing
+set aside; a folder emptied instead of set aside; no alarm; the lock, the record log, the probe's log, a write, the
+settings file and the marker's removal each done on what stands there; the show's settings and the thresholds read as
+they stand; a marker that is a link to nowhere taken as no marker). Four round-2 strings were brought up to date with the
+changed lines. Not mutated: the regular-file check itself, since a folder already fails to read and a pipe opened
+without blocking reads as empty; it stays for a device (a link to `/dev/zero` would be read without end), which a test
+cannot offer safely.
+
+### Run 6 of the live suite, on d84edd3
+
+`AGENT_PERCENT_LIVE=t24 python3 -u infra/prod-server/test_deploy_live.py <empty folder>`, started detached with HEAD at
+d84edd3 (the suite clones HEAD), test names only. The commits after it (0536ac6 and this record) change neither the
+deploy, the units, the show nor the page: `git diff d84edd3 HEAD --stat` names only `seen_to_fail_deploy.py` and this
+file. Result: **all passed**, no `FAIL` line. `deploy install` ran twice on the real user manager, and the second run
+changed nothing ("the deploy's settings are unchanged", "units unchanged"); both test timers were listed; 0 leftovers;
+the live show's unit (ActiveEnterTimestampMonotonic=6807568732201) and the live lab's container (c0ab9ce783d8, started
+2026-12-16T08:50:04Z) were the same before and after. Read again on 2026-12-17 after the session's interruption: the same
+values, the show active, 0 test units, unit files, containers or images.
+
+The output, with the home folder as `~` and the lines of the timer list's table left out (they carry only times):
+
+```
+live before: unit ActiveState=active SubState=exited ActiveEnterTimestampMonotonic=6807568732201; lab c0ab9ce783d8 2026-12-16T08:50:04.310010702Z true
+disk before the start: allows-build exit 0, free 4.84 GB, lab image 0.912 GB, needed 4.37 GB, margin 0.47 GB
+## 1. A local test origin from this checkout's HEAD, a test clone marked `test`, test settings
+PASS the test clone is clean and marked test
+## 2. Condition 3: the show's unit of the new code alone, no page unit installed: the page answers
+PASS no page unit is installed
+PASS the test show started from the new code: active
+PASS the page answers, started by `show start` itself: 200 page
+## 3. `deploy install` with test names, on the real manager; a second run changes nothing
+PASS before: no test timer: 0 timers listed.
+the deploy's settings are written: 3 of 3 values, mode 600
+units installed: agent-percent-t24-show.service agent-percent-t24-page.socket agent-percent-t24-page.service agent-percent-t24-updating.service agent-percent-t24-deploy.service agent-percent-t24-deploy.timer agent-percent-t24-monitor.service agent-percent-t24-monitor.timer
+timers enabled; Linger=yes
+
+the deploy's settings are unchanged
+units unchanged
+timers enabled; Linger=yes
+
+PASS install worked twice
+PASS the second install changed nothing
+PASS both test timers are listed
+PASS the settings file is mode 600
+PASS the user lingers: Linger=yes
+PASS no push topic under the monitor's own home
+## 4. The test monitor runs by its timer
+PASS the test monitor's timer wrote a reading
+## 5. The cutover: the first change of the runner moves the page out of the show into its own unit and socket; the stand-in answers from the old page's stop until the new page is back (condition 1)
+show: unit exit 0, 5.3 s; samples at 0.05 s: 153, kinds ['none', 'page', 'updating'], longest run without an answer 1; at 1 s: 3 seconds down in 1 outages, 9 samples
+record: {"after": "3f77bd07e378a3c0df37fcd2f78498d4316a9b65", "before": "dc4dcc952ae7cc620b28b6998011726f7b0d5d95", "checks": {"downtime_seconds": 2, "public_check": 0, "results_check": "ok"}, "ended": "2026-12-16T16:22:59Z", "free_mb": 4842, "group": "show", "health": {"a": "pass", "b": "pass", "c": "pass", "d": "pass"}, "idea": "none", "image_mb": 912, "restarted": ["page", "show"], "result": "deployed", "rollback": null, "started": "2026-12-16T16:22:54Z", "target": "3f77bd07e378a3c0df37fcd2f78498d4316a9b65", "ticket": "AP-24", "updating_seconds": 2}
+PASS deployed
+PASS the stand-in answered during the restart
+PASS at most one failed sample in a row at each switch: 1
+PASS the page now runs in its own unit, on the held port
+PASS all four health parts passed: {'a': 'pass', 'b': 'pass', 'c': 'pass', 'd': 'pass'}
+## 6. A change of the page alone: the page restarts through its unit and outlives the deploy (04 cond. 2)
+page: unit exit 0, 1.3 s; samples at 0.05 s: 74, kinds ['page'], longest run without an answer 0; at 1 s: 0 seconds down in 0 outages, 5 samples
+record: {"after": "81bc56b3a965453c590f489962b7524da6df06f9", "before": "3f77bd07e378a3c0df37fcd2f78498d4316a9b65", "checks": {"downtime_seconds": 0, "public_check": 0, "results_check": "ok"}, "ended": "2026-12-16T16:23:03Z", "free_mb": 4842, "group": "page", "health": {"a": "pass", "b": "pass", "c": "skip", "d": "pass"}, "idea": null, "image_mb": 912, "restarted": ["page"], "result": "deployed", "rollback": null, "started": "2026-12-16T16:23:02Z", "target": "81bc56b3a965453c590f489962b7524da6df06f9", "ticket": "AP-24", "updating_seconds": 0}
+PASS deployed as a page change
+PASS no failed sample at the page's restart
+PASS the page answers after the deploy ended: 200 page
+PASS /version names the deployed commit as head and started
+PASS no process is left in the deploy unit's cgroup: 0 left
+PASS the page's process is in the page's own unit
+PASS the deploy's unit is not active
+## 7. Condition 5: with the marker the monitor restarts nothing; without it, its restart of the show brings a hung page back
+PASS with the marker: no restart in three rounds
+PASS without it: the monitor restarted the show and the page came back
+PASS the hung page was replaced
+monitor's alarms.log: 2026-12-16T16:28:04Z {"alarm": "page", "event": "opened", "level": "critical", "value": 0, "threshold": 2, "action": "the show was restarted once at 16:28 UTC"}
+## 8. A change of the lab: a real build with the labels, health part (c) on the real daemon, the prune
+disk before the lab's build: allows-build exit 0, free 4.84 GB, lab image 0.912 GB, needed 4.37 GB, margin 0.47 GB
+lab: unit exit 0, 6.8 s; samples at 0.05 s: 171, kinds ['page', 'updating'], longest run without an answer 0; at 1 s: 2 seconds down in 1 outages, 10 samples
+record: {"after": "e37f5d65b7e2dda638f266c7f71a452dd391b39f", "before": "81bc56b3a965453c590f489962b7524da6df06f9", "checks": {"downtime_seconds": 2, "public_check": 0, "results_check": "ok"}, "ended": "2026-12-16T16:28:20Z", "free_mb": 4842, "group": "show", "health": {"a": "pass", "b": "pass", "c": "pass", "d": "pass"}, "idea": "none", "image_mb": 912, "restarted": ["page", "show"], "result": "deployed", "rollback": null, "started": "2026-12-16T16:28:13Z", "target": "e37f5d65b7e2dda638f266c7f71a452dd391b39f", "ticket": "AP-24", "updating_seconds": 2}
+PASS deployed with a build
+PASS condition 1: the stand-in answered from the stop until the page was back
+PASS at most one failed sample in a row at each switch of a show restart
+PASS the image carries the project's label and the deployed tree
+PASS the lab's container runs that image
+PASS the image before is kept as :previous
+## 9. A deliberately broken commit: health (d) fails, the deploy rolls back to the last good commit
+broken: unit exit 1, 116.9 s; samples at 0.05 s: 2261, kinds ['page'], longest run without an answer 0; at 1 s: 0 seconds down in 0 outages, 120 samples
+record: {"after": "e37f5d65b7e2dda638f266c7f71a452dd391b39f", "before": "e37f5d65b7e2dda638f266c7f71a452dd391b39f", "checks": {"downtime_seconds": 0, "public_check": null, "results_check": null}, "ended": "2026-12-16T16:30:20Z", "free_mb": 4842, "group": "page", "health": {"a": "pass", "b": "pass", "c": "skip", "d": "fail"}, "idea": null, "image_mb": 912, "restarted": ["page"], "result": "rolled-back", "rollback": {"health": {"a": "pass", "b": "pass", "c": "skip", "d": "pass"}, "to": "e37f5d65b7e2dda638f266c7f71a452dd391b39f"}, "started": "2026-12-16T16:28:24Z", "target": "69b9ffcd58250a81cbd9e9659b0acf46ae7d3ffb", "ticket": "AP-99", "updating_seconds": 0}
+PASS no failed sample through the broken page and the rollback
+PASS rolled back to the last good commit
+PASS part d failed, the rollback passed
+brief: Deploy: 1 open alarm(s). | - warning: the deploy of 69b9ffc (AP-99) failed its health check and was rolled back to e37f5d6; it is not tried again by itself, a newer merge deploys normally (reopen the ticket).
+PASS the alarm names the ticket
+## 10. A merge is deployed by the timer within ten minutes, without a person
+the merge at 16:30:47 UTC, the deploy began 256 s later; record: {"after": "22f01f018743bec97885e2972ca7e33d521cf095", "before": "e37f5d65b7e2dda638f266c7f71a452dd391b39f", "checks": {"downtime_seconds": null, "public_check": 0, "results_check": null}, "ended": "2026-12-16T16:35:04Z", "free_mb": 4842, "group": "nothing", "health": {"a": "pass", "b": "pass", "c": "skip", "d": "pass"}, "idea": null, "image_mb": 912, "restarted": [], "result": "deployed", "rollback": null, "started": "2026-12-16T16:35:04Z", "target": "22f01f018743bec97885e2972ca7e33d521cf095", "ticket": "AP-24", "updating_seconds": null}
+PASS deployed within ten minutes of the merge
+## 11. Seen to fail on the real manager: what 04's conditions 1 and 2 guard against
+PASS plan 02's form: a stand-in started from the show's ExecStop is killed with the show's unit
+PASS a process that a oneshot unit started with setsid does not outlive it
+## 12. L11 on the real daemon: a labelled and an unlabelled dangling test image; only the labelled one goes
+disk before two tiny test images: allows-build exit 0, free 4.84 GB, lab image 0.912 GB, needed 4.37 GB, margin 0.47 GB
+PASS the labelled dangling image is gone
+PASS the unlabelled one stays
+PASS no other dangling image went: 2 before, 1 after
+## 13. Everything removed; the leftovers counted
+leftovers: 0 unit files, 0 loaded units, 0 containers, 0 images of the test lab, 0 labelled images, 0 files in the folder: 0 in all
+PASS no leftover
+live after: unit ActiveState=active SubState=exited ActiveEnterTimestampMonotonic=6807568732201; lab c0ab9ce783d8 2026-12-16T08:50:04.310010702Z true
+PASS the live show's unit and lab are unchanged
+PASS no call named the public lab
+all passed
+```
+
+### Who can repeat run 6
+
+An independent checker cannot reproduce run 6 on this machine without touching the user service manager that holds the
+live show: the suite installs and starts units, timers and a socket in that manager, under test names but in the same
+manager. That is why the review and the test of round 2 could not prove the install item themselves. The independent
+re-run belongs to AP-49 (the forge), which gives a separate manager; the coordinator adds the item there.
+
+### Results of round 3 (on 0536ac6)
+
+PENDING
