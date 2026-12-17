@@ -47,6 +47,7 @@ JPEG = b"\xff\xd8\xff\xe0" + bytes(64) + b"\xff\xd9"
 # The files of the real tree a world's commits carry; everything else in it is made up.
 CARRIED = [
     "infra/prod-server/deploy", "infra/prod-server/downtime", "infra/prod-server/public-check",
+    "infra/prod-server/public-name",
     "infra/prod-server/results-check", "infra/prod-server/agent-percent-show.service",
     "infra/prod-server/agent-percent-page.socket", "infra/prod-server/agent-percent-page.service",
     "infra/prod-server/agent-percent-updating.service",
@@ -446,6 +447,20 @@ class TheDeploy(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(world.head(), new)
         self.assertEqual(world.records()[-1]["result"], "deployed")
+
+    def test_a_deploy_that_passes_records_the_code_of_public_check(self):
+        """AP-45 condition 13: public-check runs in the world with its helper, and its code reaches the record."""
+        world = World(self)
+        world.lab_running()
+        (world.bin / "curl").write_text("#!/bin/sh\nprintf 200\n")  # the world reaches no network
+        (world.bin / "curl").chmod(0o755)
+        (world.home / "deploy.env").write_text(f"AGENT_PERCENT_HOST={SECRET_HOST}\n{SECRET_LINE}\n")
+        world.commit("docs: a second note", {"docs/two.md": "two\n"}, push=True)
+        code, text = world.deploy()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(world.records()[-1]["result"], "deployed")
+        self.assertEqual(world.records()[-1]["checks"]["public_check"], 200)
+        scan(self, world.outputs())
 
     def test_a_tag_annotated_or_light_is_deployed(self):
         world = World(self)
@@ -1246,7 +1261,29 @@ class Health(unittest.TestCase):
         self.assertEqual(codes[-1], "200")
         self.assertGreaterEqual(probe.updating, 1)
         done = sh(str(HERE / "downtime"), str(world.root / "probe.log"))
-        self.assertRegex(done.stdout, r"^[1-3] seconds down in 1 outages")
+        self.assertRegex(done.stdout, r"^[1-3] seconds down in 1 outage,")
+
+    def test_the_deploy_reads_the_seconds_of_downtime_whatever_the_count_of_outages(self):
+        """AP-45 condition 11: the first line of downtime, read as tool() reads it, by the pattern deploy holds."""
+        source = (HERE / "deploy").read_text()
+        patterns = re.findall(r'number = re\.match\(r"([^"]+)", line\)', source)
+        self.assertEqual(patterns, [r"(\d+) seconds"], "deploy reads downtime by one pattern")
+        self.assertIn('code, line = tool("downtime", ', source)
+        cases = [(["10:00:00 200", "10:00:01 200"], 0),
+                 (["10:00:00 200", "10:00:01 503", "10:00:04 200"], 3),
+                 (["10:00:00 200", "10:00:01 503", "10:00:04 200", "10:00:05 000", "10:00:07 200"], 5)]
+        read = []
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "probe.log"
+            for lines, seconds in cases:
+                log.write_text("".join(line + "\n" for line in lines))
+                done = sh(str(HERE / "downtime"), str(log), check=False)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                line = (done.stdout.splitlines() or [""])[0][:200]
+                number = re.match(patterns[0], line)
+                self.assertIsNotNone(number, line)
+                read.append(int(number[1]))
+        self.assertEqual(read, [seconds for _, seconds in cases])
 
 
 class Rollback(unittest.TestCase):

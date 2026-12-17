@@ -14,6 +14,8 @@ is known to be good and denies the rest; a list of what is bad is never complete
 For each case it must stop, the plan names, one row per case and never one row for a group, the broken version that lets that case
 through. A refusal check
 that passes on today's code shows nothing until that version makes it fail.
+The build applies the broken versions by a script committed with the change. Each version is an exact-text replacement
+that the script asserts occurs once. The record lists each version with the test that failed.
 A test that stops, breaks or fakes a step counts how often its stop fired and asserts that it did: seeing it fail on the
 old code does not show that it still fires on the new. A kill or crash is simulated so that the code's own clean-up does
 not run, not by an error the code catches.
@@ -44,8 +46,10 @@ included, reaches `main` through its own pull request first; never merge such a 
    again. No check starts on a commit CI has not passed.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
-   describe the change to any of them. When an item can be proven only by a running service, tell the tester it may
-   run one test show of its own (`LAB_NAME=agent-percent-lab-<suffix>` and a port of its own), never the live one.
+   describe the change to any of them. Tell the tester whether the heavy slot is free
+   (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). When an item can be proven only by a running service,
+   and the slot is free, tell the tester it may run one test show of its own (`LAB_NAME=agent-percent-lab-<suffix>` and
+   a port of its own), never the live one.
    When an item is proven by files the tester puts in `runs/<KEY>/` (screenshots, recordings), the tester runs alone
    first; its record and those files are committed, and compliance and review then start on that commit.
 
