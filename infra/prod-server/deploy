@@ -8,6 +8,8 @@ itself (AP-24). It replaces show-checkout for every later step; the steps and th
     deploy install        the deploy's settings file and the units of the deploy, the page, the stand-in and the
                           monitor, from this checkout, as timers of the project's user; idempotent
     deploy brief          the deploy's open alarms, for the admin session's start (nothing when there is none)
+    deploy room           what `held()` would answer for a build of the lab: the free space, the need and its parts, in
+                          decimal MB; reads only, takes no lock and changes nothing; exit 0 no hold, 3 a hold (AP-57)
 
 It acts only on the names of its settings (AGENT_PERCENT_PORT, LAB_NAME, AGENT_PERCENT_HOST from its own settings
 file, AGENT_PERCENT_UNITS for the unit names): a clone marked `show` only on the public ones, a clone marked `test`
@@ -17,6 +19,7 @@ disk, 4 another deploy is running, 5 the public repository did not answer.
 """
 import contextlib
 import fcntl
+import importlib.util
 import json
 import os
 import re
@@ -48,6 +51,7 @@ SHOW_START_SECONDS = 900   # TimeoutStartSec of agent-percent-show.service
 SHOW_STOP_SECONDS = 120    # its stop, with room
 RESTART_SECONDS = SHOW_START_SECONDS + SHOW_STOP_SECONDS
 BUILD_SECONDS = 600
+MAKE_ROOM_SECONDS = 420    # the monitor's clean-up for room: one look at the image and three prunes, each bounded by it
 IDEA_LIMIT = 600           # how long a running idea is waited for
 HEALTH_SECONDS = 120       # the health check, from the moment the show's unit is active
 HEALTH_EVERY = 5
@@ -62,11 +66,10 @@ SNAPSHOT_COPY = 8 * 2 ** 20  # files up to this are copied for results-check, la
 LIST_CAP = 200             # failed and good commits
 RECORDS_BYTES = 2 ** 20    # deploys.jsonl, two old copies
 SHOWN_RECORDS = 50         # results/deploys.json, served at /deploys
-HEADROOM = 1.5             # free space must exceed the monitor's critical level plus this many lab images
 SLACK = 300                # every other step together (git, docker inspect, the checks of AP-43, a stop of the page)
-# The longest a deploy may run: one fetch and one build, the idea's wait, and two restarts with their health checks
+# The longest a deploy may run: one fetch, one clean-up for room, one build, the idea's wait, and two restarts with their health checks
 # and the page's start (the deploy's own and a rollback's). agent-percent-deploy.service's TimeoutStartSec is not less.
-WORST_CASE = (GIT_SECONDS + BUILD_SECONDS + IDEA_LIMIT
+WORST_CASE = (GIT_SECONDS + MAKE_ROOM_SECONDS + BUILD_SECONDS + IDEA_LIMIT
               + 2 * (RESTART_SECONDS + HEALTH_SECONDS + 3 * SYSTEMCTL_SECONDS) + SLACK)
 
 OK, FAILED, REFUSED, HELD, BUSY, UNREACHABLE = 0, 1, 2, 3, 4, 5
@@ -604,28 +607,75 @@ def tree_of(commit):
     return out if COMMIT.fullmatch(out) else "none"
 
 
-def critical_free_gb():
+TOO_LITTLE_ROOM = "the disk has too little room for a build of the lab beside the image it has"
+NO_NEED = "the room a build of the lab needs could not be worked out, so no image is built"
+
+
+def monitor_code():
+    """The running checkout's resource monitor as a module: its `build_need` is the one place that computes the room a
+    build needs (AP-57). Importing it runs nothing (the monitor starts only as a program)."""
+    spec = importlib.util.spec_from_file_location("agent_percent_monitor", MONITOR)
+    module = importlib.util.module_from_spec(spec)
+    writes, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # a cache file would be a change in the checkout
     try:
-        config = tomllib.loads(read_bytes(CHECKOUT / "infra" / "monitor" / "thresholds.toml").decode())
-        return float(config["filesystems"]["main"].get("critical_free_gb", 3))
-    except (AttributeError, ValueError, KeyError, TypeError):
-        return 3.0
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = writes
+    return module
+
+
+def room(settings):
+    """The room a build of the lab needs, in bytes: free and total space of the disk the show builds on, the lab
+    image's size (1 GB when there is none), and the monitor's own figures of the need. Raises when anything is not as
+    expected: the caller holds the build."""
+    data = read_bytes(MONITOR.parent / "thresholds.toml")
+    if data is None:
+        raise ValueError("no levels")
+    config = tomllib.loads(data.decode())
+    present = image(settings)
+    size = present[2] if present else 10 ** 9
+    stat = os.statvfs(Path.home())
+    total, free = stat.f_blocks * stat.f_frsize, stat.f_bavail * stat.f_frsize
+    return {"free": free, "total": total, "size": size, **monitor_code().build_need(config, total, size)}
 
 
 def held(settings):
-    """None when a build may run, else the reason in plain words. Any answer of the monitor but 0 is a hold."""
+    """None when a build may run, else the reason in plain words. Any answer of the monitor but 0 is a hold, and so is
+    a need that cannot be worked out."""
     if not MONITOR.is_file():
         return "the resource monitor is not in this checkout, so no image is built"
     code, _ = run([sys.executable, str(MONITOR), "allows-build"], 60, check=False)
     if code != 0:
         return "the disk is nearly full: the resource monitor holds image builds and pulls"
-    present = image(settings)
-    size = present[2] if present else 10 ** 9
-    stat = os.statvfs(Path.home())
-    free = stat.f_bavail * stat.f_frsize
-    if free < critical_free_gb() * 10 ** 9 + HEADROOM * size:
-        return "the disk has too little room for a build of the lab beside the image it has"
+    try:
+        figures = room(settings)
+    except Exception:
+        return NO_NEED
+    if figures["free"] < figures["need"]:
+        return TOO_LITTLE_ROOM
     return None
+
+
+def make_room():
+    """Asks the monitor, once, to remove the project's own rebuildable data. The deploy holds its lock, and says so."""
+    code, _ = run([sys.executable, str(MONITOR), "make-room", "--locked"], MAKE_ROOM_SECONDS, check=False)
+    say(f"the clean-up for room ended with {code}")
+
+
+def room_report(settings):
+    """(lines, reason): the figures of `held()` in decimal MB, and the reason it gives, or None."""
+    reason = held(settings)
+    try:
+        figures = room(settings)
+    except Exception:
+        return [NO_NEED], reason
+    mb = lambda value: round(value / 10 ** 6)  # noqa: E731
+    return [f"free {mb(figures['free'])} MB of {mb(figures['total'])} MB",
+            f"critical level {mb(figures['critical'])} MB (the stricter rule: {figures['rule']})",
+            f"lab image {mb(figures['size'])} MB, headroom {mb(figures['headroom'])} MB",
+            f"need {mb(figures['need'])} MB, free above it {mb(figures['free'] - figures['need'])} MB, "
+            f"with the margin {mb(figures['need'] + figures['margin'])} MB",
+            "held: " + reason if reason else "no hold"], reason
 
 
 def build(settings, commit, folder):
@@ -960,6 +1010,9 @@ def deploy(settings, state, target_text, auto=False):
     fields["group"] = group
     if lab:
         reason = held(settings)
+        if reason == TOO_LITTLE_ROOM:  # once: the monitor's clean-up of the project's own data, then the same question
+            make_room()
+            reason = held(settings)
         if reason:
             say(f"held: {reason}. No image is built or pulled, and nothing was changed.")
             if state.read("held.json", {}).get("target") != target:
@@ -1185,6 +1238,10 @@ def main(argv=None):
         except Exception:
             pass
         return OK
+    if command == "room":
+        lines, reason = room_report(settings)
+        print("\n".join(lines))
+        return HELD if reason else OK
     if command not in ("", "auto", "health", "install") and not TARGET.fullmatch(command):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return REFUSED

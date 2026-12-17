@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -299,8 +300,11 @@ class World:
         # holds only where a test makes the image too large to fit.
         thresholds = self.src / "infra" / "monitor" / "thresholds.toml"
         text = thresholds.read_text()
-        assert "critical_free_gb = 3 " in text
-        thresholds.write_text(text.replace("critical_free_gb = 3 ", "critical_free_gb = 0.001 "))
+        assert "critical_free_gb = 3 " in text and "critical_percent = 92\n" in text
+        # Both of the monitor's critical levels (AP-57's need uses the stricter) are lowered to nothing, and the margin
+        # no longer matters here; a test that wants the room to be short makes the image large.
+        thresholds.write_text(text.replace("critical_free_gb = 3 ", "critical_free_gb = 0.001 ")
+                              .replace("critical_percent = 92\n", "critical_percent = 100\n", 1))
         self.commit("first")
         self.origin = self.root / "origin.git"
         self.git("clone", "--quiet", "--bare", str(self.src), str(self.origin))
@@ -716,9 +720,9 @@ class ByItself(unittest.TestCase):
         limit = int(re.search(r"^TimeoutStartSec=(\d+)$", text, re.M)[1])
         source = (HERE / "deploy").read_text()
         values = {name: int(re.search(rf"^{name} = (\d+)", source, re.M)[1]) for name in
-                  ("GIT_SECONDS", "BUILD_SECONDS", "IDEA_LIMIT", "SHOW_START_SECONDS", "SHOW_STOP_SECONDS",
+                  ("GIT_SECONDS", "MAKE_ROOM_SECONDS", "BUILD_SECONDS", "IDEA_LIMIT", "SHOW_START_SECONDS", "SHOW_STOP_SECONDS",
                    "HEALTH_SECONDS", "SYSTEMCTL_SECONDS", "SLACK")}
-        total = (values["GIT_SECONDS"] + values["BUILD_SECONDS"] + values["IDEA_LIMIT"]
+        total = (values["GIT_SECONDS"] + values["MAKE_ROOM_SECONDS"] + values["BUILD_SECONDS"] + values["IDEA_LIMIT"]
                  + 2 * (values["SHOW_START_SECONDS"] + values["SHOW_STOP_SECONDS"] + values["HEALTH_SECONDS"]
                         + 3 * values["SYSTEMCTL_SECONDS"]) + values["SLACK"])
         self.assertGreaterEqual(limit, total)
@@ -785,6 +789,204 @@ class Names(unittest.TestCase):
                 self.assertEqual(world.restarts(), [])
 
 
+STUB_MONITOR = '''import sys
+from pathlib import Path
+HERE = Path(__file__).resolve().parent
+if __name__ != "__main__" and (HERE / "unimportable").exists():
+    raise ImportError("a monitor that cannot be imported")
+
+
+def build_need(config, total, image):
+    if (HERE / "broken").exists():
+        raise RuntimeError("the monitor cannot work out the need")
+    need = int((HERE / "need").read_text())
+    return {"critical": need, "rule": "free space", "headroom": 0, "need": need, "margin": 0}
+
+
+if __name__ == "__main__":
+    what = sys.argv[1:]
+    with open(HERE / "calls", "a") as calls:
+        calls.write(" ".join(what) + "\\n")
+    if what[0] == "allows-build":
+        sys.exit(1 if (HERE / "hold").exists() else 0)
+    if what[0] == "make-room" and (HERE / "makes").exists():
+        (HERE / "need").write_text("1")
+'''
+
+
+class Room(unittest.TestCase):
+    """The room a build of the lab needs (AP-57): the need is the monitor's own function, a short disk gets one
+    clean-up before a hold, and `deploy room` reads and changes nothing."""
+
+    def lab_world(self):
+        world = World(self)
+        world.lab_running()
+        world.commit("lab", {"services/runner/lab/lab.py": "# a new lab\n"}, push=True)
+        return world
+
+    def stub(self, world, module, need=10 ** 18, **files):
+        """The monitor replaced by a stub that writes down each call; `files` names the switches it reads."""
+        folder = world.root / "stub-monitor"
+        folder.mkdir()
+        (folder / "monitor.py").write_text(STUB_MONITOR)
+        (folder / "thresholds.toml").write_text("")
+        (folder / "need").write_text(str(need))
+        for name in files:
+            (folder / name).write_text("")
+        module.MONITOR = folder / "monitor.py"
+        return folder
+
+    def calls(self, folder):
+        path = folder / "calls"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def disk(self, total, free):
+        stat = types.SimpleNamespace(f_blocks=total // 4096, f_frsize=4096, f_bavail=free // 4096)
+        return mock.patch.object(os, "statvfs", lambda path: stat)
+
+    def real_levels(self, world):
+        """The repository's own levels, with the headroom of the test's choice, in the world's checkout."""
+        text = (REPO / "infra" / "monitor" / "thresholds.toml").read_text()
+        (world.checkout / "infra" / "monitor" / "thresholds.toml").write_text(text)
+
+    def test_a_short_disk_gets_one_clean_up_and_then_the_same_question(self):
+        world = self.lab_world()
+        module = world.load()
+        folder = self.stub(world, module, makes=True)
+        code, text = world.deploy()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.calls(folder), ["allows-build", "make-room --locked", "allows-build"])
+        self.assertIn("build", [c[0] for c in world.calls("docker")])
+        self.assertIn("the clean-up for room ended with 0", text)
+
+    def test_a_clean_up_that_does_not_make_room_is_a_hold_and_is_asked_once_per_deploy(self):
+        world = self.lab_world()
+        module = world.load()
+        folder = self.stub(world, module)
+        for count in (1, 2):
+            code, text = world.deploy("auto")
+            self.assertEqual(code, 3, text)
+            self.assertIn("too little room", text)
+            self.assertEqual([c for c in self.calls(folder) if c.startswith("make-room")], ["make-room --locked"] * count)
+        self.assertNotIn("build", [c[0] for c in world.calls("docker")])
+        self.assertEqual([r["result"] for r in world.records()], ["held"])
+
+    def test_a_hold_of_the_monitor_is_not_asked_for_room(self):
+        world = self.lab_world()
+        module = world.load()
+        folder = self.stub(world, module, hold=True)
+        code, text = world.deploy()
+        self.assertEqual(code, 3, text)
+        self.assertIn("the disk is nearly full", text)
+        self.assertEqual([c for c in self.calls(folder) if c.startswith("make-room")], [])
+
+    def test_a_monitor_that_cannot_say_what_a_build_needs_is_a_hold_with_its_own_words(self):
+        for switch in ("broken", "unimportable"):
+            with self.subTest(switch):
+                world = self.lab_world()
+                module = world.load()
+                folder = self.stub(world, module, **{switch: True})
+                code, text = world.deploy()
+                self.assertEqual(code, 3, text)
+                self.assertIn("could not be worked out", text)
+                self.assertNotIn("too little room", text)
+                self.assertEqual([c for c in self.calls(folder) if c.startswith("make-room")], [])
+                self.assertNotIn("build", [c[0] for c in world.calls("docker")])
+                self.assertNotIn("RuntimeError", text + " ".join(world.outputs().values()))
+
+    def test_the_need_is_the_stricter_critical_level_plus_the_headroom_to_the_byte(self):
+        world = self.lab_world()
+        self.real_levels(world)
+        module = world.load()
+        data = world.docker_state()
+        data["images"]["sha256:" + "a" * 64]["size"] = 10 ** 9
+        (world.fake / "docker.json").write_text(json.dumps(data))
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            settings = module.Settings()
+            need = 40 * 10 ** 9 * 8 / 100 + 1.5 * 10 ** 9  # the percentage rule's 3.2 GB beats the absolute 3 GB
+            with self.disk(40 * 10 ** 9, int(need) - 4096):
+                self.assertEqual(module.held(settings), module.TOO_LITTLE_ROOM)
+            with self.disk(40 * 10 ** 9, int(need) + 4096):
+                self.assertIsNone(module.held(settings))
+
+    def test_the_deploy_and_the_monitor_give_the_same_need(self):
+        import monitor as monitor_code
+        world = self.lab_world()
+        text = (REPO / "infra" / "monitor" / "thresholds.toml").read_text()
+        text = text.replace("build_headroom_images = 1.5", "build_headroom_images = 7")  # not the deploy's own number
+        self.assertIn("build_headroom_images = 7", text)
+        (world.checkout / "infra" / "monitor" / "thresholds.toml").write_text(text)
+        module = world.load()
+        with mock.patch.dict(os.environ, world.env, clear=True), self.disk(40 * 10 ** 9, 9 * 10 ** 9):
+            figures = module.room(module.Settings())
+        config = monitor_code.load_config(world.checkout / "infra" / "monitor" / "thresholds.toml")
+        own = monitor_code.build_need(config, 40 * 10 ** 9, figures["size"])
+        self.assertEqual({name: figures[name] for name in own}, own)
+        self.assertEqual(figures["headroom"], 7 * figures["size"])
+
+    def test_deploy_room_reads_and_changes_nothing(self):
+        world = self.lab_world()
+        self.real_levels(world)
+
+        def tree():
+            return sorted((str(p.relative_to(world.root)), p.stat().st_mtime_ns) for p in world.root.rglob("*")
+                          if p.is_file() and ".git" not in p.parts and p.parts[len(world.root.parts)] != "fake")
+        before, state_existed = tree(), world.state.exists()
+        for free, code, words in ((9 * 10 ** 9, 0, "no hold"), (10 ** 9, 3, "held: the disk has too little room")):
+            with self.disk(40 * 10 ** 9, free):
+                result, text = world.deploy("room")
+            self.assertEqual(result, code, text)
+            self.assertIn(words, text)
+            for part in ("free ", "critical level 3200 MB (the stricter rule: percent used)", "lab image 0 MB", "need "):
+                self.assertIn(part, text)
+        self.assertEqual(tree(), before)
+        self.assertEqual(world.state.exists(), state_existed)
+        self.assertEqual(world.records(), [])
+
+    def test_deploy_room_follows_the_levels_file(self):
+        world = self.lab_world()
+        self.real_levels(world)
+        text = (world.checkout / "infra" / "monitor" / "thresholds.toml").read_text()
+        data = world.docker_state()
+        data["images"]["sha256:" + "a" * 64]["size"] = 10 ** 9
+        (world.fake / "docker.json").write_text(json.dumps(data))
+        with self.disk(40 * 10 ** 9, 9 * 10 ** 9):
+            self.assertEqual(world.deploy("room")[0], 0)
+            (world.checkout / "infra" / "monitor" / "thresholds.toml").write_text(
+                text.replace("build_headroom_images = 1.5", "build_headroom_images = 100"))
+            code, out = world.deploy("room")
+        self.assertEqual(code, 3, out)
+        self.assertIn("held: the disk has too little room", out)
+
+    def test_a_clean_up_of_the_monitor_holding_the_lock_makes_the_deploy_end_busy(self):
+        import monitor as monitor_code
+        world = self.lab_world()
+        world.state.mkdir(parents=True, exist_ok=True)
+        before = world.head()
+        with mock.patch.dict(os.environ, {"AGENT_PERCENT_DEPLOY_STATE": str(world.state)}):
+            with monitor_code.Monitor.deploy_lock(None) as free:
+                self.assertTrue(free)
+                code, text = world.deploy()
+        self.assertEqual(code, 4, text)
+        self.assertIn("busy", text)
+        self.assertEqual(world.head(), before)
+        code, text = world.deploy()  # the lock was let go
+        self.assertEqual(code, 0, text)
+
+    def test_the_monitor_finds_the_deploys_lock_where_the_deploy_keeps_it(self):
+        import monitor as monitor_code
+        world = World(self, page=False)
+        module = world.load()
+        for env in ({}, {"XDG_STATE_HOME": "/somewhere/state"}, {"AGENT_PERCENT_DEPLOY_STATE": "/x/deploy"},
+                    {"XDG_STATE_HOME": "/s", "AGENT_PERCENT_DEPLOY_STATE": "/y"}):
+            with mock.patch.dict(os.environ, {"HOME": "/h"}, clear=True):
+                self.assertEqual(monitor_code.deploy_state_folder(env), module.Settings(env).state, env)
+
+    def test_the_command_names_itself_in_the_documentation_of_the_deploy(self):
+        text = (HERE / "deploy").read_text()
+        self.assertIn("deploy room", text.split('"""')[1])
+
+
 class Hold(unittest.TestCase):
     def held(self, monitor_text=None, missing=False, marker=False):
         world = World(self)
@@ -827,7 +1029,7 @@ class Hold(unittest.TestCase):
         world = World(self)
         world.lab_running()
         data = world.docker_state()
-        data["images"]["sha256:" + "a" * 64]["size"] = 10 ** 15
+        data["images"]["sha256:" + "a" * 64]["size"] = 10 ** 14
         (world.fake / "docker.json").write_text(json.dumps(data))
         world.commit("lab", {"services/runner/lab/lab.py": "# a new lab\n"}, push=True)
         code, text = world.deploy()
@@ -1524,7 +1726,8 @@ class Damaged(unittest.TestCase):
         self.assertEqual(module.read_marker(), {})
         thresholds = world.checkout / "infra" / "monitor" / "thresholds.toml"
         thresholds.write_bytes(self.BAD)
-        self.assertEqual(module.critical_free_gb(), 3.0)
+        with mock.patch.dict(os.environ, world.env, clear=True), self.assertRaises(Exception):
+            module.room(module.Settings())  # the need cannot be worked out from a damaged file: the caller holds
         marker = REPO / "services" / "runner" / "results" / "updating"
         with mock.patch.object(updating, "MARKER", results / "updating"):
             for data in (self.BAD, b"[" * 100000):
@@ -1636,7 +1839,14 @@ class Shapes(unittest.TestCase):
         saved = thresholds.read_bytes()
         for shape in self.SHAPES:
             self.make(thresholds, shape, aim)
-            self.assertEqual(self.bounded(module.critical_free_gb, [thresholds]), 3.0, shape)
+            def worked_out():
+                with mock.patch.dict(os.environ, world.env, clear=True):
+                    try:
+                        module.room(module.Settings())
+                        return True
+                    except Exception:
+                        return False
+            self.assertFalse(self.bounded(worked_out, [thresholds]), shape)
         thresholds.unlink() if thresholds.is_symlink() or not thresholds.is_dir() else shutil.rmtree(thresholds)
         thresholds.write_bytes(saved)
 
