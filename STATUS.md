@@ -90,6 +90,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       write of `alarms-public.json`, a Bug ranked first (AP-48, done); the first live deploy, which installs the monitor on
       the show's checkout and proves it and the deploy on the live show, right after AP-24 (AP-46); and the
       development state reaching the page from the installed exporter and monitor, after AP-24 and AP-25 (AP-47).
+      AP-25's build (2026-12-17) proves the exporter, the route and the Lab's block beside the show, with a loop for the
+      timer and a stand-in session; the installed timer, a real alarm, a real session and the CPU share over an hour
+      remain AP-47's.
 
 ## Key facts
 
