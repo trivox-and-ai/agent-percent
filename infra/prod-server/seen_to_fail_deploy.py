@@ -416,6 +416,10 @@ NOT_MUTATED = [
      "stand-in inside ExecStop, a process started from a oneshot unit); its output is in runs/AP-24/11-build.md"),
     ("cond. 5 (monitor's side): with the marker the monitor restarts nothing",
      "AP-40's file: its mutation is in infra/monitor/seen_to_fail.py (AP-24 cond. 5: the deploy's marker not read)"),
+    ("round 3: the regular-file check of open_regular and of the stand-in's marker",
+     "a folder already fails to read and a pipe opened without blocking reads as empty, so without the check the tests "
+     "see the same; the check stays for a device (a link to /dev/zero would be read without end), which a test cannot "
+     "offer safely"),
 ]
 
 COPY = ["infra", "services", "tools", "docs/templates", ".claude/settings.json", "README.md"]
