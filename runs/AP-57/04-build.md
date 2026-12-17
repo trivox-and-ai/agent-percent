@@ -5,7 +5,7 @@ role: developer
 result: done
 commit:
 model: sonnet
-tokens_out: total
+tokens_out: total not recorded
 started: 2026-12-17
 ended: 2026-12-17
 ---
