@@ -259,10 +259,29 @@ function draw() {
   requestAnimationFrame(draw);
 }
 
+// While the show is updated (AP-24) the stand-in answers {"updating": true}: the page says so and waits; it reloads only
+// when the page server's own commit (`started` of /version) changes, so that a merge of documents reloads nobody.
+let version = null, asked = 0;
+async function updated() {
+  if (Date.now() - asked < 10000) return;
+  asked = Date.now();
+  const answer = await fetch("/version");
+  if (!answer.ok) return;
+  const now = (await answer.json()).started;
+  if (version && now && now !== version) location.reload();
+  version = version || now;
+}
 async function listen() {
   try {
-    if (!level) { level = await (await fetch("/level")).json(); goals(); }
+    updated().catch(() => {});
+    if (!level) { const first = await (await fetch("/level")).json(); if (!(first && first.updating)) { level = first; goals(); } }
     const news = await (await fetch("/story?after=" + next)).json();
+    if (news.updating) {
+      at("label").textContent = news.failed ? "The update failed; the show returns when a fix arrives"
+        : "The show is being updated; it comes back by itself";
+      setTimeout(listen, 2000);
+      return;
+    }
     if (news.next < next) location.reload();
     shift = news.now - Date.now() / 1000; next = news.next;
     news.events.forEach(take);

@@ -7,6 +7,8 @@ Requires=docker.service
 Type=oneshot
 RemainAfterExit=yes
 EnvironmentFile=%h/show.env
+# The page runs in a unit of its own once that unit is installed (AP-24); `show start` restarts it.
+Environment=AGENT_PERCENT_PAGE_UNIT=agent-percent-page
 ExecStart=%h/show/agent-percent/services/runner/show start
 ExecStop=%h/show/agent-percent/services/runner/show stop
 TimeoutStartSec=900

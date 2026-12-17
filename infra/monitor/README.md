@@ -2,7 +2,8 @@
 
 What it does and why: `docs/monitoring.md`. Levels: `thresholds.toml`. Tests: `python3 infra/monitor/test_monitor.py`
 (fake probes, nothing real is touched). Mutations: `python3 infra/monitor/seen_to_fail.py`, several minutes, longer than
-a tool call's 120 s foreground limit: run it in the background. These steps install it until AP-23's setup script takes them over.
+a tool call's 120 s foreground limit: run it in the background. On the show's server `deploy install` (AP-24, `infra/prod-server/README.md`) installs it with the deploy's own units;
+the steps below are the same by hand, until AP-23's setup script takes them over.
 
 ## Install, as the project's user (no administrator rights)
 
