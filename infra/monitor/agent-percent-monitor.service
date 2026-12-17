@@ -9,5 +9,6 @@ ExecStart=/usr/bin/python3 @CHECKOUT@/infra/monitor/monitor.py run
 Nice=10
 IOSchedulingClass=idle
 # Every command of a round is bounded by 120 s (PRUNE_SECONDS and PROBE_SECONDS in monitor.py); a test keeps this
-# time at least twice that. A round that is still running when the next minute comes makes that one skip (a lock).
-TimeoutStartSec=300
+# time at least twice that. A round that cleans up for the room a lab build needs (AP-57) runs up to three prunes and
+# one image look, about 400 s. A round that is still running when the next minute comes makes that one skip (a lock).
+TimeoutStartSec=600

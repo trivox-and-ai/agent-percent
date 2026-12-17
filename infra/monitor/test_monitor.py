@@ -2,6 +2,7 @@
 the films, the scratch root and an "other project"; a local stand-in for ntfy. Nothing real is measured, pruned,
 restarted or deleted."""
 import copy
+import fcntl
 import http.server
 import io
 import json
@@ -55,6 +56,10 @@ class Fake(monitor.Probes):
         self.initial = {}
         self.pruned = 0
         self.image_bytes = self.cache_bytes = 0
+        self.other_image_bytes = 0  # a dangling image of the other project: only a prune without the label filter takes it
+        self.other_removed = False
+        self.lab_image = None      # bytes of the lab's image, or None when there is none
+        self.on_prune = None       # called with the arguments of each prune (a test looks at the deploy's lock then)
         self.mem = (2_000_000, 4_000_000)
         self.load = 1.0
         self.unit = "inactive"
@@ -134,8 +139,15 @@ class Fake(monitor.Probes):
         if args[0] == "info":
             options = '["name=seccomp","name=rootless"]' if self.rootless else '["name=seccomp"]'
             return 0, f"{options}\t{self.box.home}\n"
+        if args[:2] == ["image", "inspect"]:
+            return (0, f"{self.lab_image}\n") if self.lab_image is not None else (1, "")
+        if args[1:2] == ["prune"] and self.on_prune:
+            self.on_prune(args)
         if args[:2] == ["image", "prune"]:
             self.pruned += self.image_bytes
+            if "label=agent-percent.project=1" not in args and self.other_image_bytes:
+                self.pruned += self.other_image_bytes
+                self.other_removed = True
             return 0, "Deleted Images:\ndeleted: sha256:aaaa\ndeleted: sha256:bbbb\nTotal reclaimed space: 1GB\n"
         if args[:2] == ["builder", "prune"]:
             self.pruned += self.cache_bytes
@@ -177,9 +189,11 @@ class Box:
         self.films = self.results / "films"
         self.other = self.root / "home" / "other-project"
         self.scratch_root = self.root / "scratch" / "claude-root"
+        # This project's folder under the scratch root, named by the agent tool's rule after the listed checkout (AP-57)
+        self.scratch_own = self.scratch_root / monitor.scratch_name(str(self.checkout))
         self.state = self.root / "state"
         self.topic = self.root / "topic"
-        for folder in (self.films, self.other, self.scratch_root / "project", self.checkout / "runs",
+        for folder in (self.films, self.other, self.scratch_own, self.checkout / "runs",
                        self.checkout / "admin" / "requests"):
             folder.mkdir(parents=True)
         os.chmod(self.scratch_root, 0o700)
@@ -191,10 +205,14 @@ class Box:
             path.write_text(config_text)
             config = monitor.load_config(path)
         config["filesystems"]["main"]["path"] = self.home
+        # The room for a lab build (AP-57) is the critical level alone here, so that the older checks see no room alarm
+        # between the warning and the critical level; the checks of the room set their own.
+        config["filesystems"]["main"].update(build_headroom_images=0, build_room_margin_gb=0)
         config["filesystems"]["scratch"]["path"] = self.scratch
         config["show"]["checkout"] = str(self.checkout)
         config["parts"]["checkouts"] = [str(self.root / "home" / "work" / "agent-percent*")]
         config["cleanup"]["scratch_roots"] = [str(self.scratch_root)]
+        config["cleanup"]["scratch_checkouts"] = [str(self.checkout)]
         self.config = config
         self.probes = Fake(self)
         self.probes.watch(self.home, 38 * GB, 20 * GB)
@@ -272,6 +290,10 @@ class Case(unittest.TestCase):
         values = Path(self.folder.name, "private-list")  # the scan reads this list, never the maintainer's
         values.write_text("ap40neverseen\n")
         patch = mock.patch.object(check_private, "LIST", values)
+        patch.start()
+        self.addCleanup(patch.stop)
+        # Never the real deploy's state folder (and so never its lock): a folder that does not exist means no deploy.
+        patch = mock.patch.dict(os.environ, {"AGENT_PERCENT_DEPLOY_STATE": str(self.box.root / "deploy-state")})
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -423,21 +445,153 @@ class Levels(Case):
 
 
 class Hold(Case):
-    def test_at_critical_builds_are_refused_until_below_warning(self):
+    """A hold set at critical ends when the main disk has room for a lab build again (AP-57). As in `Room`: a 38 GB disk
+    and a 1 GB lab image, so the need is 4540 MB free and need plus margin 5540 MB; the warning level is 5700 MB free."""
+
+    def room(self, image=GB):
         box = self.box
+        box.config["filesystems"]["main"].update(build_headroom_images=1.5, build_room_margin_gb=1)
+        box.probes.lab_image = image
+        return box
+
+    def held(self):
+        return "hold" in self.box.state_json()
+
+    def test_at_critical_builds_are_refused_until_the_room_is_back(self):
+        # Rewritten from AP-40's "until below warning": 88 % used was the old rule's "still held" and stays so here,
+        # because 4560 MB free is below need plus margin; 80 % used (7600 MB free) ends the hold.
+        box = self.room()
         box.set_main(95)
         box.run()
         monitor_ = box.monitor()
         self.assertEqual(monitor_.allows_build(), 1)
         self.assertIn("No image is built", box.out.getvalue())
         self.assertTrue((box.results / "disk-hold").exists())
-        box.set_main(88)  # below critical, above warning: still held
+        box.set_main(88)  # below critical, above warning, below the room: still held
         box.run()
         self.assertEqual(box.monitor().allows_build(), 1)
         box.set_main(80)
         box.run()
         self.assertEqual(box.monitor().allows_build(), 0)
         self.assertFalse((box.results / "disk-hold").exists())
+
+    def test_m_the_hold_ends_at_the_room_level_above_the_warning_level(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        self.assertTrue(self.held())
+        # About 5620 MB free (85.2 % used): a warning, but above need plus margin. The fake counts each byte the round
+        # writes in the home folder (the hold marker, about 140) as a megabyte, so 140 MB more are given.
+        box.set_main(0, free=5760 * 10 ** 6)
+        box.run()
+        self.assertEqual(box.state_json()["alarms"]["disk:main"]["level"], "warning")
+        self.assertFalse(self.held())
+        self.assertFalse((box.results / "disk-hold").exists())
+        self.assertEqual(box.monitor().allows_build(), 0)
+
+    def test_n_no_room_figure_ends_a_hold_while_the_disk_is_critical(self):
+        # The box's own levels have no headroom and no margin: the room target is the critical level itself.
+        box = self.box
+        self.assertEqual(box.config["filesystems"]["main"]["build_headroom_images"], 0)
+        self.assertEqual(box.config["filesystems"]["main"]["build_room_margin_gb"], 0)
+        # The fake counts each byte written in the home folder (the hold marker) as a megabyte; here nothing is counted,
+        # so the free space is exactly the one set.
+        box.probes.trees[box.home] = str(box.other)
+        box.probes.initial[box.home] = box.probes.tree_size(str(box.other))
+        box.set_main(95)
+        box.run()
+        box.set_main(92)  # exactly 92 % used: free equals the target, and the disk is critical
+        for _ in range(2):
+            box.run(minutes=16)
+            self.assertTrue(self.held())
+        state = box.monitor().load_state()
+        self.assertFalse(box.monitor().room_regained(state))  # its own reading is critical
+
+    def test_o_between_the_need_and_the_target_the_hold_stays(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        box.set_main(0, free=5000 * 10 ** 6)  # above the need (4540 MB), below need plus margin (5540 MB)
+        box.run()
+        self.assertTrue(self.held())
+        box.set_main(0, free=5760 * 10 ** 6)  # about 5620 MB once the hold marker is counted (see case M)
+        box.run()
+        self.assertFalse(self.held())
+
+    def test_p_a_room_that_cannot_be_worked_out_keeps_the_hold(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        box.set_main(80)
+        state = box.monitor().load_state()
+        box.probes.fail = {"disk": "unreadable"}
+        self.assertFalse(box.monitor().room_regained(state))  # the main disk cannot be read
+        box.probes.fail = {}
+        broken = copy.deepcopy(box.config)
+        broken["filesystems"]["main"]["build_room_margin_gb"] = "1"
+        self.assertFalse(monitor.Monitor(broken, box.state, box.probes, topic_file=box.topic,
+                                         out=box.out).room_regained(state))  # build_need() raises
+        box.config["filesystems"]["main"]["build_room_margin_gb"] = "1"
+        box.run()
+        self.assertTrue(self.held())
+        box.config["filesystems"]["main"]["build_room_margin_gb"] = 1
+        box.run()
+        self.assertFalse(self.held())
+
+    def test_q_the_brief_names_the_room_not_the_warning_level(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        brief = box.monitor().brief()
+        self.assertIn("held until the disk has room for a lab build again", brief)
+        self.assertNotIn("warning level", brief)
+
+    def test_s_a_pace_warning_keeps_the_hold_until_it_clears(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        # Two hours ago 70 % was used; now 80 %: below the warning level, well above the room, filling toward critical
+        # within a day.
+        state = box.state_json()
+        state["pace"]["main"] = [[box.probes.t - 7200, int(38 * GB * 0.70)]]
+        (box.state / "state.json").write_text(json.dumps(state))
+        box.set_main(80)
+        box.run()
+        self.assertTrue(box.state_json()["alarms"]["disk:main"]["pace"])
+        self.assertTrue(self.held())
+        box.set_main(69)  # below the oldest point: no growth, the pace clears
+        box.run()
+        self.assertFalse(self.held())
+
+    def test_t_no_reading_of_the_main_disk_this_round_keeps_the_hold(self):
+        box = self.room()
+        box.set_main(95)
+        box.run()
+        box.set_main(80)
+        real, calls = box.probes.statvfs, []
+
+        def first_read_fails(path):  # the round's own reading fails; the room's reading after it succeeds
+            calls.append(path)
+            if path == box.home and calls.count(box.home) == 1:
+                raise OSError("unreadable")
+            return real(path)
+
+        box.probes.statvfs = first_read_fails
+        box.run()
+        self.assertGreater(calls.count(box.home), 1)  # the room's own reading came after the failed one
+        self.assertTrue(self.held())
+        box.run()
+        self.assertFalse(self.held())
+
+    def test_the_end_of_a_hold_uses_the_kept_image_size_and_asks_no_daemon(self):
+        # Condition 3 of runs/AP-57/07-plan-decision.md: the last size the room part kept, else 1 GB; no daemon call.
+        box = self.room(image=GB)
+        box.set_main(0, free=int(6.5 * GB))  # enough for a 1 GB image (target 5.54 GB), not for 2 GB (7.04 GB)
+        monitor_ = box.monitor()
+        before = len(box.probes.calls)
+        self.assertTrue(monitor_.room_regained({"room": {}}))
+        self.assertFalse(monitor_.room_regained({"room": {"image": 2 * GB, "image_at": START}}))
+        self.assertEqual(box.probes.calls[before:], [])
 
     def test_the_marker_comes_back_after_the_results_are_put_away(self):
         # Decision condition 6: `show forget` moves the results folder away; the next run writes the marker again.
@@ -466,16 +620,16 @@ class CleanUp(Case):
         self.with_film("shown", days=30)
         self.with_film("old-render.part", days=10, size=1200, complete=False)
         os.symlink(box.other / "precious.txt", box.films / "link.lmp")
-        old = box.scratch_root / "project" / "old-session"
+        old = box.scratch_own / "old-session"
         old.mkdir()
         (old / "notes").write_bytes(b"s" * 1000)
         box.old(old, days=2)
-        fresh = box.scratch_root / "project" / "fresh-session"
+        fresh = box.scratch_own / "fresh-session"
         fresh.mkdir()
         (fresh / "notes").write_bytes(b"s" * 1000)
         box.old(fresh, days=0.1)
-        os.symlink(box.other, box.scratch_root / "project" / "link-session")
-        box.old(box.scratch_root / "project" / "link-session", days=5)
+        os.symlink(box.other, box.scratch_own / "link-session")
+        box.old(box.scratch_own / "link-session", days=5)
         # The scratch root lies on the main disk in this world, so that the main disk's clean-up may use it.
         box.probes.trees[box.home] = [box.home, str(box.scratch_root)]
         box.probes.initial[box.home] = box.probes.tree_size(box.probes.trees[box.home])
@@ -489,22 +643,22 @@ class CleanUp(Case):
         box.run()
         for kept in ("shown", "old-render.part", "link.lmp"):
             self.assertTrue(os.path.lexists(box.films / kept), kept)
-        self.assertFalse((box.scratch_root / "project" / "old-session").exists())
-        self.assertTrue((box.scratch_root / "project" / "fresh-session").exists())
-        self.assertTrue(os.path.lexists(box.scratch_root / "project" / "link-session"))
+        self.assertFalse((box.scratch_own / "old-session").exists())
+        self.assertTrue((box.scratch_own / "fresh-session").exists())
+        self.assertTrue(os.path.lexists(box.scratch_own / "link-session"))
         self.assertEqual((box.other / "precious.txt").read_text(), "not ours")
 
     def test_regenerable_things_go_first_and_it_stops_when_enough(self):
         box = self.critical_world()
-        box.probes.image_bytes = int(1.5 * GB)
+        box.probes.image_bytes = int(2.5 * GB)
         box.probes.cache_bytes = int(1.5 * GB)
         box.run()
         commands = [c[1][:2] for c in box.probes.calls if c[0] == "docker" and c[1][0] in ("info", "image", "builder")]
-        self.assertEqual(commands, [("info", "--format"), ("image", "prune"), ("builder", "prune")])
-        builder = next(c[1] for c in box.probes.calls if c[1][:2] == ("builder", "prune"))
-        self.assertEqual(builder, ("builder", "prune", "--force", "--filter", "until=24h"))
-        self.assertTrue((box.scratch_root / "project" / "old-session").exists())
-        self.assertEqual(list(self.cleanup_log()[0]["kinds"]), ["images", "build cache"])
+        self.assertEqual(commands, [("info", "--format"), ("image", "prune")])  # the build cache is never pruned
+        image = next(c[1] for c in box.probes.calls if c[1][:2] == ("image", "prune"))
+        self.assertEqual(image, ("image", "prune", "--force", "--filter", "label=agent-percent.project=1"))
+        self.assertTrue((box.scratch_own / "old-session").exists())
+        self.assertEqual(list(self.cleanup_log()[0]["kinds"]), ["images"])
 
     def test_the_clean_up_is_recorded_without_paths(self):
         box = self.critical_world()
@@ -526,19 +680,76 @@ class CleanUp(Case):
             self.assertTrue((box.films / name).exists(), name)
         self.assertTrue((box.films / "shown" / "complete").exists())
 
+    def test_r_scratch_folders_are_taken_only_by_the_exact_name_of_a_listed_checkout(self):
+        # AP-57, condition 4 of runs/AP-57/07-plan-decision.md: names that only look like this project's are kept.
+        box = self.critical_world()
+        others = ["-x-other-project", "-x-other-agent-percent", "-x-work-agent-percent-fork",
+                  box.scratch_own.name + "-fork"]
+        for name in others:
+            session = box.scratch_root / name / "old-session"
+            session.mkdir(parents=True)
+            (session / "notes").write_bytes(b"o" * 1000)
+            box.old(box.scratch_root / name, days=5)  # older than ours: an unfiltered step would take them first
+        (box.scratch_root / "tool-file.json").write_text("{}")  # the agent tool's own entry at that level
+        box.old(box.scratch_root / "tool-file.json", days=5)
+        box.probes.initial[box.home] = box.probes.tree_size(box.probes.trees[box.home])
+        box.run()
+        for name in others:
+            self.assertTrue((box.scratch_root / name / "old-session" / "notes").exists(), name)
+        self.assertTrue((box.scratch_root / "tool-file.json").exists())
+        self.assertFalse((box.scratch_own / "old-session").exists())
+        self.assertTrue((box.scratch_own / "fresh-session").exists())
+        logs = "".join(path.read_text() for path in box.state.glob("*.log"))
+        for name in others + [box.scratch_own.name, str(box.root)]:
+            self.assertNotIn(name, logs)
+
+    def test_an_empty_list_or_a_listed_path_that_is_not_there_removes_nothing(self):
+        for listed in ([], ["~/never-a-folder-ap57"]):
+            with self.subTest(listed=listed):
+                self.tearDown()
+                self.setUp()
+                box = self.critical_world()
+                box.config["cleanup"]["scratch_checkouts"] = listed
+                gone = box.scratch_root / monitor.scratch_name(os.path.expanduser("~/never-a-folder-ap57"))
+                (gone / "old-session").mkdir(parents=True)
+                box.old(gone, days=5)
+                box.run()
+                self.assertTrue((box.scratch_own / "old-session").exists())
+                self.assertTrue((gone / "old-session").exists())
+
+    def test_the_scratch_name_is_the_agent_tools(self):
+        # The rule seen on the server for the project's checkout: every character but a letter or a digit becomes "-".
+        self.assertEqual(monitor.scratch_name("/srv/x/work/agent-percent"), "-srv-x-work-agent-percent")
+        self.assertEqual(monitor.scratch_name("/srv/x.y/a_b"), "-srv-x-y-a-b")
+
+    def test_the_levels_file_lists_exact_checkouts_and_refuses_a_pattern(self):
+        self.assertEqual(monitor.load_config()["cleanup"]["scratch_checkouts"], ["~/work/agent-percent"])
+        text = (HERE / "thresholds.toml").read_text()
+        line = re.search(r"(?m)^scratch_checkouts = .*$", text)[0]
+        path = Path(self.folder.name, "levels.toml")
+        for bad in ('["~/work/agent-percent*"]', '["~/work/agent-percent-?"]', '["~/work/[a]gent-percent"]',
+                    '"~/work/agent-percent"', '[1]', '["work/agent-percent"]', '[""]', None):
+            with self.subTest(bad=bad):
+                path.write_text(text.replace(line, f"scratch_checkouts = {bad}" if bad else ""))
+                with self.assertRaises(ValueError) as caught:
+                    monitor.load_config(path)
+                self.assertNotIn(self.folder.name, str(caught.exception))
+        path.write_text(text.replace(line, "scratch_checkouts = []"))
+        self.assertEqual(monitor.load_config(path)["cleanup"]["scratch_checkouts"], [])
+
     def test_a_scratch_root_others_can_write_is_skipped(self):
         # Decision condition 3.
         box = self.critical_world()
         os.chmod(box.scratch_root, 0o777)
         box.run()
-        self.assertTrue((box.scratch_root / "project" / "old-session").exists())
+        self.assertTrue((box.scratch_own / "old-session").exists())
 
     def test_nothing_on_another_filesystem_is_deleted(self):
         # Decision condition 3: the main disk is critical, but these files are on another device.
         box = self.critical_world()
         box.probes.devs[box.home] = os.stat(box.home).st_dev + 7
         box.run()
-        self.assertTrue((box.scratch_root / "project" / "old-session").exists())
+        self.assertTrue((box.scratch_own / "old-session").exists())
 
     def test_no_prune_on_a_daemon_that_is_not_the_users_rootless_one(self):
         # Decision condition 4.
@@ -735,8 +946,8 @@ class Private(Case):
             box.probes.unit = "failed"  # meant to be on: the page is checked, fails with the text, is restarted
             box.set_main(99)
             box.probes.disks[box.scratch] = [int(1.9 * GB), int(0.01 * GB)]
-            (box.scratch_root / "project" / PRIVATE["host name"]).mkdir()
-            box.old(box.scratch_root / "project" / PRIVATE["host name"])
+            (box.scratch_own / PRIVATE["host name"]).mkdir()
+            box.old(box.scratch_own / PRIVATE["host name"])
             self.with_film(PRIVATE["host name"] + ".lmp")
             for _ in range(4):
                 box.run()
@@ -1142,6 +1353,349 @@ class Limits(Case):
         longest = max([int(n) for n in re.findall(r"timeout=(\d+)", source)] + [monitor.PRUNE_SECONDS, monitor.PROBE_SECONDS])
         self.assertLessEqual(2 * longest, unit)  # two of the slowest commands, and the rest of the round, fit
         self.assertNotRegex(source, r"timeout=(?!\d{1,3}\b)\d+")
+
+
+class Room(Case):
+    """The room a lab build needs (AP-57): one need for the deploy and the monitor, a clean-up under the deploy's lock, an
+    alarm before the deploy holds. The disk is 38 GB, so the critical level is the percentage rule's 3.04 GB; with the
+    lab image at 1 GB and the headroom 1.5, the need is 4.54 GB and, with the margin of 1 GB, the target 5.54 GB."""
+
+    def room(self, free_gb, image=GB, dangling=0, cache=0):
+        box = self.box
+        box.config["filesystems"]["main"].update(build_headroom_images=1.5, build_room_margin_gb=1)
+        box.probes.lab_image = image
+        box.probes.image_bytes, box.probes.cache_bytes = dangling, cache
+        box.probes.disks[box.home] = [38 * GB, int(free_gb * GB)]
+        return box
+
+    def prunes(self):
+        return [c[1] for c in self.box.probes.calls if c[0] == "docker" and "prune" in c[1]]
+
+    def inspects(self):
+        return [c for c in self.box.probes.calls if c[0] == "docker" and c[1][:2] == ("image", "inspect")]
+
+    def cleanup_kinds(self):
+        return json.loads((self.box.state / "cleanup.log").read_text().splitlines()[-1].split(" ", 1)[1])["kinds"]
+
+    def hold_deploy_lock(self):
+        """The deploy's lock, held through another open file description (it conflicts, as another process would)."""
+        folder = Path(os.environ["AGENT_PERCENT_DEPLOY_STATE"])
+        folder.mkdir(exist_ok=True)
+        fd = os.open(folder / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(os.close, fd)
+        return fd
+
+    def test_the_need_is_the_stricter_critical_level_plus_the_headroom(self):
+        config = copy.deepcopy(self.box.config)
+        config["filesystems"]["main"].update(build_headroom_images=1.5, build_room_margin_gb=1)
+        big = monitor.build_need(config, 38 * GB, GB)
+        self.assertEqual((big["rule"], big["critical"], big["need"], big["margin"]),
+                         ("percent used", 38 * GB * 8 / 100, 38 * GB * 8 / 100 + 1.5 * GB, GB))
+        small = monitor.build_need(config, 10 * GB, 2 * GB)  # 8 % of 10 GB is below the absolute 3 GB
+        self.assertEqual((small["rule"], small["critical"], small["need"]), ("free space", 3 * GB, 6 * GB))
+
+    def test_a_need_that_cannot_be_worked_out_is_an_error_not_a_default(self):
+        config = copy.deepcopy(self.box.config)
+        config["filesystems"]["main"].update(build_headroom_images=1.5, build_room_margin_gb=1)
+        for name in ("build_headroom_images", "build_room_margin_gb", "critical_percent", "critical_free_gb"):
+            broken = copy.deepcopy(config)
+            del broken["filesystems"]["main"][name]
+            with self.assertRaises(Exception, msg=name):
+                monitor.build_need(broken, 38 * GB, GB)
+        for bad in ("1.5", None, True, float("nan"), -1):
+            broken = copy.deepcopy(config)
+            broken["filesystems"]["main"]["build_headroom_images"] = bad
+            with self.assertRaises(Exception, msg=repr(bad)):
+                monitor.build_need(broken, 38 * GB, GB)
+        with self.assertRaises(Exception):
+            monitor.build_need(config, 0, GB)
+        with self.assertRaises(Exception):
+            monitor.build_need(config, 38 * GB, "1")
+
+    def test_an_image_that_cannot_be_read_counts_as_one_gigabyte(self):
+        box = self.room(4.0)
+        box.probes.lab_image = None
+        self.assertEqual(box.monitor().room(), 1)
+        self.assertIn("lab image 1000 MB", box.out.getvalue())
+
+    def test_the_units_time_covers_a_round_that_cleans_up_for_room(self):
+        unit = int(re.search(r"(?m)^TimeoutStartSec=(\d+)$", (HERE / "agent-percent-monitor.service").read_text())[1])
+        self.assertGreaterEqual(unit, monitor.INSPECT_SECONDS + 3 * monitor.PRUNE_SECONDS + 60)
+
+    def test_the_levels_file_names_the_room_and_a_wrong_value_is_named_by_section(self):
+        config = monitor.load_config()
+        main = config["filesystems"]["main"]
+        self.assertEqual((main["build_headroom_images"], main["build_room_margin_gb"]), (1.5, 1))
+        text = (HERE / "thresholds.toml").read_text()
+        for bad in ('build_headroom_images = "x"', "build_room_margin_gb = -1"):
+            name = bad.split(" ")[0]
+            changed = re.sub(rf"(?m)^{name} = .*$", bad, text)
+            self.assertNotEqual(changed, text)
+            path = Path(self.folder.name, "bad.toml")
+            path.write_text(changed)
+            with self.assertRaises(ValueError) as caught:
+                monitor.load_config(path)
+            self.assertNotIn(self.folder.name, str(caught.exception))
+
+    def test_with_room_nothing_is_pruned_and_the_image_is_not_looked_at(self):
+        box = self.room(8)
+        for _ in range(5):
+            box.run()
+        self.assertEqual(self.prunes(), [])
+        self.assertEqual(self.inspects(), [])
+        self.assertNotIn("room", box.state_json()["alarms"])
+
+    def test_the_image_is_looked_at_once_in_fifteen_minutes_while_room_is_short(self):
+        box = self.room(5.0)  # above the need, below need and margin
+        for _ in range(15):
+            box.run()
+        self.assertEqual(len(self.inspects()), 1)
+        box.run()
+        self.assertEqual(len(self.inspects()), 2)
+
+    def test_the_room_clean_up_removes_the_projects_dangling_images_and_nothing_else(self):
+        box = self.room(4.8, dangling=int(1.0 * GB), cache=GB)
+        box.run()
+        self.assertEqual(self.prunes(), [("image", "prune", "--force", "--filter", "label=agent-percent.project=1")])
+        self.assertNotIn("room", box.state_json()["alarms"])
+        self.assertEqual(list(self.cleanup_kinds()), ["images"])
+        self.assertEqual(json.loads((box.state / "cleanup.log").read_text().split(" ", 1)[1])["for"], "room")
+
+    def test_the_other_projects_entries_are_never_removed_not_even_a_look_alike(self):
+        # A dangling image of the other project (its name may even look like ours) carries no label of ours; a build
+        # cache cannot be told apart at all, so none is pruned. The fake daemon takes the other's image only when a
+        # prune comes without the label filter.
+        box = self.room(4.0, dangling=int(0.2 * GB), cache=GB)
+        box.probes.other_image_bytes = GB
+        for _ in range(3):
+            box.run(minutes=16)
+        box.monitor().make_room()
+        self.assertFalse(box.probes.other_removed, "an image of the other project was pruned")
+        self.assertTrue(self.prunes())
+        for args in self.prunes():
+            self.assertEqual(args, ("image", "prune", "--force", "--filter", "label=agent-percent.project=1"))
+        critical = self.box
+        critical.set_main(95)
+        critical.run(minutes=16)
+        self.assertFalse(box.probes.other_removed)
+        self.assertEqual([a for a in self.prunes() if a[0] == "builder"], [])
+
+    def test_only_the_projects_own_rebuildable_data_is_ever_asked_for(self):
+        box = self.room(4.0, dangling=1, cache=1)
+        versions = box.root / "home" / ".local" / "share" / "claude" / "versions" / "1.0"
+        versions.mkdir(parents=True)
+        (versions / "tool").write_text("the agent tool")
+        self.with_film("shown", days=30)
+        for _ in range(3):
+            box.run(minutes=16)
+        self.assertTrue(self.prunes())
+        for args in self.prunes():
+            self.assertEqual(args[:2], ("image", "prune"), args)
+            self.assertNotIn("-a", args)
+            self.assertNotIn("--all", args)
+            self.assertIn("label=agent-percent.project=1", args)
+            self.assertNotIn("volume", args)
+            self.assertNotIn("system", args)
+        self.assertEqual((versions / "tool").read_text(), "the agent tool")
+        self.assertTrue((box.films / "shown" / "complete").exists())
+        self.assertEqual((box.other / "precious.txt").read_text(), "not ours")
+
+    def test_no_clean_up_while_another_process_holds_the_deploys_lock(self):
+        box = self.room(4.8, dangling=GB)
+        self.hold_deploy_lock()
+        box.run()
+        self.assertEqual(self.prunes(), [])
+        self.assertEqual(box.state_json()["counters"]["room_clean_skipped"], 1)
+        self.assertEqual(box.state_json()["alarms"]["room"]["level"], "warning")
+
+    def test_the_clean_up_holds_the_deploys_lock_until_its_last_prune_ends(self):
+        box = self.room(4.8, dangling=int(0.1 * GB))
+        folder = Path(os.environ["AGENT_PERCENT_DEPLOY_STATE"])
+        folder.mkdir()
+        refused = []
+
+        def deploy_tries(args):
+            fd = os.open(folder / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                refused.append(False)
+            except OSError:
+                refused.append(True)
+            finally:
+                os.close(fd)
+        box.probes.on_prune = deploy_tries
+        box.run()
+        self.assertEqual(refused, [True])
+        fd = os.open(folder / "lock", os.O_RDWR)  # and it is let go afterwards
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.close(fd)
+
+    def test_without_a_deploy_folder_there_is_no_deploy_to_wait_for(self):
+        box = self.room(4.8, dangling=GB)
+        self.assertFalse(Path(os.environ["AGENT_PERCENT_DEPLOY_STATE"]).exists())
+        box.run()
+        self.assertEqual(self.prunes(), [("image", "prune", "--force", "--filter", "label=agent-percent.project=1")])
+        self.assertFalse(Path(os.environ["AGENT_PERCENT_DEPLOY_STATE"]).exists(), "the monitor made no deploy folder")
+
+    def test_the_deploys_state_folder_is_found_by_the_deploys_own_rule(self):
+        home = Path.home()
+        self.assertEqual(monitor.deploy_state_folder({"AGENT_PERCENT_DEPLOY_STATE": "/x/y"}), Path("/x/y"))
+        self.assertEqual(monitor.deploy_state_folder({"XDG_STATE_HOME": "/s"}), Path("/s/agent-percent-deploy"))
+        self.assertEqual(monitor.deploy_state_folder({}), home / ".local" / "state" / "agent-percent-deploy")
+
+    def test_make_room_with_the_flag_cleans_under_a_held_lock_and_without_it_does_not(self):
+        box = self.room(4.8, dangling=GB)
+        self.hold_deploy_lock()
+        self.assertEqual(box.monitor().make_room(), 4)
+        self.assertEqual(self.prunes(), [])
+        self.assertIn("a deploy holds its lock", box.out.getvalue())
+        self.assertEqual(box.monitor().make_room(locked=True), 0)
+        self.assertEqual(self.prunes(), [("image", "prune", "--force", "--filter", "label=agent-percent.project=1")])
+        self.assertIn("target reached", box.out.getvalue())
+
+    def test_make_room_writes_no_state_and_says_when_it_falls_short(self):
+        box = self.room(4.0)
+        self.assertEqual(box.monitor().make_room(), 1)
+        self.assertFalse((box.state / "state.json").exists())
+        self.assertIn("short by 1540 MB", box.out.getvalue())
+
+    def test_room_reads_and_changes_nothing(self):
+        box = self.room(4.0, dangling=GB)
+        self.assertEqual(box.monitor().room(), 1)
+        self.assertEqual(self.prunes(), [])
+        self.assertFalse(box.state.exists() and any(box.state.iterdir()))
+        text = box.out.getvalue()
+        for part in ("free 4000 MB of 38000 MB", "the stricter rule: percent used", "lab image 1000 MB",
+                     "need 4540 MB", "short of the room"):
+            self.assertIn(part, text)
+        box.probes.disks[box.home] = [38 * GB, 8 * GB]
+        self.assertEqual(box.monitor().room(), 0)
+
+    def test_the_commands_are_wired(self):
+        box = self.room(4.8, dangling=GB)
+        ours, levels = box.monitor(), box.config
+        with mock.patch.object(monitor, "Monitor", lambda *given: ours), \
+                mock.patch.object(monitor, "load_config", lambda: levels):
+            self.assertEqual(monitor.main(["room"]), 1)
+            self.hold_deploy_lock()  # the deploy's own call: it holds the lock and says so with --locked
+            self.assertEqual(monitor.main(["make-room"]), 4)
+            self.assertEqual(self.prunes(), [])
+            self.assertEqual(monitor.main(["make-room", "--locked"]), 0)
+            self.assertEqual(self.prunes(), [("image", "prune", "--force", "--filter", "label=agent-percent.project=1")])
+
+    def test_a_daemon_that_is_not_the_users_is_not_pruned_and_the_alarm_says_so(self):
+        for setting in ("rootless", "socket_ok"):
+            with self.subTest(setting):
+                self.tearDown()
+                self.setUp()
+                box = self.room(4.8, dangling=GB, cache=GB)
+                setattr(box.probes, setting, False)
+                box.run()
+                self.assertEqual(self.prunes(), [])
+                self.assertEqual(box.state_json()["alarms"]["room"]["level"], "warning")
+
+    def test_the_alarm_warns_before_a_hold_and_says_critical_below_the_need(self):
+        box = self.room(5.0)  # nothing to prune; 0.46 GB above the need
+        with _StandIn() as stand_in:
+            box.config["push"]["base"] = stand_in.url
+            box.topic.write_text("ap57-test-topic")
+            os.chmod(box.topic, 0o600)
+            for _ in range(3):
+                box.run()
+            alarm = box.state_json()["alarms"]["room"]
+            self.assertEqual((alarm["level"], alarm["human"], alarm["value"], alarm["threshold"]),
+                             ("warning", True, 460, 1000))
+            box.probes.disks[box.home] = [38 * GB, int(4.0 * GB)]
+            for _ in range(3):
+                box.run()
+            self.assertEqual(box.state_json()["alarms"]["room"]["level"], "critical")
+            box.probes.disks[box.home] = [38 * GB, 8 * GB]
+            for _ in range(3):
+                box.run()
+            self.assertNotIn("room", box.state_json()["alarms"])
+            received = [item for item in stand_in.received if "room" in item["headers"]["Title"]]
+        self.assertEqual([item["headers"]["Title"] for item in received],
+                         ["Agent% room for a lab build: warning", "Agent% room for a lab build: critical",
+                          "Agent% room for a lab build: back to normal"])
+        self.assertRegex(received[0]["body"], r"^460 MB above the need, \d\d:\d\d UTC$")
+        self.assertRegex(received[1]["body"], r"^540 MB below the need, \d\d:\d\d UTC$")
+
+    def test_the_alarm_knows_its_words_on_the_page_in_the_brief_and_in_the_request(self):
+        box = self.room(5.0)
+        box.run()
+        public = json.loads((box.state / "alarms-public.json").read_text())["lines"]
+        self.assertIn("little room for a lab build: the project frees its own caches; a person is asked to look", public)
+        brief = box.monitor().brief()
+        self.assertIn("room for a lab build warning since", brief)
+        self.assertIn("460 MB above the need", brief)
+        self.assertIn("a person is asked to look", brief)
+        request = (box.state / "outbox" / "room.md").read_text()
+        self.assertIn("room for a lab build warning", request)
+        self.assertIn("Make room on the server's disk for a lab build", request)
+        self.assertNotIn("restarts the show", request)
+        self.assertEqual(monitor.message("room", "warning", 460, START),
+                         ("Agent% room for a lab build: warning", "460 MB above the need, 08:00 UTC"))
+        self.assertEqual(monitor.message("room", "critical", -540, START)[1], "540 MB below the need, 08:00 UTC")
+
+    def test_a_warning_that_comes_back_files_one_request_and_adds_seen_again(self):
+        box = self.room(5.0)
+        box.run()
+        for free in (8, 5.0, 8, 5.0):
+            box.probes.disks[box.home] = [38 * GB, int(free * GB)]
+            box.run()
+        self.assertEqual([p.name for p in (box.state / "outbox").glob("*.md")], ["room.md"])
+        self.assertEqual((box.state / "outbox" / "room.md").read_text().count("seen again"), 2)
+        self.assertEqual(box.monitor().file_requests(box.checkout), 0)
+        self.assertEqual(len(list((box.checkout / "admin" / "requests").glob("*-server-room.md"))), 1)
+        for free in (8, 5.0):
+            box.probes.disks[box.home] = [38 * GB, int(free * GB)]
+            box.run()
+        self.assertEqual(len(list((box.checkout / "admin" / "requests").glob("*-server-room.md"))), 1)
+        self.assertTrue(box.state_json()["alarms"]["room"].get("seen_again"))
+        self.assertIn("Seen again; its request is already filed.", box.monitor().brief())
+
+    def test_a_critical_disk_is_left_to_the_disk_alarm(self):
+        box = self.room(5.0)
+        box.run()
+        box.set_main(95)
+        box.run()
+        self.assertEqual(box.state_json()["alarms"]["room"]["level"], "warning")  # kept as it was
+        self.assertEqual(box.state_json()["alarms"]["disk:main"]["level"], "critical")
+
+    def test_a_room_part_of_the_state_of_the_wrong_shape_is_dropped_alone(self):
+        box = self.room(8)
+        box.run()
+        state = box.state_json()
+        state["room"] = "x"
+        (box.state / "state.json").write_text(json.dumps(state))
+        loaded = box.monitor().load_state()
+        self.assertEqual(loaded["room"], {})
+        self.assertIn("alarms", loaded)
+        state["room"] = {"image": GB, "image_at": START}
+        (box.state / "state.json").write_text(json.dumps(state))
+        self.assertEqual(box.monitor().load_state()["room"]["image"], GB)
+
+    def test_no_private_value_reaches_the_room_outputs(self):
+        box = self.room(4.0, dangling=1)
+        box.probes.fail = {"docker": LEAK}
+        for _ in range(3):
+            box.run(minutes=16)
+        box.monitor().make_room()
+        box.monitor().room()
+        box.monitor().file_requests(box.checkout)
+        texts = box.outputs()
+        self.assertTrue(any(name.startswith("request") for name in texts))
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as values:
+            values.write("\n".join(PRIVATE.values()) + "\n")
+            values.flush()
+            with mock.patch.object(check_private, "LIST", Path(values.name)):
+                scan = check_private.Scan()
+            for place, text in texts.items():
+                for kind, value in PRIVATE.items():
+                    self.assertNotIn(value, text, f"{kind} reached {place}")
+                self.assertEqual(scan.found(text), [], place)
+                self.assertNotIn(str(box.root), text, place)
 
 
 class Kill(BaseException):

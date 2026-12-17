@@ -68,7 +68,10 @@ refuse a target that is not on `main`; group the changed paths (`git diff --no-r
 *nothing* (documents, board, runs, tools, the monitor, the deploy's own script), *page* (`services/web/`) or *show*
 (`services/runner/`, the units, any path not listed); when `services/runner/lab/` changed, ask the monitor
 (`monitor.py allows-build`; any answer but 0 is a hold) and check the room for the build (free space above the monitor's
-`critical_free_gb` plus 1.5 times the lab's image), then build the lab's image with the labels `agent-percent.project=1`
+the stricter of the monitor's two critical levels plus `build_headroom_images` (1.5) times the lab's image, one
+function, `build_need` in `infra/monitor/monitor.py`, read from `infra/monitor/thresholds.toml`; a need that cannot be
+worked out is a hold with its own words). When the room is short, once per deploy and while holding the lock, call
+`monitor.py make-room --locked` (the monitor removes the project's own dangling images) and ask again; then build the lab's image with the labels `agent-percent.project=1`
 and `agent-percent.lab-tree=<tree>` and `--pull=false` while the old show runs, the old image kept as `:previous`;
 copy the results for `results-check` (every entry is copied, skipped as `results-check` skips it, or named as not copied; a file is opened without following a link or waiting, large ones are linked only after they open); write `results/updating`; wait for an idea under way, up to `IDEA_LIMIT` (10 min),
 after which the stop ends it and the agent keeps it as "Cut off by an update."; install the units of the target and
@@ -132,7 +135,7 @@ Starting values; a change names its reason in a run record. Inputs the deploy di
 
 | Limit | What runs against it | How it is kept |
 |---|---|---|
-| L1 a merge is deployed within ten minutes | the 5 min poll and `AccuracySec=10s`; `ls-remote` or `fetch` that hangs or answers garbage (outside); a deploy that holds the lock | `ls-remote` 30 s, `fetch` 60 s, then "unreachable"; one line of 40 hex and `refs/heads/main` or nothing; a held lock ends the run at once and the next poll takes the merge. A running deploy delays the next one by its own length, at most 4200 s (fetch 60 + build 600 + idea 600 + two times a show restart 1020, its health 120 and three unit steps 180, + 300): `TimeoutStartSec=4200` |
+| L1 a merge is deployed within ten minutes | the 5 min poll and `AccuracySec=10s`; `ls-remote` or `fetch` that hangs or answers garbage (outside); a deploy that holds the lock | `ls-remote` 30 s, `fetch` 60 s, then "unreachable"; one line of 40 hex and `refs/heads/main` or nothing; a held lock ends the run at once and the next poll takes the merge. A running deploy delays the next one by its own length, at most 4620 s (fetch 60 + the clean-up for room 420 + build 600 + idea 600 + two times a show restart 1020, its health 120 and three unit steps 180, + 300): `TimeoutStartSec=4620` |
 | L2 only what changed restarts | an unlisted path, a rename, a very long change (outside) | an unlisted path restarts the show; renames count on both sides; a list over 1 MB counts as everything |
 | L3 the idea's wait, 10 min | an idea that never ends; an open idea of a dead agent; a huge or broken `ideas.jsonl` (outside); a clock step | the monotonic clock; no wait when the pid file names no live agent; only the last 64 KB are read, a broken last line is no idea |
 | L4 the health check, 120 s after the unit is active | a probe that hangs, a slow or endless answer, a huge picture (outside); a daemon that hangs; a unit stuck starting | 3 s and 2 MB (4 MB for the picture) per request, a deadline for the whole request; 10 s per `docker` call; the wait for the unit is bounded by its own start limit |
@@ -316,3 +319,11 @@ and starts the old show there, with the moved results. When the new `main` is on
 `main` that holds AP-41 works the same way. Forward again: `git -C ~/show/agent-percent show
 origin/main:infra/prod-server/show-checkout | sh -s`. The old results in the development checkout are never touched;
 removing them is a decision of its own, not part of the cutover.
+
+## `deploy room` (AP-57)
+
+`deploy room` prints what `held()` would answer for a build of the lab, in decimal MB: the free space and the disk's
+size, the critical level and the rule that sets it, the lab image and the headroom, the need, and then either "no hold"
+or "held" with the reason. It reads only: no lock, no state folder, no record. Exit 0 no hold, 3 a hold. The need comes from
+`thresholds.toml` through the monitor's `build_need`, so changing a level there changes this answer; to try a level
+without touching the real file, run it from a copy of `infra/` with its own `thresholds.toml`.

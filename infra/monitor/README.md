@@ -21,6 +21,21 @@ systemctl --user list-timers agent-percent-monitor.timer      # the next run is 
 loginctl show-user "$(id -un)" --property=Linger              # Linger=yes: the timer survives a restart
 ```
 
+## Room for a lab build (AP-57)
+
+`python3 infra/monitor/monitor.py room` prints the free space, the need of a lab build and the margin (decimal MB) and
+exits 1 when short; it changes nothing. `monitor.py make-room [--locked]` does the clean-up once now (the project's own
+dangling images, by label) and exits 0 when need plus margin is reached, 1 when not, 4 when a deploy holds its lock;
+`--locked` is for the deploy, which holds the lock itself. A round does the same by itself (see `docs/monitoring.md`).
+The levels are `build_headroom_images` and `build_room_margin_gb` in `thresholds.toml`. The monitor's timer is what
+keeps room for a lab build, and AP-23's setup script installs it. The same need plus margin ends a hold of the monitor:
+a hold set at disk critical lasts until free space is back at that level, the disk is not critical and no pace warning
+is open (`docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`).
+
+The scratch clean-up at critical takes only this project's own scratch, by exact folder name: under the scratch root,
+only the folder named after a checkout listed in `scratch_checkouts` (exact paths, no wildcard; an empty list removes
+nothing). Every other entry there is kept and counted, never named (AP-57).
+
 ## Push on
 
 The maintainer, or an admin session on the maintainer's word, writes the ntfy topic as one line; it is never committed

@@ -10,7 +10,8 @@ ExecStart=/usr/bin/python3 %h/show/agent-percent/infra/prod-server/deploy auto
 Nice=5
 # Held by the disk (3), another deploy running (4) and an unreachable repository (5) are no failure of the unit.
 SuccessExitStatus=3 4 5
-# At least the sum of the deploy's own bounds (WORST_CASE in deploy, checked by test_deploy.py): a fetch 60 + a build
-# 600 + the idea's wait 600 + two times (a restart of the show 900 + 120, its health 120, three unit steps 3 x 60)
-# + 300 for every other step = 4200 s. A deploy that runs that long delays the next merge by as much.
-TimeoutStartSec=4200
+# At least the sum of the deploy's own bounds (WORST_CASE in deploy, checked by test_deploy.py): a fetch 60 + the
+# monitor's clean-up for room 420 (AP-57) + a build 600 + the idea's wait 600 + two times (a restart of the show
+# 900 + 120, its health 120, three unit steps 3 x 60) + 300 for every other step = 4620 s. A deploy that runs that long
+# delays the next merge by as much.
+TimeoutStartSec=4620
