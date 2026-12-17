@@ -28,10 +28,7 @@ import film  # noqa: E402
 import lab  # noqa: E402
 import serve  # noqa: E402
 
-# Loaded by its path: `agent` puts tools/ first on sys.path, and tools/board.py is also called `board`.
-_spec = importlib.util.spec_from_file_location("board_page", HERE.parent / "web" / "live" / "board.py")
-board_page = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(board_page)
+board_page = serve.board_page  # loaded by its path under that name: `agent` puts tools/ first, and tools/board.py is `board`
 from pilot import Attempt, read_route, route_text  # noqa: E402
 
 PATH = "/ho" + "me/x/file"  # in pieces, because this file is scanned like any other
@@ -805,18 +802,67 @@ class Screens(unittest.TestCase):
     def setUpClass(cls):
         cls.page = (HERE.parent / "web" / "live" / "index.html").read_text()
         cls.parts = Parts(cls.page).parts
-        cls.script = cls.page.split("<script>")[1].split("</script>")[0]
+        blocks = [block.split("</script>")[0] for block in cls.page.split("<script>")[1:]]
+        cls.script = next(block for block in blocks if "function startLive()" in block)
+        cls.lab_script = next(block for block in blocks if "function startLab()" in block)
+        cls.blocks = blocks
 
     def test_every_screen_has_a_link_to_all_three(self):
         self.assertEqual(self.parts["nav"]["hrefs"], ["/", "/lab", "/cv"])
         self.assertEqual(len(re.findall(r"<nav\b", self.page)), 1)  # one nav, above every screen, outside the three
         self.assertEqual(re.findall(r'<section data-screen="(\w+)"', self.page), ["live", "lab", "cv"])
 
-    def test_the_lab_and_the_cv_say_that_they_are_being_built(self):
-        for name, title in (("lab", "The Agentic Lab is being built"), ("cv", "The CV is being built")):
-            with self.subTest(screen=name):
-                self.assertIn(title, " ".join(self.parts[name]["text"]))
-                self.assertEqual(self.parts[name]["tags"].count("h2"), 1)
+    def test_the_cv_says_that_it_is_being_built_and_the_lab_has_one_heading(self):
+        self.assertIn("The CV is being built", " ".join(self.parts["cv"]["text"]))
+        self.assertEqual(self.parts["cv"]["tags"].count("h2"), 1)
+        self.assertEqual(self.parts["lab"]["tags"].count("h2"), 1)
+        self.assertNotIn("being built", " ".join(self.parts["lab"]["text"]))  # the list is there (AP-28)
+
+    # The Lab list (AP-28): found by data-screen="lab" and #board, never by position, nav or a heading's text.
+    def lab_section(self):
+        start = self.page.index('<section data-screen="lab">')
+        return self.page[start:self.page.index("</section>", start)]
+
+    def test_the_lab_list_is_one_element_inside_the_lab_screen(self):
+        self.assertEqual(self.page.count('id="board"'), 1)
+        self.assertIn('<div id="board">', self.lab_section())
+        self.assertEqual(len(re.findall(r'<section data-screen="lab"', self.page)), 1)
+
+    def test_the_lists_css_is_scoped_under_board_and_leaves_the_rest_alone(self):
+        style = self.page.split("<style>")[1].split("</style>")[0]
+        rules = re.findall(r"^\s*([^{}@\n][^{}\n]*)\{", style, re.M)
+        mine = [rule for rule in rules if "#board" in rule or ".b-" in rule]
+        self.assertGreater(len(mine), 8)
+        for rule in mine:
+            for selector in rule.split(","):
+                self.assertTrue(selector.strip().startswith("#board"), selector)
+        for rule in rules:  # no other rule names the list's classes
+            self.assertTrue(("#board" in rule) == (".b-" in rule or "#board" in rule), rule)
+
+    def test_the_lab_has_one_entry_called_from_show_and_a_script_block_of_its_own(self):
+        self.assertEqual(self.page.count("function startLab()"), 1)
+        self.assertEqual(len(re.findall(r"\bstartLab\(\)", self.script)), 1)
+        self.assertIn('if (name === "lab") startLab();', self.script)
+        self.assertNotIn("startLab", self.script.replace('if (name === "lab") startLab();', ""))
+        self.assertIsNone(re.search(r"\bstartLive\b|\blisten\b|\bdraw\b", self.lab_script))
+        self.assertEqual(len(self.blocks), 2)
+
+    def test_the_lab_script_never_reloads_never_sorts_and_polls_at_most_every_30_seconds(self):
+        for banned in ("location.reload", ".sort(", "location.href", "location.assign"):
+            self.assertNotIn(banned, self.lab_script)  # the page's own reload for a new commit is outside this block
+        poll = int(re.search(r"const LAB_POLL = (\d+);", self.lab_script).group(1))
+        self.assertLessEqual(poll, 30000)
+        self.assertRegex(self.lab_script, r"setTimeout\(\(\) => \{[^}]*loop\(\); \}, LAB_POLL\)")  # it arms itself again
+        self.assertLessEqual(board_page.CACHE * 1000 + poll, 55000)  # within a minute, with the server's own cache
+
+    def test_no_html_sink_anywhere_in_the_page(self):
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "createContextualFragment", "DOMParser"):
+            self.assertNotIn(sink, self.page)
+
+    def test_the_closed_tickets_switch_is_off_in_the_markup_and_the_repository_link_is_the_projects(self):
+        self.assertRegex(self.lab_section(), r'<input type="checkbox" id="board-done">')
+        profile = re.search(r"\((https://github\.com/[^)\s/]+)\)", README.read_text()).group(1)
+        self.assertEqual(re.search(r'const LAB_REPO = "([^"]+)"', self.lab_script).group(1), profile + "/agent-percent")
 
     def test_the_cv_carries_only_the_two_public_links_of_the_readme(self):
         readme = re.findall(r"\]\((https://(?:github\.com|www\.linkedin\.com)/[^)\s]+)\)", README.read_text())
@@ -836,7 +882,7 @@ class Screens(unittest.TestCase):
     def test_the_links_outside_the_screens_are_the_nav_and_the_known_licence(self):
         self.assertEqual(self.parts["outside"]["hrefs"], ["https://github.com/freedoom/freedoom/blob/master/COPYING.adoc"])
         self.assertEqual(self.parts["live"]["hrefs"], [])
-        self.assertEqual(self.parts["lab"]["hrefs"], [])
+        self.assertEqual(self.parts["lab"]["hrefs"], [])  # the list's links are made by the script, from checked fields
 
     def test_the_live_part_starts_only_in_start_live_and_only_once(self):
         start = self.script.index("function startLive()")
@@ -1178,7 +1224,8 @@ class Ideas(unittest.TestCase):
 
 PAGE = r"""
 const vm = require("vm"), fs = require("fs");
-const html = fs.readFileSync(process.argv[1], "utf8"), code = html.split("<script>")[1].split("</script>")[0];
+const html = fs.readFileSync(process.argv[1], "utf8");
+const code = html.split("<script>").map(b => b.split("</script>")[0]).find(b => b.includes("function startLive()"));
 const make = () => { const e = { textContent: "", hidden: false, style: {}, className: "", children: [], clientWidth: 0,
   clientHeight: 0, classList: { toggle() {} }, replaceChildren(...c) { e.children = c; }, append(...c) { e.children.push(...c); },
   getContext: () => new Proxy({}, { get: () => () => {} }) }; return e; };
@@ -1614,8 +1661,8 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.docker(), ["rm --force agent-percent-lab", "rm --force agent-percent-lab-test"])
 
 
-class BoardList(unittest.TestCase):
-    """The answer of /board, called directly: the board tool's order, passed on and never recomputed, read-only."""
+class BoardFixture(unittest.TestCase):
+    """A board of eight tickets in a folder of its own, set as the root of the page server's board answer."""
 
     TITLE = "<img src=x onerror=alert(1)>"
 
@@ -1661,6 +1708,10 @@ class BoardList(unittest.TestCase):
         status, answer = board_page.board_answer(query, now)
         self.assertEqual(status, 200, answer)
         return [item["key"] for item in answer["items"]]
+
+
+class BoardList(BoardFixture):
+    """The answer of /board, called directly: the board tool's order, passed on and never recomputed, read-only."""
 
     def test_the_order_is_the_one_written_by_hand(self):
         self.assertEqual(self.keys(), ["AP-15", "AP-8", "AP-12", "AP-3", "AP-30", "AP-2"])
@@ -1742,6 +1793,296 @@ class BoardList(unittest.TestCase):
         self.assertEqual(sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*")), before)
         self.assertIs(run.call_args.args[0].__class__, list)
         self.assertFalse(run.call_args.kwargs["shell"])
+
+
+def load_private_scan():
+    spec = importlib.util.spec_from_file_location("check_private_for_board", HERE.parents[1] / "tools" / "check_private.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class BoardPath(BoardFixture):
+    """/board through the loopback server of the page (a thread of this process, as class Server): the branch of serve.py."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.results = Path(folder.name)
+        self.presence = serve.Presence(self.results, every=0.05, story_for=0.3)
+        threading.Thread(target=self.presence.run, daemon=True).start()
+        page = type("Page", (serve.Page,), {"results": self.results, "timeout": 0.5, "presence": self.presence})
+        self.server = serve.server(page, 0)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def get(self, path, host="127.0.0.1"):
+        line = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        self.addCleanup(line.close)
+        line.request("GET", path, headers={"Host": host})
+        answer = line.getresponse()
+        return answer.status, answer.read(), answer
+
+    def test_the_server_uses_the_module_of_its_own_name_and_the_checkout_it_runs_from(self):
+        self.assertEqual(serve.board_page.__name__, "board_page")
+        self.assertNotEqual(serve.board_page.__file__, str(HERE.parents[1] / "tools" / "board.py"))
+        # In a process of its own, because the fixture of this class has replaced the root here.
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import serve; print(serve.board_page.ROOT == serve.CHECKOUT)"
+        done = subprocess.run([sys.executable, "-I", "-c", code, str(serve.HERE)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stdout.strip(), "True", done.stderr[-300:])
+
+    def test_the_answer_is_the_list_in_order_with_the_markup_title_as_data(self):
+        status, body, answer = self.get("/board")
+        self.assertEqual(status, 200)
+        self.assertEqual(answer.getheader("Content-Type"), "application/json")
+        self.assertEqual(answer.getheader("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(answer.getheader("Cache-Control"), "no-store")
+        self.assertIn("default-src 'self'", answer.getheader("Content-Security-Policy"))
+        items = json.loads(body)["items"]
+        self.assertEqual([item["key"] for item in items], ["AP-15", "AP-8", "AP-12", "AP-3", "AP-30", "AP-2"])
+        self.assertEqual(items[2]["title"], self.TITLE)
+        self.assertNotIn(b"secret-name", body)
+        done = json.loads(self.get("/board?done=1")[1])["items"]
+        self.assertEqual([item["key"] for item in done][6:], ["AP-1", "AP-4"])
+
+    def test_a_bad_key_is_400_and_nothing_of_it_is_echoed(self):
+        for query in ("key=AP-1%0A", "key=ap-1", "key=AP-1&key=AP-2", "key=AP-1234567", "key=", "key=../../STATUS"):
+            with self.subTest(query=query):
+                status, body, _ = self.get("/board?" + query)
+                self.assertEqual(status, 400)
+                self.assertNotIn(b"AP-1234567", body)
+                self.assertNotIn(b"STATUS", body)
+        self.assertEqual(self.get("/board?key=AP-8")[0], 200)
+        self.assertEqual(self.get("/board?key=AP-99999")[0], 404)
+
+    def test_only_the_one_address_answers_and_only_under_a_known_host(self):
+        for path in ("/board/", "/BOARD", "/board.json", "/dist/board.json", "/board%2f", "/boards"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(path)[0], 404)
+        self.assertEqual(self.get("/board", "example.org")[0], 403)
+        self.assertEqual(self.get("/board?key=AP-8", "example.org")[0], 403)
+
+    def test_the_outside_check_knows_the_new_path_and_the_look_alikes(self):
+        port = self.server.server_address[1]
+        self.assertIn("/board", check.KNOWN_PATHS)
+        for path in ("/board/", "/BOARD", "/board.json", "/dist/board.json"):
+            self.assertIn(path, check.OTHER_PATHS)
+        self.assertEqual([check.status(port, path, "127.0.0.1") for path in check.KNOWN_PATHS], [200] * len(check.KNOWN_PATHS))
+        self.assertEqual([check.status(port, path, "127.0.0.1") for path in check.OTHER_PATHS], [404] * len(check.OTHER_PATHS))
+        self.assertEqual([check.status(port, path, check.UNKNOWN) for path in check.KNOWN_PATHS], [403] * len(check.KNOWN_PATHS))
+
+    def test_reading_the_board_does_not_wake_the_lab(self):
+        time.sleep(0.8)  # presence is over: nothing asked for a while
+        watched = self.results / "watched"
+        watched.unlink(missing_ok=True)
+        for _ in range(3):
+            self.assertEqual(self.get("/board")[0], 200)
+        time.sleep(0.8)
+        self.assertFalse(watched.exists())
+
+    def test_the_servers_answers_over_the_real_board_hold_nothing_private(self):
+        scan = load_private_scan().Scan()
+        with mock.patch.object(board_page, "ROOT", serve.CHECKOUT):
+            board_page._kept.update(data=None, at=None, tried=None, stale=False)
+            for path in ("/board", "/board?done=1", "/board?key=AP-1", "/board?key=AP-28", "/board?key=AP-24"):
+                status, body, _ = self.get(path)
+                self.assertEqual(status, 200, path)
+                scan.text(path, body.decode())
+        self.assertEqual(scan.problems, [])
+
+    def test_the_scan_sees_a_private_value_in_a_served_text(self):
+        scan = load_private_scan().Scan()
+        leak = "mail " + "me" + "@" + "gmail" + ".com and " + "/ho" + "me/someone-else/x"
+        self.put("backlog", 3, 77, "P3")
+        path = next((self.root / "board" / "backlog").glob("*AP-77.md"))
+        path.write_text(path.read_text() + f"- {leak}\n")
+        status, body, _ = self.get("/board?key=AP-77")
+        scan.text("/board?key=AP-77", body.decode())
+        self.assertTrue(scan.problems)
+
+
+LAB_NODE = r"""
+const vm = require("vm"), fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const code = html.split("<script>").map(b => b.split("</script>")[0]).find(b => b.includes("function startLab()"));
+const created = [], requests = [], timers = [], ids = {}, pending = [];
+let clock = 0, hidden = false;
+class Part {
+  constructor(tag, track = true) {
+    if (track) created.push(tag);
+    Object.assign(this, { tag, children: [], dataset: {}, className: "", hidden: false, listeners: {}, open: false, checked: false });
+    this.text = "";
+  }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  get textContent() { return this.text; }
+  set innerHTML(value) { for (const m of String(value).matchAll(/<(\w+)/g)) created.push(m[1]); this.text = String(value); }
+  append(...c) { this.children.push(...c); }
+  replaceChildren(...c) { this.children = c; this.text = ""; }
+  addEventListener(name, f) { (this.listeners[name] ||= []).push(f); }
+  fire(name) { (this.listeners[name] || []).forEach(f => f()); }
+}
+const flat = n => typeof n === "string" ? n : n.text + n.children.map(flat).join(" ");
+const context = { document: { getElementById: id => ids[id] ||= new Part(id, false), createElement: t => new Part(t),
+    querySelector: () => ({ hidden: false }), addEventListener() {}, get hidden() { return hidden; } },
+  setTimeout: (f, ms) => { timers.push({ f, ms }); return 0; }, console,
+  fetch: async url => {
+    requests.push(url);
+    const r = pending.shift();
+    if (!r || r.throw) throw new TypeError("network");
+    return { ok: r.status === 200, status: r.status, json: async () => { if (r.text !== undefined) throw new SyntaxError("not json"); return r.body; } };
+  } };
+vm.createContext(context);
+vm.runInContext(code + "\nglobalThis.labNow = () => globalThis.__clock; globalThis.__clock = 0;", context);
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+const rows = list => (ids[list] ? ids[list].children : []).map(li => {
+  const [details] = li.children, [head, body] = details.children, [links, more] = body.children;
+  return { cls: li.className, open: details.open, cells: head.children.map(c => c.text),
+           links: links.children.filter(c => typeof c !== "string").map(c => ({ text: c.text, href: c.href, rel: c.rel })), more: flat(more) };
+});
+const id = name => ids[name] ||= new Part(name, false);
+const look = () => ({ state: id("board-state").text, list: rows("board-list"), closed: rows("board-closed"),
+  closedTitleHidden: id("board-closed-title").hidden, count: id("board-count").text, requests: requests.slice(), created: created.slice(),
+  timers: timers.map(t => t.ms) });
+(async () => {
+  const out = [];
+  for (const step of JSON.parse(fs.readFileSync(0, "utf8"))) {
+    pending.push(...(step.respond || []));
+    if (step.clock !== undefined) context.__clock = step.clock;
+    if (step.hidden !== undefined) hidden = step.hidden;
+    if (step.do === "start") vm.runInContext("startLab()", context);
+    if (step.do === "tick") { const t = timers.shift(); if (t) t.f(); }
+    if (step.do === "open") { const li = ids["board-list"].children.concat(ids["board-closed"].children)
+      .find(li => li.children[0].children[0].children[1].text === step.key); const d = li.children[0]; d.open = true; d.fire("toggle"); }
+    if (step.do === "check") { ids["board-done"].checked = step.on; ids["board-done"].fire("change"); }
+    await settle();
+    out.push(JSON.parse(JSON.stringify(look())));
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class LabPage(unittest.TestCase):
+    """The Lab list's script, run by node with a hand-made DOM and a scripted fetch: no browser, no server. These checks
+    fail when node is missing: a runner without it must not make them silently absent."""
+
+    PAGE = HERE.parent / "web" / "live" / "index.html"
+    BAD = "<img src=x onerror=alert(1)>"
+    ITEM = {"kind": "ticket", "key": "AP-1", "title": "One", "type": "Task", "side": "product", "priority": "P2",
+            "status": "todo", "rank": 1, "blocked_by": [], "blocked_by_request": False,
+            "file": "board/todo/001-AP-1.md", "kitchen": "runs/AP-1"}
+
+    def item(self, **fields):
+        return {**self.ITEM, **fields}
+
+    def play(self, steps):
+        self.assertIsNotNone(shutil.which("node"), "node is needed for the Lab page's checks")
+        done = subprocess.run(["node", "-e", LAB_NODE, str(self.PAGE)], input=json.dumps(steps), capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        return json.loads(done.stdout)
+
+    def listing(self, *items, **more):
+        return {"status": 200, "body": {"items": list(items), "stale": False, "now": 100.0, "fetched": 100.0, **more}}
+
+    def test_a_title_with_markup_is_text_and_a_comment_with_a_link_is_text(self):
+        titles = [self.BAD, "</details><script>x</script>"]
+        text = {"status": 200, "body": {"key": "AP-1", "problem": self.BAD, "related": "", "definition_of_done": [
+            {"done": True, "text": "</script>"}], "comments": "[x](javascript:alert(1))"}}
+        seen = self.play([{"do": "start", "respond": [self.listing(self.item(title=titles[0]), self.item(key="AP-2", title=titles[1]))]},
+                          {"do": "open", "key": "AP-1", "respond": [text]}])[-1]
+        self.assertEqual([row["cells"][2] for row in seen["list"]], titles)
+        self.assertEqual(seen["requests"], ["/board", "/board?key=AP-1"])
+        self.assertTrue(set(seen["created"]) <= {"li", "details", "summary", "span", "b", "div", "p", "a", "h3", "ul"}, seen["created"])
+        self.assertIn("javascript:alert(1)", seen["list"][0]["more"])  # as written, as text
+        self.assertIn("[x] </script>", seen["list"][0]["more"])
+        self.assertEqual([link["href"] for row in seen["list"] for link in row["links"]],
+                         ["https://github.com/trivox-and-ai/agent-percent/blob/main/board/todo/001-AP-1.md",
+                          "https://github.com/trivox-and-ai/agent-percent/tree/main/runs/AP-1"] * 2)
+        self.assertTrue(all(link["rel"] == "noopener noreferrer" for row in seen["list"] for link in row["links"]))
+
+    def test_a_link_is_made_only_from_a_file_and_a_kitchen_of_the_right_shape(self):
+        odd = self.item(file="board/todo/001-AP-1.md/../../../x", kitchen="runs/AP-1/../..")
+        wrong = self.item(key="AP-2", file="javascript:alert(1)", kitchen="https://example.org/x")
+        seen = self.play([{"do": "start", "respond": [self.listing(odd, wrong)]}])[-1]
+        self.assertEqual([row["links"] for row in seen["list"]], [[], []])
+
+    def test_the_list_is_shown_as_received_with_its_rank_and_marks_only_what_is_in_work(self):
+        items = [self.item(key="AP-9", status="in-review", priority="P4"), self.item(key="AP-3", status="in-progress"),
+                 self.item(key="AP-7", blocked_by=["AP-30"], blocked_by_request=True, side="", priority="P1"),
+                 self.item(key="AP-2", blocked_by=["javascript:1"]), self.item(key="AP-8", status="backlog")]
+        seen = self.play([{"do": "start", "respond": [self.listing(*items)]}])[-1]
+        self.assertEqual([row["cells"][1] for row in seen["list"]], ["AP-9", "AP-3", "AP-7", "AP-2", "AP-8"])  # not sorted
+        self.assertEqual([row["cells"][0] for row in seen["list"]], ["1", "2", "3", "4", "5"])
+        self.assertEqual([row["cells"][6] for row in seen["list"]],
+                         ["in work", "in work", "blocked by AP-30, a request", "", ""])
+        self.assertEqual([("b-work" in row["cls"]) for row in seen["list"]], [True, True, False, False, False])
+        for row in seen["list"]:  # a line: rank, key, title, type, side, priority, state
+            self.assertEqual(len(row["cells"]), 7)
+        self.assertEqual(seen["list"][2]["cells"][3:6], ["Task", "no epic", "P1"])
+        self.assertEqual(seen["state"], "")
+        self.assertNotIn("nothing", seen["state"].lower())
+
+    def test_a_failed_or_stale_answer_keeps_the_list_and_never_clears_or_reloads(self):
+        good = self.listing(self.item(), self.item(key="AP-2"))
+        for name, bad in (("a 404 of the stand-in", {"status": 404, "text": "Not found"}),
+                          ("an answer that is not JSON", {"status": 200, "text": "<html>"}),
+                          ("an updating answer", {"status": 200, "body": {"updating": True}}),
+                          ("a 503", {"status": 503, "text": ""}), ("no connection", {"throw": True}),
+                          ("an answer without items", {"status": 200, "body": {"error": "x"}})):
+            with self.subTest(failure=name):
+                seen = self.play([{"do": "start", "respond": [good], "clock": 1000},
+                                  {"do": "tick", "respond": [bad], "clock": 66000},
+                                  {"do": "tick", "respond": [self.listing(self.item(key="AP-5"))], "clock": 90000}])
+                self.assertEqual([row["cells"][1] for row in seen[0]["list"]], ["AP-1", "AP-2"])
+                self.assertEqual([row["cells"][1] for row in seen[1]["list"]], ["AP-1", "AP-2"], name)
+                self.assertIn("could not be read", seen[1]["state"])
+                self.assertIn("65 s old", seen[1]["state"])
+                self.assertEqual([row["cells"][1] for row in seen[2]["list"]], ["AP-5"])
+                self.assertEqual(seen[2]["state"], "")
+
+    def test_a_stale_list_from_the_server_is_shown_with_its_age(self):
+        seen = self.play([{"do": "start", "respond": [self.listing(self.item(), stale=True, now=500.0, fetched=300.0)]}])[-1]
+        self.assertEqual(len(seen["list"]), 1)
+        self.assertIn("3 min old", seen["state"])  # 200 s on the server's clock
+
+    def test_a_first_failure_says_so_and_a_later_success_clears_it(self):
+        seen = self.play([{"do": "start", "respond": [{"status": 404, "text": "x"}]},
+                          {"do": "tick", "respond": [self.listing(self.item())]}])
+        self.assertEqual((seen[0]["list"], seen[0]["state"]), ([], "The board could not be read just now."))
+        self.assertEqual((len(seen[1]["list"]), seen[1]["state"]), (1, ""))
+
+    def test_done_and_cancelled_are_off_at_first_and_come_with_the_switch(self):
+        closed = [self.item(key="AP-4", status="done"), self.item(key="AP-6", status="cancelled")]
+        seen = self.play([{"do": "start", "respond": [self.listing(self.item())]},
+                          {"do": "check", "on": True, "respond": [self.listing(self.item(), *closed)]},
+                          {"do": "check", "on": False, "respond": [self.listing(self.item())]}])
+        self.assertEqual(seen[0]["requests"], ["/board"])
+        self.assertEqual((seen[0]["closed"], seen[0]["closedTitleHidden"]), ([], True))
+        self.assertEqual(seen[1]["requests"][-1], "/board?done=1")
+        self.assertEqual([row["cells"][1] for row in seen[1]["closed"]], ["AP-4", "AP-6"])
+        self.assertEqual([row["cells"][6] for row in seen[1]["closed"]], ["done", "cancelled"])
+        self.assertEqual((seen[1]["closedTitleHidden"], seen[1]["count"]), (False, "(2)"))
+        self.assertEqual(len(seen[1]["list"]), 1)
+        self.assertEqual((seen[2]["requests"][-1], seen[2]["closed"]), ("/board", []))
+
+    def test_it_reads_again_by_itself_only_while_shown_and_a_ticket_left_open_stays_open(self):
+        first = self.listing(self.item(), self.item(key="AP-2"))
+        text = {"status": 200, "body": {"key": "AP-2", "problem": "p", "related": "", "definition_of_done": [], "comments": ""}}
+        seen = self.play([{"do": "start", "respond": [first]},
+                          {"do": "open", "key": "AP-2", "respond": [text]},
+                          {"do": "tick", "respond": [self.listing(self.item(key="AP-0"), self.item(key="AP-2")), text]},
+                          {"do": "tick", "hidden": True},
+                          {"do": "tick", "hidden": False, "respond": [self.listing(self.item())]}])
+        self.assertTrue(all(ms <= 30000 for ms in seen[0]["timers"]) and seen[0]["timers"])
+        self.assertEqual(len(seen[2]["timers"]), 1)  # armed again after a read
+        self.assertEqual([row["open"] for row in seen[2]["list"]], [False, True])
+        self.assertIn("p", seen[2]["list"][1]["more"])
+        self.assertEqual(len(seen[3]["requests"]), len(seen[2]["requests"]))  # hidden tab: no read
+        self.assertEqual(len(seen[4]["requests"]), len(seen[2]["requests"]) + 1)
+        self.assertEqual(len(seen[4]["timers"]), 1)
 
 
 if __name__ == "__main__":

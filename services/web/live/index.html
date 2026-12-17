@@ -55,6 +55,23 @@
   section[data-screen] h2 { font-size: 22px; margin-bottom: 8px; }
   section[data-screen] p { margin-bottom: 10px; }
   section[data-screen] a { color: var(--way); }
+  #board .b-note, #board .b-state { color: var(--quiet); }
+  #board .b-switch { display: inline-flex; gap: 8px; align-items: center; margin: 2px 0 8px; color: var(--quiet); }
+  #board ol { list-style: none; padding: 0; margin: 0 0 16px; }
+  #board .b-ticket { border-top: 1px solid var(--line); border-left: 3px solid transparent; }
+  #board .b-work { border-left-color: var(--thought); background: var(--panel); }
+  #board summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 8px 6px; cursor: pointer; }
+  #board .b-rank { min-width: 2ch; text-align: right; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  #board .b-key { font-weight: 600; }
+  #board .b-title { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+  #board details:not([open]) .b-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #board .b-chip { color: var(--quiet); font-size: 14px; }
+  #board .b-state { font-size: 14px; }
+  #board .b-work .b-state { color: var(--thought); font-weight: 600; }
+  #board .b-body { padding: 2px 8px 12px 34px; }
+  #board .b-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #board h3 { font-size: 16px; margin: 12px 0 4px; }
+  #board .b-done { padding-left: 1.2em; list-style: none; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } canvas { height: 52vw; } ol.past { max-height: none; } }
   @media (prefers-reduced-motion: reduce) { .mind.busy .kind::after { animation: none; content: "..."; } }
 </style>
@@ -98,11 +115,16 @@
 </section>
 
 <section data-screen="lab">
-  <h2>The Agentic Lab is being built</h2>
-  <p>This screen will follow the work on the project itself: the backlog, the agents at work and what each of them is doing.
-    It is being built, so there is nothing to see here yet.</p>
+  <h2>Agentic Lab</h2>
   <div id="lab-agents"></div>
-  <div id="lab-backlog"></div>
+  <div id="board">
+    <p class="b-note">Open tickets, in the order they are taken: in review, in progress, to do, backlog, each by rank.</p>
+    <label class="b-switch"><input type="checkbox" id="board-done"> Show done and cancelled <span id="board-count"></span></label>
+    <p class="b-state" id="board-state" role="status">Reading the board...</p>
+    <ol id="board-list"></ol>
+    <h3 id="board-closed-title" hidden>Done and cancelled</h3>
+    <ol id="board-closed"></ol>
+  </div>
 </section>
 
 <section data-screen="cv">
@@ -114,6 +136,129 @@
 
 <footer>A script plays the game, thought up by an AI agent. Game: Freedoom, copyright 2001-2024 Contributors to the Freedoom
   project, <a href="https://github.com/freedoom/freedoom/blob/master/COPYING.adoc">licence</a>. Prototype without sound.</footer>
+
+<script>
+"use strict";
+// The Agentic Lab list (AP-28). Its one entry is startLab(), called from show() when the Lab screen is shown.
+// Every string of the board is set as text, never as markup. The order is the server's (the board tool's) and is not
+// computed here. A failed or stale answer keeps the list that is shown; nothing here reloads the page.
+const LAB_REPO = "https://github.com/trivox-and-ai/agent-percent";
+const LAB_POLL = 30000;  // ms between two reads while the Lab is shown; the server keeps its answer 20 s: a change shows within 50 s
+const LAB_FILE = /^board\/(backlog|todo|in-progress|in-review|done|cancelled)\/[0-9]{3}-AP-[0-9]+\.md$/;
+const LAB_KITCHEN = /^runs\/AP-[0-9]+$/;
+const LAB_KEY = /^AP-[0-9]+$/;
+const LAB_CLOSED = ["done", "cancelled"];
+const LAB_KINDS = { ticket: labTicket };  // a new kind of line (a release, AP-38) is one more entry here
+const lab = { started: false, busy: false, again: false, good: null, done: false, open: new Set() };
+
+function labNow() { return Date.now(); }
+function labId(id) { return document.getElementById(id); }
+function labEl(tag, className, text) {
+  const part = document.createElement(tag);
+  if (className) part.className = className;
+  if (text !== undefined) part.textContent = String(text);
+  return part;
+}
+function labLink(text, address) {
+  const link = labEl("a", "", text);
+  link.href = address; link.rel = "noopener noreferrer";
+  return link;
+}
+function labSay(text) { labId("board-state").textContent = text; }
+function labAge(seconds) { return seconds < 90 ? Math.max(0, Math.round(seconds)) + " s" : Math.round(seconds / 60) + " min"; }
+
+function labState(item) {
+  if (LAB_CLOSED.includes(item.status)) return item.status;
+  const words = [];
+  if (item.status === "in-progress" || item.status === "in-review") words.push("in work");
+  const by = (Array.isArray(item.blocked_by) ? item.blocked_by : []).filter(key => LAB_KEY.test(key));
+  if (item.blocked_by_request) by.push("a request");
+  if (by.length) words.push("blocked by " + by.join(", "));
+  return words.join(" · ");
+}
+function labTicket(item, rank) {
+  const inWork = item.status === "in-progress" || item.status === "in-review";
+  const row = labEl("li", inWork ? "b-ticket b-work" : "b-ticket"), more = labEl("details"), head = labEl("summary");
+  head.append(labEl("span", "b-rank", rank || ""), labEl("b", "b-key", item.key), labEl("span", "b-title", item.title),
+    labEl("span", "b-chip", item.type), labEl("span", "b-chip", item.side || "no epic"), labEl("span", "b-chip", item.priority),
+    labEl("span", "b-state", labState(item)));
+  const body = labEl("div", "b-body"), links = labEl("p", "b-links"), text = labEl("div", "b-more");
+  if (typeof item.file === "string" && LAB_FILE.test(item.file)) links.append(labLink("Ticket file on GitHub", LAB_REPO + "/blob/main/" + item.file));
+  if (typeof item.kitchen === "string" && LAB_KITCHEN.test(item.kitchen)) links.append(" ", labLink("Kitchen on GitHub", LAB_REPO + "/tree/main/" + item.kitchen));
+  body.append(links, text);
+  more.append(head, body);
+  more.addEventListener("toggle", () => {
+    if (more.open) lab.open.add(item.key); else lab.open.delete(item.key);
+    if (more.open && !text.dataset.read) labText(item, text);
+  });
+  if (lab.open.has(item.key)) { more.open = true; labText(item, text); }
+  row.append(more);
+  return row;
+}
+async function labText(item, text) {
+  if (!LAB_KEY.test(item.key)) return;
+  text.dataset.read = "1";
+  text.replaceChildren(labEl("p", "", "Reading the ticket..."));
+  let data = null;
+  try {
+    const answer = await fetch("/board?key=" + encodeURIComponent(item.key));
+    if (answer.ok) data = await answer.json();
+  } catch { data = null; }
+  if (!data || typeof data.problem !== "string" || !Array.isArray(data.definition_of_done)) {
+    delete text.dataset.read;
+    text.replaceChildren(labEl("p", "", "The ticket could not be read just now. Close it and open it again."));
+    return;
+  }
+  const section = (name, body) => [labEl("h3", "", name), body];
+  const done = labEl("ul", "b-done");
+  data.definition_of_done.forEach(check => done.append(labEl("li", "", (check.done ? "[x] " : "[ ] ") + check.text)));
+  const plain = value => labEl("div", "b-text", value || "");
+  text.replaceChildren(...section("Problem", plain(data.problem)), ...section("Definition of Done", done),
+    ...section("Related", plain(data.related)), ...section("Comments", plain(data.comments)));
+}
+
+function labRender(answer) {
+  const shown = answer.items.map(item => [item, (LAB_KINDS[item.kind] || (() => null))]);
+  let rank = 0;
+  const lines = items => items.map(([item, make]) => make(item, LAB_CLOSED.includes(item.status) ? 0 : ++rank)).filter(Boolean);
+  const closed = lines(shown.filter(([item]) => LAB_CLOSED.includes(item.status)));
+  const open = lines(shown.filter(([item]) => !LAB_CLOSED.includes(item.status)));
+  labId("board-list").replaceChildren(...open);
+  labId("board-closed").replaceChildren(...closed);
+  labId("board-closed-title").hidden = !closed.length;
+  labId("board-count").textContent = lab.done ? "(" + closed.length + ")" : "";
+}
+async function labRead() {
+  if (lab.busy) { lab.again = true; return; }
+  lab.busy = true;
+  try {
+    let answer = null;
+    try {
+      const got = await fetch("/board" + (lab.done ? "?done=1" : ""));
+      if (got.ok) answer = await got.json();  // a 404 of the update's stand-in, or a page that is not JSON, ends in the catch
+    } catch { answer = null; }
+    const usable = answer && Array.isArray(answer.items) && !answer.updating;
+    if (usable) labRender(answer);
+    if (usable && !answer.stale) { lab.good = labNow(); labSay(""); }
+    else if (usable) labSay("The board could not be read just now. The list shown is " + labAge(answer.now - answer.fetched) + " old.");
+    else if (lab.good === null) labSay("The board could not be read just now.");
+    else labSay("The board could not be read just now. The list shown is " + labAge((labNow() - lab.good) / 1000) + " old.");
+  } finally {
+    lab.busy = false;
+    if (lab.again) { lab.again = false; labRead(); }
+  }
+}
+function labShown() { return !document.querySelector('section[data-screen="lab"]').hidden; }
+function startLab() {
+  if (lab.started) { labRead(); return; }  // shown again: read at once
+  lab.started = true;
+  const box = labId("board-done");
+  box.addEventListener("change", () => { lab.done = box.checked; labRead(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && labShown()) labRead(); });
+  const loop = () => setTimeout(() => { if (!document.hidden && labShown()) labRead(); loop(); }, LAB_POLL);
+  labRead(); loop();
+}
+</script>
 
 <script>
 "use strict";
@@ -311,6 +456,7 @@ function show(path) {
   });
   document.title = TITLES[name];
   if (name === "live") startLive();
+  if (name === "lab") startLab();
 }
 // A click on a link of the nav changes the screen without a page load; without the script the same links are ordinary
 // addresses, and every screen can be opened directly.
