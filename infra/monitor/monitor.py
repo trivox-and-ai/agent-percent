@@ -61,6 +61,7 @@ STATE_MAX_BYTES = 2 * 10 ** 6  # a state file larger than this is not ours
 REQUEST_MAX_BYTES = 20_000  # a request text stops growing here: no more "seen again" lines
 
 
+PROJECT_LABEL = "agent-percent.project=1"  # on every image the project builds; the only thing a prune may select
 ROOM_MARGIN_GB = 1     # when thresholds.toml names none (it does: build_room_margin_gb)
 IMAGE_UNKNOWN = GB     # the size of a lab image that cannot be read counts as 1 GB, as the deploy counts it
 INSPECT_SECONDS = 30   # `docker image inspect` of the lab's image
@@ -191,7 +192,7 @@ CONFIG_SHAPE = {
              "second_failure_hours": number},
     "show": {"checkout": str, "unit": str, "container": str, "results": str, "hold_marker": str, "films": str},
     "parts": {"interval_minutes": number, "checkouts": list},
-    "cleanup": {"scratch_roots": list, "scratch_depth": number, "scratch_age_hours": number, "build_cache_age": str,
+    "cleanup": {"scratch_roots": list, "scratch_depth": number, "scratch_age_hours": number,
                 "every_minutes": number},
     "history": {"cap_mb": number, "minute_hours": number, "log_mb": number},
     "push": {"base": str, "tries": number},
@@ -785,7 +786,7 @@ class Monitor:
             os.close(fd)
 
     def room_steps(self):
-        return (self.prune_images, self.prune_build_cache, self.clean_scratch, self.prune_build_cache_all)
+        return (self.prune_images,)  # nothing else is provably the project's own (see prune_images)
 
     def keep_room(self, findings, state, now):
         """The room for a lab build: free it before the deploy would hold (one clean-up at most every `every_minutes`,
@@ -893,7 +894,7 @@ class Monitor:
             current = self.probe("disk", self.probes.statvfs, path)
             return bool(current) and current["free"] >= target
 
-        for step in steps or (self.prune_images, self.prune_build_cache, self.clean_scratch):
+        for step in steps or (self.prune_images, self.clean_scratch):
             if enough():
                 break
             try:
@@ -939,20 +940,12 @@ class Monitor:
         return 0
 
     def prune_images(self, dev, report, enough, now):
-        # Dangling images only: never -a, never `system prune`, never volumes.
-        self.prune(dev, report, "images", ["image", "prune", "--force"], lambda line: line.startswith("deleted:"))
-
-    def prune_build_cache(self, dev, report, enough, now):
-        # The build cache older than a day (the decider's ruling 2 of runs/AP-40/03-plan-decision.md).
-        age = self.config["cleanup"]["build_cache_age"]
-        self.prune(dev, report, "build cache", ["builder", "prune", "--force", "--filter", f"until={age}"],
-                   lambda line: bool(re.match(r"[0-9a-z]{12,}\s", line)))
-
-    def prune_build_cache_all(self, dev, report, enough, now):
-        # All the build cache that no build uses (AP-57): the project's own, rebuilt by the next lab build. Only the
-        # room clean-up takes this step, and last. Images are never pruned with --all.
-        self.prune(dev, report, "build cache, all unused", ["builder", "prune", "--force", "--all"],
-                   lambda line: bool(re.match(r"[0-9a-z]{12,}\s", line)))
+        # Dangling images of this project only, found by the label every image of the project's builds carries (the
+        # deploy's and `show start`'s `agent-percent.project=1`): the daemon may hold the other project's images too.
+        # Never -a, never `system prune`, never volumes. The build cache cannot be told apart by project (it has no
+        # labels), so it is not pruned at all (AP-57, the maintainer's direction of 2026-12-17).
+        self.prune(dev, report, "images", ["image", "prune", "--force", "--filter", f"label={PROJECT_LABEL}"],
+                   lambda line: line.startswith("deleted:"))
 
     def scratch_roots(self, report):
         """The scratch roots that are safe: real folders of the user that nobody else can write to."""

@@ -56,7 +56,8 @@ class Fake(monitor.Probes):
         self.initial = {}
         self.pruned = 0
         self.image_bytes = self.cache_bytes = 0
-        self.cache_all_bytes = 0   # what `builder prune --all` frees beyond the aged cache (AP-57)
+        self.other_image_bytes = 0  # a dangling image of the other project: only a prune without the label filter takes it
+        self.other_removed = False
         self.lab_image = None      # bytes of the lab's image, or None when there is none
         self.on_prune = None       # called with the arguments of each prune (a test looks at the deploy's lock then)
         self.mem = (2_000_000, 4_000_000)
@@ -144,9 +145,12 @@ class Fake(monitor.Probes):
             self.on_prune(args)
         if args[:2] == ["image", "prune"]:
             self.pruned += self.image_bytes
+            if "label=agent-percent.project=1" not in args and self.other_image_bytes:
+                self.pruned += self.other_image_bytes
+                self.other_removed = True
             return 0, "Deleted Images:\ndeleted: sha256:aaaa\ndeleted: sha256:bbbb\nTotal reclaimed space: 1GB\n"
         if args[:2] == ["builder", "prune"]:
-            self.pruned += self.cache_bytes + (self.cache_all_bytes if "--all" in args else 0)
+            self.pruned += self.cache_bytes
             return 0, "ID\t\tRECLAIMABLE\tSIZE\nabcdef123456\ttrue\t1GB\nTotal:\t1GB\n"
         if args[:2] == ["system", "df"]:
             return 0, "Images\t1.718GB\nContainers\t0B\nLocal Volumes\t0B\nBuild Cache\t1.628GB\n"
@@ -511,15 +515,15 @@ class CleanUp(Case):
 
     def test_regenerable_things_go_first_and_it_stops_when_enough(self):
         box = self.critical_world()
-        box.probes.image_bytes = int(1.5 * GB)
+        box.probes.image_bytes = int(2.5 * GB)
         box.probes.cache_bytes = int(1.5 * GB)
         box.run()
         commands = [c[1][:2] for c in box.probes.calls if c[0] == "docker" and c[1][0] in ("info", "image", "builder")]
-        self.assertEqual(commands, [("info", "--format"), ("image", "prune"), ("builder", "prune")])
-        builder = next(c[1] for c in box.probes.calls if c[1][:2] == ("builder", "prune"))
-        self.assertEqual(builder, ("builder", "prune", "--force", "--filter", "until=24h"))
+        self.assertEqual(commands, [("info", "--format"), ("image", "prune")])  # the build cache is never pruned
+        image = next(c[1] for c in box.probes.calls if c[1][:2] == ("image", "prune"))
+        self.assertEqual(image, ("image", "prune", "--force", "--filter", "label=agent-percent.project=1"))
         self.assertTrue((box.scratch_root / "project" / "old-session").exists())
-        self.assertEqual(list(self.cleanup_log()[0]["kinds"]), ["images", "build cache"])
+        self.assertEqual(list(self.cleanup_log()[0]["kinds"]), ["images"])
 
     def test_the_clean_up_is_recorded_without_paths(self):
         box = self.critical_world()
@@ -1164,11 +1168,11 @@ class Room(Case):
     alarm before the deploy holds. The disk is 38 GB, so the critical level is the percentage rule's 3.04 GB; with the
     lab image at 1 GB and the headroom 1.5, the need is 4.54 GB and, with the margin of 1 GB, the target 5.54 GB."""
 
-    def room(self, free_gb, image=GB, dangling=0, cache=0, cache_all=0):
+    def room(self, free_gb, image=GB, dangling=0, cache=0):
         box = self.box
         box.config["filesystems"]["main"].update(build_headroom_images=1.5, build_room_margin_gb=1)
         box.probes.lab_image = image
-        box.probes.image_bytes, box.probes.cache_bytes, box.probes.cache_all_bytes = dangling, cache, cache_all
+        box.probes.image_bytes, box.probes.cache_bytes = dangling, cache
         box.probes.disks[box.home] = [38 * GB, int(free_gb * GB)]
         return box
 
@@ -1217,6 +1221,16 @@ class Room(Case):
         with self.assertRaises(Exception):
             monitor.build_need(config, 38 * GB, "1")
 
+    def test_an_image_that_cannot_be_read_counts_as_one_gigabyte(self):
+        box = self.room(4.0)
+        box.probes.lab_image = None
+        self.assertEqual(box.monitor().room(), 1)
+        self.assertIn("lab image 1000 MB", box.out.getvalue())
+
+    def test_the_units_time_covers_a_round_that_cleans_up_for_room(self):
+        unit = int(re.search(r"(?m)^TimeoutStartSec=(\d+)$", (HERE / "agent-percent-monitor.service").read_text())[1])
+        self.assertGreaterEqual(unit, monitor.INSPECT_SECONDS + 3 * monitor.PRUNE_SECONDS + 60)
+
     def test_the_levels_file_names_the_room_and_a_wrong_value_is_named_by_section(self):
         config = monitor.load_config()
         main = config["filesystems"]["main"]
@@ -1248,23 +1262,35 @@ class Room(Case):
         box.run()
         self.assertEqual(len(self.inspects()), 2)
 
-    def test_the_clean_up_goes_in_order_and_stops_when_the_target_is_reached(self):
-        box = self.room(4.8, dangling=int(0.3 * GB), cache=int(0.2 * GB), cache_all=2 * GB)
+    def test_the_room_clean_up_removes_the_projects_dangling_images_and_nothing_else(self):
+        box = self.room(4.8, dangling=int(1.0 * GB), cache=GB)
         box.run()
-        self.assertEqual(self.prunes(), [("image", "prune", "--force"),
-                                         ("builder", "prune", "--force", "--filter", "until=24h"),
-                                         ("builder", "prune", "--force", "--all")])
+        self.assertEqual(self.prunes(), [("image", "prune", "--force", "--filter", "label=agent-percent.project=1")])
         self.assertNotIn("room", box.state_json()["alarms"])
-        self.assertEqual(list(self.cleanup_kinds()), ["images", "build cache", "build cache, all unused"])
+        self.assertEqual(list(self.cleanup_kinds()), ["images"])
         self.assertEqual(json.loads((box.state / "cleanup.log").read_text().split(" ", 1)[1])["for"], "room")
 
-    def test_the_clean_up_stops_at_the_first_step_that_is_enough(self):
-        box = self.room(4.8, dangling=int(1.0 * GB), cache=GB, cache_all=GB)
-        box.run()
-        self.assertEqual(self.prunes(), [("image", "prune", "--force")])
+    def test_the_other_projects_entries_are_never_removed_not_even_a_look_alike(self):
+        # A dangling image of the other project (its name may even look like ours) carries no label of ours; a build
+        # cache cannot be told apart at all, so none is pruned. The fake daemon takes the other's image only when a
+        # prune comes without the label filter.
+        box = self.room(4.0, dangling=int(0.2 * GB), cache=GB)
+        box.probes.other_image_bytes = GB
+        for _ in range(3):
+            box.run(minutes=16)
+        box.monitor().make_room()
+        self.assertFalse(box.probes.other_removed, "an image of the other project was pruned")
+        self.assertTrue(self.prunes())
+        for args in self.prunes():
+            self.assertEqual(args, ("image", "prune", "--force", "--filter", "label=agent-percent.project=1"))
+        critical = self.box
+        critical.set_main(95)
+        critical.run(minutes=16)
+        self.assertFalse(box.probes.other_removed)
+        self.assertEqual([a for a in self.prunes() if a[0] == "builder"], [])
 
     def test_only_the_projects_own_rebuildable_data_is_ever_asked_for(self):
-        box = self.room(4.0, dangling=1, cache=1, cache_all=1)
+        box = self.room(4.0, dangling=1, cache=1)
         versions = box.root / "home" / ".local" / "share" / "claude" / "versions" / "1.0"
         versions.mkdir(parents=True)
         (versions / "tool").write_text("the agent tool")
@@ -1273,9 +1299,10 @@ class Room(Case):
             box.run(minutes=16)
         self.assertTrue(self.prunes())
         for args in self.prunes():
-            self.assertIn(args[:2], (("image", "prune"), ("builder", "prune")), args)
-            if args[0] == "image":
-                self.assertEqual(args, ("image", "prune", "--force"))  # never -a, never --all
+            self.assertEqual(args[:2], ("image", "prune"), args)
+            self.assertNotIn("-a", args)
+            self.assertNotIn("--all", args)
+            self.assertIn("label=agent-percent.project=1", args)
             self.assertNotIn("volume", args)
             self.assertNotIn("system", args)
         self.assertEqual((versions / "tool").read_text(), "the agent tool")
@@ -1291,7 +1318,7 @@ class Room(Case):
         self.assertEqual(box.state_json()["alarms"]["room"]["level"], "warning")
 
     def test_the_clean_up_holds_the_deploys_lock_until_its_last_prune_ends(self):
-        box = self.room(4.8, dangling=int(0.1 * GB), cache=int(0.1 * GB), cache_all=int(0.1 * GB))
+        box = self.room(4.8, dangling=int(0.1 * GB))
         folder = Path(os.environ["AGENT_PERCENT_DEPLOY_STATE"])
         folder.mkdir()
         refused = []
@@ -1307,7 +1334,7 @@ class Room(Case):
                 os.close(fd)
         box.probes.on_prune = deploy_tries
         box.run()
-        self.assertEqual(refused, [True, True, True])
+        self.assertEqual(refused, [True])
         fd = os.open(folder / "lock", os.O_RDWR)  # and it is let go afterwards
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         os.close(fd)
@@ -1316,7 +1343,7 @@ class Room(Case):
         box = self.room(4.8, dangling=GB)
         self.assertFalse(Path(os.environ["AGENT_PERCENT_DEPLOY_STATE"]).exists())
         box.run()
-        self.assertEqual(self.prunes(), [("image", "prune", "--force")])
+        self.assertEqual(self.prunes(), [("image", "prune", "--force", "--filter", "label=agent-percent.project=1")])
         self.assertFalse(Path(os.environ["AGENT_PERCENT_DEPLOY_STATE"]).exists(), "the monitor made no deploy folder")
 
     def test_the_deploys_state_folder_is_found_by_the_deploys_own_rule(self):
@@ -1332,7 +1359,7 @@ class Room(Case):
         self.assertEqual(self.prunes(), [])
         self.assertIn("a deploy holds its lock", box.out.getvalue())
         self.assertEqual(box.monitor().make_room(locked=True), 0)
-        self.assertEqual(self.prunes(), [("image", "prune", "--force")])
+        self.assertEqual(self.prunes(), [("image", "prune", "--force", "--filter", "label=agent-percent.project=1")])
         self.assertIn("target reached", box.out.getvalue())
 
     def test_make_room_writes_no_state_and_says_when_it_falls_short(self):
@@ -1359,15 +1386,18 @@ class Room(Case):
         with mock.patch.object(monitor, "Monitor", lambda *given: ours), \
                 mock.patch.object(monitor, "load_config", lambda: levels):
             self.assertEqual(monitor.main(["room"]), 1)
+            self.hold_deploy_lock()  # the deploy's own call: it holds the lock and says so with --locked
+            self.assertEqual(monitor.main(["make-room"]), 4)
+            self.assertEqual(self.prunes(), [])
             self.assertEqual(monitor.main(["make-room", "--locked"]), 0)
-            self.assertEqual(self.prunes(), [("image", "prune", "--force")])
+            self.assertEqual(self.prunes(), [("image", "prune", "--force", "--filter", "label=agent-percent.project=1")])
 
     def test_a_daemon_that_is_not_the_users_is_not_pruned_and_the_alarm_says_so(self):
         for setting in ("rootless", "socket_ok"):
             with self.subTest(setting):
                 self.tearDown()
                 self.setUp()
-                box = self.room(4.8, dangling=GB, cache=GB, cache_all=GB)
+                box = self.room(4.8, dangling=GB, cache=GB)
                 setattr(box.probes, setting, False)
                 box.run()
                 self.assertEqual(self.prunes(), [])

@@ -18,9 +18,9 @@ cleanup_margin_gb = 1       # the clean-up stops this far below the critical lev
 #   the stricter of the two critical levels above (the absolute one, or the percentage one) + build_headroom_images x
 #   the lab image. `build_need` in monitor.py computes it, for the deploy and for this monitor.
 build_headroom_images = 1.5  # the lab image is tagged :previous and a new one is built beside it, plus the cache it writes
-# Above that need the monitor keeps this margin: below need + margin it removes the project's own rebuildable data
-# (dangling images, the build cache, old scratch) and raises the `room` alarm when that is not enough, before the deploy
-# holds. 1 GB is above the measured cost of one lab build (0.6 to 0.9 GB, runs/AP-57/01-plan.md); lowering it needs a
+# Above that need the monitor keeps this margin: below need + margin it removes the project's own dangling images
+# (found by their label; the build cache has no label and cannot be told from the other project's, so it is left
+# alone) and raises the `room` alarm when that is not enough, before the deploy holds. 1 GB is above the measured cost of one lab build (0.6 to 0.9 GB, runs/AP-57/01-plan.md); lowering it needs a
 # decider's record and a measured build cost (runs/AP-57/03-plan-decision.md, ruling 2).
 build_room_margin_gb = 1
 
@@ -71,7 +71,6 @@ checkouts = ["~/work/agent-percent*"]
 scratch_roots = ["/tmp/claude-{uid}"]
 scratch_depth = 2
 scratch_age_hours = 24
-build_cache_age = "24h"
 every_minutes = 15               # at most one clean-up round per filesystem in this time
 
 [history]
