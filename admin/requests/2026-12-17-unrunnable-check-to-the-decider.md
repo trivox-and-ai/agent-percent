@@ -20,7 +20,7 @@ AP-24 needed four rounds of checks. From round 1 the tester said it could not ru
 machine; rounds 2 and 3 failed on the same item, and only after round 3 did the decider move it, word for word, to the
 ticket where it can be run (AP-49). About 290 000 tokens went to that one item (`runs/AP-24/retro.md`).
 
-Compliance found that the sentence loosens a gate (`runs/AP-24/26-compliance-process.md`): a tester's `fail` could be
+Compliance found, at its first look at 7ec16bf, that the sentence loosens a gate (the record of that look was lost before it was copied back; this states its finding): a tester's `fail` could be
 set aside from the first round, while today that is allowed only after the third. So it is not applied.
 
 ## If yes
