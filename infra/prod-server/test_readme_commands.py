@@ -69,6 +69,12 @@ RULES = [
     (r"cd ~/show/agent-percent", "cd", None),
     (r"nice python3 (-m unittest services/runner/test_show\.py|infra/prod-server/test_show_checkout\.py)", "silent", "a passing test run prints dots and a count; both suites are in CI"),
     (r"~/show/agent-percent/infra/prod-server/results-check ~/work/agent-percent/services/runner/results ~/show/agent-percent/services/runner/results", "run", None),
+    (r"~/show/agent-percent/infra/prod-server/deploy( <commit>| health| brief| install)?", "silent",
+     "fixed words, short commits and `~` only; test_deploy.py plants known values in every input and scans every output, "
+     "the install's too (AP-24); it changes a clone and services, so it is never run here"),
+    (r"systemctl --user list-timers agent-percent-deploy\.timer agent-percent-monitor\.timer", "silent",
+     "unit names and times only"),
+    (r"loginctl show-user \"\$\(id -u\)\" --property=Linger", "silent", "one line, Linger=yes or Linger=no; the user is named by number"),
 ]
 
 

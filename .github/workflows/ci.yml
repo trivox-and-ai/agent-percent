@@ -35,6 +35,14 @@ jobs:
       - name: The board can be exported
         run: python3 tools/board.py export
 
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: The deploy, with stubs for the service manager and the container daemon (AP-24)
+        run: python3 infra/prod-server/test_deploy.py
+
   private:
     runs-on: ubuntu-latest
     timeout-minutes: 5

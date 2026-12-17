@@ -605,6 +605,21 @@ class Page(Case):
         box.run()
         self.assertNotIn("page", box.state_json()["alarms"])
 
+    def test_no_restart_while_the_deploy_updates_the_show(self):
+        # AP-24, condition 5 of runs/AP-24/07-plan-decision.md: with the deploy's marker the monitor restarts nothing.
+        box = self.box
+        marker = box.monitor().show_path("results") / "updating"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("{}")
+        box.probes.unit, box.probes.page_ok = "active", False
+        for _ in range(4):
+            box.run()
+        self.assertEqual(box.probes.restarts, 0)
+        marker.unlink()
+        box.run()
+        box.run()
+        self.assertEqual(box.probes.restarts, 1)
+
     def test_a_show_stopped_on_purpose_is_no_alarm(self):
         box = self.box
         box.probes.unit, box.probes.page_ok = "inactive", False

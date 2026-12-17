@@ -89,7 +89,9 @@ included, reaches `main` through its own pull request first; never merge such a 
    --author-email <the address from git config user.email>`; without the address GitHub publishes the account's own.
    Never use `--admin`. A change that needs the maintainer (`RULES.md` §4) is brought to them instead. An update of the
    branch from `main` needs no new round when only files equal to `main` changed; `ready` decides, and any other change
-   needs a new round.
+   needs a new round. The merge hands the change over to the deploy (stage 12, `infra/prod-server/README.md`): the
+   server's timer takes the new `main` within ten minutes, checks its health and rolls back by itself; a rollback is an
+   alarm at the next admin session's start, which reopens the ticket.
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
 8. **Next ticket.** Before picking one, start the `pm` agent on a clone of `main` to re-prioritise the board
    (`docs/workflow.md`, "Choosing the next ticket"); give it a record path outside the clone and copy the record to `runs/<KEY>/NN-pm.md` of the ticket it names. Take

@@ -616,6 +616,8 @@ class Monitor:
             return {"kind": "page", "level": None, "value": 0, "threshold": settings["failures"]}
         if restarts and now - restarts[-1] < settings["restart_grace_minutes"] * 60:
             return None  # the show is starting again
+        if (self.show_path("results") / "updating").exists():
+            return None  # the deploy is updating the show on purpose (AP-24): it checks and rolls back by itself
         state["page_failures"] = state.get("page_failures", 0) + 1
         if state["page_failures"] < settings["failures"]:
             return None
