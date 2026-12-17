@@ -898,6 +898,134 @@ class Screens(unittest.TestCase):
         self.assertNotRegex(self.page, r'<img[^>]*\bsrc=')  # the markup does not ask for the picture
 
 
+class Statement(HTMLParser):
+    """What the header says on the live screen (AP-21): the lead (`<p data-only="live">` in the header) and the statement
+    (`id="statement"`), with the statement's items, tags and attributes. Found by id and data-only, never by position."""
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        self.lead, self.items, self.tags, self.attributes, self.text = [], [], [], [], []
+        self.header, self.depth, self.in_lead, self.item = False, 0, False, None
+        self.statement = None  # (tag, attributes) of the element with id="statement"
+        self.order = []  # in the header: "nav", "lead" and "statement", in the order they open
+        self.feed(page)
+
+    def handle_starttag(self, tag, attributes):
+        attributes = dict(attributes)
+        if tag == "header":
+            self.header = True
+        if self.header and tag == "nav":
+            self.order.append("nav")
+        if self.header and tag == "p" and attributes.get("data-only") == "live" and not self.depth:
+            self.in_lead = True
+            self.order.append("lead")
+        if attributes.get("id") == "statement":
+            self.statement = (tag, attributes, self.header)
+            self.order.append("statement")
+            self.depth = 0
+        if self.statement and (self.depth or attributes.get("id") == "statement"):
+            if tag not in ("br", "img", "input", "hr"):
+                self.depth += 1
+            self.tags.append(tag)
+            self.attributes.append(attributes)
+            if tag == "li":
+                self.item = []
+
+    def handle_endtag(self, tag):
+        if tag == "header":
+            self.header = False
+        if tag == "p":
+            self.in_lead = False
+        if self.depth:
+            if tag == "li" and self.item is not None:
+                self.items.append(" ".join(" ".join(self.item).split()))
+                self.item = None
+            self.depth -= 1
+
+    def handle_data(self, data):
+        if self.in_lead:
+            self.lead.append(data)
+        if self.depth:
+            self.text.append(data)
+            if self.item is not None:
+                self.item.append(data)
+
+
+def whole_words(words, text):
+    """The words of `words` found in `text` as whole words, case ignored."""
+    return [word for word in words if re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text, re.I)]
+
+
+class FirstScreen(unittest.TestCase):
+    """AP-21: the statement on the live screen and the header it sits in, read from the file as it is served. The words
+    are fixed by condition 4 of runs/AP-21/06-plan-decision.md."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.page = (HERE.parent / "web" / "live" / "index.html").read_text()
+        cls.found = Statement(cls.page)
+        cls.said = " ".join(" ".join(cls.found.text).split())
+        cls.lead = " ".join(" ".join(cls.found.lead).split())
+
+    def test_the_statement_is_one_div_for_the_live_screen_in_the_header_after_the_nav_and_the_lead(self):
+        self.assertEqual(self.page.count('id="statement"'), 1)
+        tag, attributes, in_header = self.found.statement
+        self.assertEqual((tag, attributes.get("data-only"), in_header), ("div", "live", True))
+        self.assertEqual(self.found.order, ["nav", "lead", "statement"])
+
+    def test_the_statement_has_three_items(self):
+        self.assertEqual(self.found.tags.count("li"), 3)
+        self.assertEqual(len(self.found.items), 3)
+
+    def test_the_first_item_is_the_extended_cv(self):
+        self.assertIn("extended CV", self.found.items[0])
+        self.assertIn("AI agents", self.found.items[0])
+
+    def test_the_second_item_is_media_and_its_replays(self):
+        self.assertIn("Media", self.found.items[1])
+        self.assertIn("replays", self.found.items[1])
+
+    def test_the_third_item_is_new_formats_for_speedrun_communities(self):
+        self.assertIn("new formats", self.found.items[2])
+        self.assertIn("speedrun communities", self.found.items[2])
+
+    def test_the_statement_has_no_link_and_no_picture(self):
+        self.assertNotIn("img", self.found.tags)
+        self.assertEqual([found for found in self.found.attributes if "href" in found or "src" in found], [])
+
+    def test_the_statement_uses_no_project_jargon(self):
+        jargon = ("agentic", "kitchen", "foreman", "decider", "backlog", "ticket", "token", "LLM", "Doom")
+        self.assertEqual(whole_words(jargon, self.said), [])
+
+    def test_neither_the_statement_nor_the_lead_claims_what_is_not_always_true(self):
+        claims = ("live", "on air", "right now", "you are watching", "no human")
+        self.assertTrue(self.lead and self.said)
+        self.assertEqual(whole_words(claims, self.said + " " + self.lead), [])
+
+    def test_each_item_has_at_most_25_words(self):
+        for item in self.found.items:
+            self.assertLessEqual(len(item.split()), 25, item)
+
+    # Nothing private and nothing new that the page loads (item 4, condition 8 of the decision).
+    def test_the_page_keeps_no_cookie_and_no_storage(self):
+        self.assertEqual(whole_words(("document.cookie", "localStorage", "sessionStorage", "indexedDB"), self.page), [])
+
+    def test_the_page_loads_no_script_or_style_from_a_file(self):
+        self.assertIsNone(re.search(r"<script\b[^>]*\bsrc\b", self.page, re.I))
+        self.assertIsNone(re.search(r"<link\b", self.page, re.I))
+
+    def test_the_only_picture_on_the_page_is_the_game(self):
+        self.assertEqual(re.findall(r"<img\b[^>]*>", self.page, re.I), ['<img id="picture" alt="The game, live">'])
+
+    def test_no_image_file_under_services(self):
+        images = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif")
+        found = []
+        for folder, names, files in os.walk(HERE.parent):
+            names[:] = [name for name in names if not name.startswith("results") and name != "__pycache__"]
+            found += [os.path.join(folder, name) for name in files if name.lower().endswith(images)]
+        self.assertEqual(found, [])  # the results folders are ignored by git and hold the game's own picture
+
+
 class Clock:
     """Time that passes only when the agent sleeps; `lab(now)` plays the lab at each moment. Only the agent's clock is
     replaced, not the time of other threads; a wait that would never end fails after an hour of this time."""
