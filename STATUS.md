@@ -16,10 +16,10 @@ through the maintainer's VPN; the page is public there and linked from the READM
 deployed at 12aa399). The monitor writes the files other programs read whole (AP-48, done). AP-24 is done: the server takes a merged change from `main` by itself (`infra/prod-server/deploy`, a timer every five
 minutes, health check and rollback) and installs the monitor; it is not yet installed on the live show, which is AP-46.
 AP-28 is done: the Agentic Lab lists the open tickets from the page server's `/board`, which asks the board tool on
-its own checkout at most every 20 s (live once AP-46 installs the deploy). Next, in order: the edges the deploy checks of AP-43 get wrong
-(AP-45, an obvious bug, in review), the
+its own checkout at most every 20 s (live once AP-46 installs the deploy). AP-45 is done: the four deploy checks of AP-43 no longer hang, leak a
+name or crash on odd files. Next, in order: the
 maintainer's fixes to the page (AP-21, the next heavy build, once AP-28 has merged: both change `index.html`), the
-development system's state on the page (AP-25), the first live deploy (AP-46, after AP-45), and the speedrun agent
+development system's state on the page (AP-25), the first live deploy (AP-46), and the speedrun agent
 changing how it searches when it is stuck at one place (AP-52, filed 2026-12-17); then AP-47 and AP-23. The CI job
 `deploy` takes about 9 of its 12 minutes; AP-12 owns that. One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
