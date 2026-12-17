@@ -1,0 +1,14 @@
+# The stand-in page while the show is being updated (AP-24): started by the deploy, stopped by the page's own start.
+# It takes the page's port from the socket unit, and from the deploy's settings file when it runs without one.
+[Unit]
+Description=Agent%%: the page says that the show is being updated (AP-24)
+Conflicts=agent-percent-page.service
+Requires=agent-percent-page.socket
+After=agent-percent-page.socket
+
+[Service]
+# The port comes from the socket unit, held across the hand-over between the page and the stand-in.
+Sockets=agent-percent-page.socket
+Type=simple
+EnvironmentFile=%h/deploy.env
+ExecStart=/usr/bin/python3 %h/show/agent-percent/services/web/live/updating.py

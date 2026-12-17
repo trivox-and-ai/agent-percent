@@ -19,8 +19,8 @@ old code does not show that it still fires on the new. A kill or crash is simula
 not run, not by an error the code catches.
 For each limit the ticket promises (a size cap, one message or request per condition, one run at a time), the plan
 lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
-shape, a clock step, two runs at once), and its check feeds each one.
-The plan names, for each Definition-of-Done item, the check that proves it before the merge. An item that only a deploy
+shape, a clock step, two runs at once), and its check feeds each one. The plan lists every file the code reads, including those it wrote itself, and its tests feed each one bytes that do not decode, content of another shape, and a path that is a folder, a pipe or a link to nowhere. A file that cannot be read counts as missing, never as a crash or a wait; for a guard's own policy file, missing means deny.
+The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions. A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
 ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
 ticket; and
@@ -89,7 +89,9 @@ included, reaches `main` through its own pull request first; never merge such a 
    --author-email <the address from git config user.email>`; without the address GitHub publishes the account's own.
    Never use `--admin`. A change that needs the maintainer (`RULES.md` §4) is brought to them instead. An update of the
    branch from `main` needs no new round when only files equal to `main` changed; `ready` decides, and any other change
-   needs a new round.
+   needs a new round. The merge hands the change over to the deploy (stage 12, `infra/prod-server/README.md`): the
+   server's timer takes the new `main` within ten minutes, checks its health and rolls back by itself; a rollback is an
+   alarm at the next admin session's start, which reopens the ticket.
 7. **Report** what was merged, what the review and the test found, and what became of each proposal.
 8. **Next ticket.** Before picking one, start the `pm` agent on a clone of `main` to re-prioritise the board
    (`docs/workflow.md`, "Choosing the next ticket"); give it a record path outside the clone and copy the record to `runs/<KEY>/NN-pm.md` of the ticket it names. Take

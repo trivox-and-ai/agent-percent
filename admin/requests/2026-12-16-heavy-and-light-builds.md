@@ -1,11 +1,11 @@
 ---
 title: One heavy build at a time, light builds beside it
-status: open
+status: answered
 kind: loosening a rule
 raised_by: the retro of AP-48
-blocks: nothing; until it is answered the line keeps one heavy job at a time and starts no third build
+blocks: nothing (answered: one heavy job at a time, light builds beside it)
 created: 2026-12-16
-answered:
+answered: 2026-12-16, yes (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`)
 ---
 
 ## What is needed

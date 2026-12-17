@@ -6,6 +6,9 @@
 The lab films each new best attempt once, off-line and without a screen, behind a guard on what the engine is given,
 and replays the kept frames only while a page is open (AP-22); `measure` reads what it costs, without changing anything.
 A first start, or one after `show forget`, serves the page only once the first film is stored (a few minutes).
+When the deploy has installed the page's own unit (AP-24), `show start` restarts that unit instead of starting the page
+itself, and `show stop` stops it; while `results/updating` exists the agent ends its idea with "Cut off by an update."
+and the page's address is answered by the deploy's stand-in (`infra/prod-server/README.md`).
 
 The speedrun lab: starts and drives the game from code, times attempts by the category's rule, runs batches of route experiments, and keeps the ledger of attempts and records that the overlay, the studio and the website read. Models plan experiments and read summaries; attempts themselves never go through a model.
 
