@@ -2,7 +2,7 @@
 title: The resource monitor of the server
 status: active
 owner: the developer
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 ---
 
 # The resource monitor of the server
@@ -38,10 +38,23 @@ runs only on the project's own folders, and a folder reached through a link is n
 | memory | below 10 % available in five readings in a row | | a person, when the game uses less than half of what is in use |
 | load | 15-minute average above 8 | | a person, when the game causes less than half of it |
 | the game, while the agent rests | above 25 % of one core over ten minutes | | watched (AP-22 keeps it low) |
+| room for a lab build (AP-57) | free space below the need of a lab build plus `build_room_margin_gb` (1 GB) | free space below the need: the deploy holds every change of the lab | frees the project's own dangling images by label (below); a person when that is not enough |
 | the page | | no answer to two checks in a row while the show is meant to be on | restarts the show once; a second failure within an hour goes to a person |
 
 An alarm says what was measured, the level, since when and what is done. It clears by itself when the value is back
 below the warning level, and the clearing is recorded. A show stopped on purpose is "show off", not an alarm.
+
+### Room for a lab build (AP-57)
+
+The deploy holds a build of the lab (`infra/prod-server/deploy`) unless the free space is above the *need*: the
+stricter of the two critical levels of the main disk plus `build_headroom_images` (1.5) lab images. The need is one
+function, `build_need` in `monitor.py`, used by the deploy and by the monitor. Above the need the monitor keeps a margin
+(`build_room_margin_gb`, 1 GB, about one lab build's cost). Below need plus margin, and not at disk critical (that has
+its own clean-up), a round removes the project's own dangling images, at most once in 15 minutes, only while it holds the
+deploy's lock without waiting (a deploy that polls then ends as busy; the lock folder is found by the deploy's own rule),
+and the `room` alarm warns with a request for a person when that is not enough, before the deploy holds. The deploy asks
+once for the same clean-up (`monitor.py make-room --locked`) before it holds. `monitor.py room` and `deploy room` print
+the figures and change nothing. The build cache cannot be told apart from the other project's, so no step prunes it.
 
 ### At disk critical
 
@@ -50,8 +63,9 @@ below the warning level, and the clearing is recorded. A show stopped on purpose
    from the one it has, or refuses in plain words when there is none. The hold ends when the disk
    is below its warning level.
 2. **Clean up what the project owns**, regenerable things first and the oldest first within each kind, until the disk
-   is 1 GB below critical: dangling container images; the build cache older than a day; the agents' scratch folders
-   whose newest file is older than a day. Only on the user's own rootless
+   is 1 GB below critical: dangling container images of the project (found by the label `agent-percent.project=1`; the daemon may hold
+   the other project's images too, and the build cache has no label, so it is never pruned: AP-57); the agents' scratch
+   folders whose newest file is older than a day. Only on the user's own rootless
    container daemon, only folders of the user that nobody else can write to, only files on the full filesystem, never
    through a link. Films are never deleted by the monitor: the lab keeps its own (one shown and one being rendered). What was deleted is recorded as a
    kind, a count and bytes, never a path.

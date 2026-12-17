@@ -62,7 +62,7 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       yet. Its alarms show at the start of every session, in request texts that a session files into
       `admin/requests/`, and through ntfy once the maintainer writes the topic (`docs/decisions/2026-12-15-alarms-through-ntfy.md`); the film writer's hold and the
       show's build check are in; AP-24's deploy (built, `infra/prod-server/deploy`) installs it and holds its own builds, AP-46 measures its cost on the
-      live show; the page line is AP-25's and AP-32's. On 2026-12-17 it had 4217 MB free, below the 4368 MB a deploy needs to build the lab; AP-57 frees and keeps that room before any lab-changing merge.
+      live show; the page line is AP-25's and AP-32's. On 2026-12-17 it had 4404 MB free (the earlier "4217" was MiB), against a need of 4368 MB under the old rule and 4565 MB under the monitor's stricter critical level; AP-57 (built) adds the room level, a clean-up of the project's own dangling images and a `room` alarm. The build cache cannot be told from the other project's, so the project alone cannot free the margin: see `runs/AP-57/04-build.md`.
 - [ ] Claim the name: the maintainer's action. On 2026-12-14 `agentpercent` was not registered under .com, .dev, .ai,
       .tv, .live and .net, and no GitHub or YouTube account had it. Twitch gave no clear answer, and the official
       trademark registers are not searched yet.
