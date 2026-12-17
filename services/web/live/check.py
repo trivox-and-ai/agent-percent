@@ -3,7 +3,7 @@
     python3 services/web/live/check.py [PID]     (default: the number in services/runner/results/page.pid)
 
 It passes when the process listens on one port and only on the loopback address, that port cannot be reached on any
-other address of this computer, the five known paths answer under 127.0.0.1 and under each public name set for the
+other address of this computer, the six known paths answer under 127.0.0.1 and under each public name set for the
 process (AGENT_PERCENT_HOST), and an unknown host name or any other path does not get in. No address, name or port is
 printed: the screen may be on air.
 """
@@ -18,9 +18,10 @@ from pathlib import Path
 
 PIDFILE = Path(__file__).resolve().parents[2] / "runner" / "results" / "page.pid"
 UNKNOWN = "unknown.example.org"
-KNOWN_PATHS = ("/", "/level", "/story", "/lab", "/cv")
+KNOWN_PATHS = ("/", "/level", "/story", "/lab", "/cv", "/board")
 OTHER_PATHS = ("/agent.log", "/../agent.log", "/%2e%2e/serve.py", "/ideas.jsonl", "/serve.py", "/check.py",
-               "/lab/", "/cv/", "/LAB", "/labs", "/cv.html", "/index.html", "/lab%2f..%2fserve.py")
+               "/lab/", "/cv/", "/LAB", "/labs", "/cv.html", "/index.html", "/lab%2f..%2fserve.py",
+               "/board/", "/BOARD", "/board.json", "/dist/board.json")
 
 
 def listening(pid):
@@ -123,7 +124,7 @@ def check(pid):
     others = [status(port, path, "127.0.0.1") for path in OTHER_PATHS]
     print(f"other paths tried: {len(others)}, answered 404: {others.count(404)}")
     if others != [404] * len(others):
-        problems.append("a path other than the five known ones answers")
+        problems.append("a path other than the six known ones answers")
     return problems
 
 

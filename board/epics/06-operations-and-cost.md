@@ -3,6 +3,7 @@ key: EPIC-06
 title: Operations and cost
 type: Epic
 status: active
+side: support
 created: 2026-12-14
 updated: 2026-12-15
 ---
