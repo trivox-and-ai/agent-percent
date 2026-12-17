@@ -9,10 +9,18 @@
   * { box-sizing: border-box; margin: 0; }
   body { background: var(--ground); color: var(--text); font: 16px/1.45 system-ui, sans-serif; min-height: 100vh;
          display: grid; grid-template-rows: auto 1fr auto; gap: 14px; padding: 16px 20px; }
-  header { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; }
-  h1 { font-size: 24px; letter-spacing: -.01em; }
+  header { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+           width: min(100%, calc(100vw - 40px)); }
+  h1 { font-size: 24px; letter-spacing: -.01em; position: absolute; left: 0; top: 4px; }
   h1 span { color: var(--thought); }
-  header p { color: var(--quiet); flex: 1; min-width: 260px; }
+  header > p { color: var(--quiet); text-align: center; margin-top: 6px; }
+  header .numbers { position: absolute; right: 0; top: 0; }
+  #statement { max-width: 72rem; width: 100%; justify-self: center; }
+  #statement h2 { font-size: 17px; text-align: center; margin-bottom: 8px; }
+  #statement ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; }
+  #statement li { background: var(--panel); border-top: 3px solid var(--thought); border-radius: 4px; padding: 8px 12px;
+                  font-size: 15px; line-height: 1.4; }
+  #statement b { display: block; color: var(--thought); font-size: 16px; }
   .numbers { display: flex; gap: 26px; font-variant-numeric: tabular-nums; }
   .numbers div { text-align: right; }
   .numbers b { display: block; font-size: 22px; line-height: 1.1; }
@@ -47,8 +55,9 @@
   footer { color: var(--quiet); font-size: 13px; }
   footer a { color: inherit; }
   [hidden] { display: none !important; }
-  nav { display: flex; gap: 6px; }
-  nav a { color: var(--quiet); text-decoration: none; padding: 3px 12px; border-radius: 4px; border: 1px solid var(--line); }
+  nav { display: flex; gap: 8px; justify-self: center; }
+  nav a { color: var(--text); text-decoration: none; font-size: 17px; font-weight: 600; padding: 8px 18px; border-radius: 6px;
+          border: 1px solid var(--quiet); white-space: nowrap; }
   nav a[aria-current] { color: var(--ground); background: var(--thought); border-color: var(--thought); }
   nav a:hover:not([aria-current]) { color: var(--text); }
   section[data-screen="lab"], section[data-screen="cv"] { max-width: 46rem; }
@@ -72,6 +81,8 @@
   #board .b-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   #board h3 { font-size: 16px; margin: 12px 0 4px; }
   #board .b-done { padding-left: 1.2em; list-style: none; }
+  @media (max-width: 1360px) { h1, header .numbers { position: static; justify-self: center; } header .numbers { order: 1; }
+                               #statement ul { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } canvas { height: 52vw; } ol.past { max-height: none; } }
   @media (prefers-reduced-motion: reduce) { .mind.busy .kind::after { animation: none; content: "..."; } }
 </style>
@@ -88,6 +99,17 @@
     <div><b id="count">0</b><small>ideas so far</small></div>
     <div><b id="best">not finished yet</b><small>best so far</small></div>
     <div><b id="bar">55.49 s</b><small>best human run</small></div>
+  </div>
+  <div id="statement" data-only="live">
+    <h2>What is this site?</h2>
+    <ul>
+      <li><b>An extended CV.</b> Its author builds software with a team of AI agents. This site and its speedrun agent were
+        built that way.</li>
+      <li><b>Media made by AI.</b> The game picture, the agent's commentary and the replays of its best attempts are made by
+        AI agents and their code.</li>
+      <li><b>A test of new formats.</b> Would speedrun communities watch an AI that learns and improves itself in public?
+        This page is that experiment.</li>
+    </ul>
   </div>
 </header>
 
