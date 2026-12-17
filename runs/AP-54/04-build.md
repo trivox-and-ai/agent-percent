@@ -2,21 +2,23 @@
 ticket: AP-54
 stage: build
 role: developer
-result: in-progress
+result: done
 commit:
 model: opus
 tokens_out: total
 started: 2026-12-17
-ended:
+ended: 2026-12-17
 ---
 
 ## Summary
 
-The light half of the build is done; **step 2 waits for the heavy slot.** The CV folder is filled and `cv.py check`
-says both files are good (9 sections, 14 entries). The check scripts the decision asks for are committed in
-`infra/prod-server/cv_live.py`, with `infra/prod-server/test_cv_live.py`, which breaks every check once on made-up data
-(27 tests). The README says where the setting lives (condition 3). Nothing live was touched: no drop-in written, no
-`daemon-reload`, no restart. Built under the fourteen conditions of `03-plan-decision.md`, which win over the plan.
+Done. The live page shows the maintainer's CV from the CV folder: `/cv/text` answers `ready True 9 14`, `cv.py check` on
+the folder the page process's own environment names says both files are good with the same counts, and the picture is
+the folder's address (`picture: same (200)`). The setting lives only in the page's drop-in; it is in neither
+`~/show.env`, this shell nor the show (`0 0 0`). The leak scan finds nothing (`hits: 0`). The check scripts are
+committed in `infra/prod-server/cv_live.py` with `test_cv_live.py`, which breaks every check once on made-up data
+(27 tests). Built under the fourteen conditions of `03-plan-decision.md`, which win over the plan. Steps 0, 1 and the
+committed checks ran light; step 2 ran once the coordinator gave this agent the heavy slot (AP-25's build had finished).
 
 ## What was done
 
@@ -128,13 +130,36 @@ grepped across `STATUS.md`, `docs/`, `board/` and the service READMEs: no other 
 | `python3 -m unittest discover -s tools/tests` | OK |
 | `python3 tools/check_private.py files` | exit 0 (the private list is still missing: names not checked; `STATUS.md` open item) |
 
-## Step 2: waits for the heavy slot
+## Step 2: the page pointed at the folder (heavy slot held)
 
-Not run in this session: the coordinator said this agent does not hold the heavy slot (another ticket's build has it).
-When it does, in order: the no-broadcast count again (must be `0`, condition 4);
-`python3 infra/prod-server/cv_live.py dropin "$SCRATCH/cv-where"` (`written`);
-`python3 infra/prod-server/cv_live.py restart` (`restarted`; on `busy` or `updating`, wait and retry);
-`~/show/agent-percent/infra/prod-server/deploy health` (four `pass`). Then step 3: `cv_live.py page` (`ready True 9 14`),
-`cv_live.py check` (the same counts and `picture: same (200)`), `cv_live.py elsewhere` (`0 0 0`), the leak scan again,
-`infra/prod-server/public-check` (`200`). If health or `page` fails, `undrop` and `restart` again and see `none`
-(condition 6). Then `cv-where` is removed, and this record is completed.
+| Command (placeholders for values) | Output |
+|---|---|
+| `systemctl --user list-units 'agent-percent-broadcast*' --no-legend \| wc -l` (condition 4, second time) | `0` |
+| `python3 infra/prod-server/cv_live.py dropin "$SCRATCH/cv-where"` | `written`, exit 0 |
+| `python3 infra/prod-server/cv_live.py restart` (deploy lock held, no update marker) | `restarted`, exit 0 |
+| `~/show/agent-percent/infra/prod-server/deploy health` | `health: a pass b pass c pass d pass` |
+
+`~/show.env` was not changed and `deploy install` was not run (condition 1). No way back was needed (condition 6).
+
+## Step 3: checked on the server (counts only)
+
+| DoD | Command | Output |
+|---|---|---|
+| 1, 2 | `python3 infra/prod-server/cv_live.py page` | `ready True 9 14` |
+| 1, 2 | `python3 infra/prod-server/cv_live.py check` | `cv.json: good (9 sections, 14 entries)`, `email.txt: good`, `picture: same (200)` |
+| 2 | (the counts of the two lines above and of step 1) | equal: 9 and 14 |
+| 3 | `python3 infra/prod-server/cv_live.py elsewhere` | `show.env: 0; this shell: 0; show process: 0`; the show unit is active but has no main process of its own (its work runs in a container), so its environment is the settings file's, counted 0 |
+| 3 | `cv_live.py scan --where "$SCRATCH/cv-where" --excluded "$SCRATCH/excluded" --commands <this session's transcript>` | `needles: 76`, excluded names in the CV `0`, 686 tracked files, 4 commits, images `0`, shapes `0`, 50 command texts with a needle `0`, `hits: 0` |
+| 3 | `cv_live.py scan --pid <page MainPID> --page 8018 --excluded "$SCRATCH/excluded"` (the tester's needles) | `needles: 75`, `hits: 0` |
+| 3 | `python3 tools/check_private.py files`; `commits origin/main..HEAD` | exit 0 both (private list still missing: names not checked) |
+| 2 | `~/show/agent-percent/infra/prod-server/public-check` | `200` |
+
+**DoD 1** (the CV shows the specification; contact is links and email; no phone, no pictures): 9 of 9 sections and 14
+of 14 entries of the specification's CV part, `ready`, email `True`, `picture: same`; `cv.json` cannot hold a phone or a
+picture (the allow-list in `cv.py`) and the CV makes one `img`, the address (AP-33's tests); the answers were followed.
+**DoD 2** (the live page reads the private folder): the `page` and `check` lines above, counts equal. **DoD 3** (no
+leak): both scans `hits: 0`, images `0`, shapes `0`, no command text with a needle, `check_private.py` exit 0. The
+terminal was kept clean: every output read was a word, a count or a verdict; nothing was on air (`0`, twice); content
+went only through the file tools; shell commands got the folder only through `$SCRATCH/cv-where`, which was deleted
+after the last scan. No screenshot of the real CV was taken. The branch merged `origin/main` without a conflict and the
+board validated (60 tickets).
