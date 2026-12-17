@@ -166,14 +166,18 @@ unit files and reload.
 
 Every command of this README that prints is safe on a screen that may be on air. Each of these reads what it needs and
 prints a number or a verdict, and `test_readme_commands.py` runs every command of this README against test values and
-fails when one appears:
+fails when one appears. It reads three shapes: lines of indented blocks, lines of fenced blocks and inline code spans.
+Each is run, or listed in the test with its reason (named in prose and not told to run, a placeholder whose runnable
+form is in a block, or a fragment that is not a command); a single word that is not a script of `infra/prod-server/`
+or `services/runner/` is not a command. A command written any other way (in an image, a link's text) is not read.
 
 | Command | Prints |
 |---|---|
-| `infra/prod-server/public-check` | the HTTP code the page answers with under its public name (read from `~/show.env`, never printed, not even by an error); `name not set` when there is none |
-| `infra/prod-server/downtime <log>` | seconds the page was down, from the watcher's log: any code but `200` is down, every outage counts from its first failed sample to the next good one, a log across midnight is right, and a log that ends down exits 1 with `still down` |
-| `infra/prod-server/results-check <old> <new>` | `ok` and counts, or `FAILED` and names of files: every old file is in the new folder unchanged, each `.jsonl` is the start of the new one, and the best attempt is an event of the whole `story.jsonl` (the page's `/story?after=0` shows only the last 400 events, so a check on the page would give another answer an hour later) |
-| `infra/prod-server/show-log [lines]` | the service's state and the last lines of its journal, without the lines that hold the public name, with `~` for the home folder |
+| `infra/prod-server/public-check` | the HTTP code the page answers with under its public name (the first of the list, never printed, not even by an error); `name not set`, exit 2, when there is none |
+| `infra/prod-server/downtime <log>` | seconds the page was down, from the watcher's log: any code but `200` is down, every outage counts from its first failed sample to the next good one, a log across midnight is right; a step back of the clock of up to 12 hours (summer time ending, an NTP step) counts as no time and is noted as `clock stepped back N times`, a longer one is midnight; a log that ends down exits 1 with `still down`; a time that is not one (`99:99:99`), an odd byte, or a log that is not a regular file is refused, exit 2, without quoting it |
+| `infra/prod-server/results-check <old> <new>` | `ok` and counts, or `FAILED` and names of files: every old file is in the new folder unchanged, each `.jsonl` is the start of the new one, the best attempt at the start (`best.json` of the old folder) is an event of the whole `story.jsonl` (the page's `/story?after=0` shows only the last 400 events, so a check on the page would give another answer an hour later), and the new folder's `best.json`, which the running show may move on, is one too; an entry that cannot be read is `FAILED unreadable`, and a link, a pipe or a socket in the old folder `FAILED not a regular file`, never followed |
+| `infra/prod-server/show-log [lines]` | the service's state and the last lines of its journal, without the lines that hold any public name in any letter case, with `host` for the machine's name and `~` for the home folder; `name not set`, exit 2 and nothing shown when there is no name |
+| `infra/prod-server/public-name` | not run by a person: it prints the public names for the two scripts above, which read the settings (`~/show.env`, or `SHOW_ENV`) through it alone; a name that is not a host name, or a settings file that is not a regular file, counts as no name |
 
 The hook that keeps a session out of the show's checkout is loaded from `.claude/settings.json`. Its exact command, with
 an Edit of a file in the show's clone as input, prints the exit code: 0 where the hook file does not exist (the

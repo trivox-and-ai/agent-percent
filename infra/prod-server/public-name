@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""The public names of the show, one per line, for public-check and show-log; never shown to a person (AP-45).
+
+    public-name             reads ~/show.env, or the file SHOW_ENV names
+
+The names are the last line AGENT_PERCENT_HOST=<list> of the server's private settings: a list split at commas, with
+spaces, tabs, quotes and the CR of a CRLF line end taken out. Every name must be a host name (letters, digits, dots and
+hyphens, starting with a letter or a digit); a list that holds anything else, or no name, counts as not set. The file
+is opened only when it is a regular file, without waiting (a pipe in its place is not read), and it is never run.
+Exit 0 with the names, 1 with nothing printed when there is no name. It prints no error text: the callers discard its
+stderr and check every line it prints, so a helper that is missing, broken or replaced fails closed there too.
+"""
+import os
+import re
+import stat
+import sys
+
+NAME = re.compile(rb"[A-Za-z0-9][A-Za-z0-9.-]*")
+CAP = 1 << 20
+
+
+def settings_bytes(path):
+    """The file's bytes, or None when it is not a regular file that can be read now."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except (OSError, ValueError):
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        chunks, size = [], 0
+        while size <= CAP and (chunk := os.read(fd, 65536)):
+            chunks.append(chunk)
+            size += len(chunk)
+        return None if size > CAP else b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def names(data):
+    """The names of the last AGENT_PERCENT_HOST line, or [] when the list is empty or holds anything but host names."""
+    found = None
+    for line in data.split(b"\n"):
+        if line.startswith(b"AGENT_PERCENT_HOST="):
+            found = line[len(b"AGENT_PERCENT_HOST="):]
+    if found is None:
+        return []
+    listed = [n.translate(None, b" \t\"'\r") for n in found.split(b",")]
+    listed = [n for n in listed if n]
+    return listed if listed and all(NAME.fullmatch(n) for n in listed) else []
+
+
+def main():
+    home = os.environ.get("HOME", "")
+    path = os.environ.get("SHOW_ENV") or (home + "/show.env" if home else "")
+    data = settings_bytes(path) if path else None
+    listed = names(data) if data is not None else []
+    if not listed:
+        return 1
+    sys.stdout.buffer.write(b"".join(n + b"\n" for n in listed))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:  # noqa: BLE001 - a helper that fails prints nothing, and the caller says "name not set"
+        sys.exit(1)
