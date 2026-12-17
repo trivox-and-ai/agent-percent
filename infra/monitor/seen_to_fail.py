@@ -71,6 +71,8 @@ MUTATIONS = [
     ("the other project's load taken as ours", M, [('"human": known and (cores / reading["load15"] < 0.5 if reading["load15"] else True)}',
                                                     '"human": False}')],
      "CleanUp.test_load_and_memory_of_the_other_project_go_to_a_person"),
+    ("AP-24 cond. 5: the deploy's marker not read", M, [('if (self.show_path("results") / "updating").exists():', "if False:")],
+     "Page.test_no_restart_while_the_deploy_updates_the_show"),
     ("restarting twice", M, [("        if not restarts:\n            restarted", "        if True:\n            restarted")],
      "Page.test_the_show_is_restarted_once_then_a_person_is_asked"),
     ("an empty brief with open alarms", M, [('        if not lines:\n            return ""\n', '        return ""\n')],

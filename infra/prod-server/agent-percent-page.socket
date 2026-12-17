@@ -1,0 +1,9 @@
+# The page's port, held by the service manager (AP-24). The page and the deploy's stand-in take turns on it: a request
+# that comes while one hands over to the other waits in the queue for the next one instead of being refused.
+# @PORT@ is the show's port, written in by `deploy install` from the show's settings.
+# `show stop` stops this unit too, except while the deploy updates the show (its marker results/updating).
+[Unit]
+Description=Agent%%: the port of the live page (AP-24)
+
+[Socket]
+ListenStream=127.0.0.1:@PORT@
