@@ -29,12 +29,14 @@ and clean-up only of what is provably this project's); AP-55 (an obvious bug: si
 99999, so none can be better; blocked by AP-57, whose build found that the project alone cannot free the margin, see the
 disk item below); AP-58 (an obvious bug: the deploy's results check cannot see a change to the 10.7 MB `story.jsonl`,
 light, built after AP-57's merge because both change the deploy); then the heavy slot's next build, the development
-system's state that the Lab reads (AP-25), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
+system's state that the Lab reads (AP-25), the Lab's backlog as a table with ticket types in colour and the ticket in work
+marked with its stage and agent (AP-60, the maintainer's feedback of 2026-12-17, `admin/sessions/2026-12-17-lab-backlog-view.md`;
+it reads the agent from AP-25's file and follows it in the heavy slot), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
 the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
 AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
-turns where support falls behind. Beside them as light work: AP-55's and AP-58's stages up to the plan, the stages up to
+turns where support falls behind. Beside them as light work: AP-54 once AP-33 merges, AP-60's stages up to the plan (now), AP-55's and AP-58's stages up to the plan, the stages up to
 the plan of AP-19 and then AP-32, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's
-backlog list, AP-21's header and the CV placeholder now, the CV screen once AP-33 merges, the maintainer's real CV once
+backlog list (a table once AP-60 merges), AP-21's header and the CV placeholder now, the CV screen once AP-33 merges, the maintainer's real CV once
 AP-54 is done, the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
 `deploy` takes about 9 of its 12 minutes; AP-12 owns that. One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
