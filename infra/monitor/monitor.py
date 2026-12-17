@@ -6,6 +6,11 @@ and cleans up what the project owns.
     monitor.py measure                 print one reading as numbers and write nothing
     monitor.py brief                   the open alarms in plain words for the start of a session; silent when all is well
     monitor.py allows-build            exit 0 when an image may be built or pulled; 1, with the reason, while held
+    monitor.py room                    the room a lab build needs, in decimal MB, and whether there is enough (exit 1 when
+                                       short); reads only, changes nothing (AP-57)
+    monitor.py make-room [--locked]    remove the project's own rebuildable data until there is room for a lab build; exit
+                                       0 when the target is reached, 1 when not, 4 when a deploy holds its lock. The
+                                       deploy calls it with --locked while it holds the lock itself (AP-57)
     monitor.py file-requests CHECKOUT  turn the request texts of the outbox into files in CHECKOUT/admin/requests/
 
 No model is called. Everything written at run time goes to the state folder, outside every checkout, except the hold
@@ -14,6 +19,7 @@ push, brief, log) is built from fixed words, a kind, a level, a number and a tim
 ever copied into one. The levels are in thresholds.toml; docs/monitoring.md describes the whole.
 """
 import argparse
+import contextlib
 import fcntl
 import glob
 import http.client
@@ -40,7 +46,8 @@ TEMPLATE = REPO / "docs" / "templates" / "human-request.md"
 TOPIC = Path.home() / ".config" / "agent-percent-monitor" / "ntfy-topic"
 AGENT = "agent-percent-monitor"  # the only User-Agent a push carries (decision condition 8)
 GB = 10 ** 9
-KINDS = {"disk": "disk", "memory": "memory", "load": "load", "lab": "game processor", "page": "page"}
+KINDS = {"disk": "disk", "memory": "memory", "load": "load", "lab": "game processor", "page": "page",
+         "room": "room for a lab build"}
 WORDS = {"warning": "warning", "critical": "critical", "cleared": "back to normal"}
 RANK = {None: 0, "warning": 1, "critical": 2}
 BODIES = {"disk": "{:.0f} % used", "memory": "{:.0f} % available", "load": "load {:.1f}", "lab": "{:.0f} % of one core"}
@@ -54,6 +61,9 @@ STATE_MAX_BYTES = 2 * 10 ** 6  # a state file larger than this is not ours
 REQUEST_MAX_BYTES = 20_000  # a request text stops growing here: no more "seen again" lines
 
 
+ROOM_MARGIN_GB = 1     # when thresholds.toml names none (it does: build_room_margin_gb)
+IMAGE_UNKNOWN = GB     # the size of a lab image that cannot be read counts as 1 GB, as the deploy counts it
+INSPECT_SECONDS = 30   # `docker image inspect` of the lab's image
 LEFTOVER_SECONDS = 300  # a temporary request text older than this was left by a killed write, not one under way
 
 
@@ -94,7 +104,9 @@ def message(kind, level, number, at):
     if isinstance(at, bool) or not isinstance(at, (int, float)):
         raise ValueError("not a time")
     title = f"Agent% {KINDS[kind]}: {WORDS[level]}"
-    if kind == "page":
+    if kind == "room":
+        body = f"{abs(number):.0f} MB {'above' if number >= 0 else 'below'} the need, {hhmm(at)} UTC"
+    elif kind == "page":
         body = f"answering again, {hhmm(at)} UTC" if level == "cleared" else f"down since {hhmm(at)} UTC"
     else:
         body = f"{BODIES[kind].format(number)}, {hhmm(at)} UTC"
@@ -117,6 +129,8 @@ def public_line(alarm):
         line = "the server is busy: the show may be slow"
     elif kind == "lab":
         line = "the game uses more processor than it should while the agent rests"
+    elif kind == "room":
+        line = "little room for a lab build: the project frees its own caches"
     else:
         line = "the page stopped answering: " + ("a person is asked to look" if human else "the show is restarted once")
         return line
@@ -142,6 +156,33 @@ def moment(value):
     return number(value) and 0 <= value < 4e9
 
 
+def build_need(config, total, image_bytes):
+    """The free space a build of the lab needs on the main filesystem, in bytes, and how it is made up (AP-57). The
+    one place that computes it: the deploy's `held()` and this monitor both call it. The critical level is the
+    stricter of the monitor's two rules (a build that is let in cannot make the monitor go critical); the headroom is
+    `build_headroom_images` lab images; the margin is the room the monitor keeps above the need. Anything that is not
+    as expected raises, and the deploy then holds the build."""
+    main = config["filesystems"]["main"]
+    values = [main["critical_free_gb"], main["critical_percent"], main["build_headroom_images"],
+              main["build_room_margin_gb"], total, image_bytes]
+    if not all(number(value) and value >= 0 for value in values) or not total or main["critical_percent"] > 100:
+        raise ValueError("a figure of the room is not a number")
+    by_free, by_percent = main["critical_free_gb"] * GB, total * (100 - main["critical_percent"]) / 100
+    critical = max(by_free, by_percent)
+    headroom = main["build_headroom_images"] * image_bytes
+    return {"critical": critical, "rule": "free space" if by_free >= by_percent else "percent used",
+            "headroom": headroom, "need": critical + headroom, "margin": main["build_room_margin_gb"] * GB}
+
+
+def deploy_state_folder(env=None):
+    """The deploy's state folder, by the deploy's own rule (infra/prod-server/deploy, Settings.state); its `lock` file
+    is the deploy's lock. A test keeps the two the same."""
+    env = os.environ if env is None else env
+    if env.get("AGENT_PERCENT_DEPLOY_STATE"):
+        return Path(env["AGENT_PERCENT_DEPLOY_STATE"])
+    return Path(env.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "agent-percent-deploy"
+
+
 CONFIG_SHAPE = {
     "memory": {"warning_available_percent": number, "readings": number},
     "load": {"warning": number},
@@ -155,6 +196,7 @@ CONFIG_SHAPE = {
     "history": {"cap_mb": number, "minute_hours": number, "log_mb": number},
     "push": {"base": str, "tries": number},
 }
+ROOM_NAMES = ("build_headroom_images", "build_room_margin_gb")  # only the main filesystem has them (AP-57)
 FILESYSTEM_SHAPE = {"path": str, "warning_percent": number, "critical_percent": number, "pace_hours": number,
                     "pace_horizon_hours": number, "cleanup_margin_gb": number}
 
@@ -181,6 +223,8 @@ def load_config(path=CONFIG):
                 number(settings.get(name)) if kind is number else isinstance(settings.get(name), kind)
                 for name, kind in FILESYSTEM_SHAPE.items()) \
                 or not all(number(settings[name]) for name in ("critical_free_gb",) if name in settings):
+            raise ValueError("the configuration has a missing or wrong value in a filesystem")
+        if not all(number(settings[name]) and settings[name] >= 0 for name in ROOM_NAMES if name in settings):
             raise ValueError("the configuration has a missing or wrong value in a filesystem")
     return config
 
@@ -249,6 +293,8 @@ def clean_state(raw):
     keep("lab_samples", whole(pairs(200)), raw.get("lab_samples"))
     keep("restarts", whole(lambda v: isinstance(v, list) and len(v) <= 20 and all(moment(t) for t in v)), raw.get("restarts"))
     keep("cleared", mapping(lambda k, v: moment(v)), raw.get("cleared"))
+    keep("room", whole(lambda v: isinstance(v, dict) and len(v) <= 8 and all(isinstance(k, str) and number(x)
+                                                                             for k, x in v.items())), raw.get("room"))
     for name in ("hold", "thinned", "costly", "last_run", "lab_lookup"):
         keep(name, whole(moment), raw.get(name))
     for name in ("mem_low", "page_failures"):
@@ -407,7 +453,7 @@ class Monitor:
         if dropped and report:
             self.log("monitor.log", "the state file was damaged or of the wrong shape; the damaged part starts from empty")
         for key, empty in (("alarms", {}), ("pace", {}), ("clean", {}), ("pushes", []), ("counters", {}),
-                           ("lab_samples", []), ("restarts", []), ("cleared", {})):
+                           ("lab_samples", []), ("restarts", []), ("cleared", {}), ("room", {})):
             state.setdefault(key, empty)
         return state
 
@@ -688,19 +734,166 @@ class Monitor:
             except OSError:
                 self.log("monitor.log", "the hold marker could not be written")
 
-    def clean(self, label, settings, path, now, before):
+    # ----- room for a lab build (AP-57)
+
+    def main_disk(self):
+        """(settings, path, statvfs) of the main filesystem, the one the deploy builds on, or None."""
+        settings = self.config["filesystems"].get("main")
+        if not settings:
+            return None
+        path = self.expand(settings["path"])
+        info = self.probe("disk", self.probes.statvfs, path)
+        return (settings, path, info) if info and info["total"] else None
+
+    def lab_image_size(self):
+        """Bytes of the lab's image, or None. The image has the container's name (services/runner/show)."""
+        try:
+            code, out = self.probes.docker(["image", "inspect", "--format", "{{.Size}}", self.config["show"]["container"]],
+                                           timeout=INSPECT_SECONDS)
+            size = int(out.strip())
+        except Exception:
+            return None
+        return size if code == 0 and 0 < size < 10 ** 13 else None
+
+    def room_figures(self, info, size):
+        """The need, and the target (need plus margin), for a free space and an image size."""
+        figures = build_need(self.config, info["total"], size)
+        return figures | {"target": figures["need"] + figures["margin"]}
+
+    @contextlib.contextmanager
+    def deploy_lock(self):
+        """Yields True while this process holds the deploy's lock (taken without waiting, kept until the block ends),
+        False when a deploy holds it or it cannot be taken. With no deploy folder there is no deploy to wait for."""
+        folder = deploy_state_folder()
+        if not folder.is_dir():
+            yield True
+            return
+        try:
+            fd = os.open(folder / "lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            yield False
+            return
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            os.close(fd)
+
+    def room_steps(self):
+        return (self.prune_images, self.prune_build_cache, self.clean_scratch, self.prune_build_cache_all)
+
+    def keep_room(self, findings, state, now):
+        """The room for a lab build: free it before the deploy would hold (one clean-up at most every `every_minutes`,
+        under the deploy's lock), and say so when it cannot be had. Returns the finding of the `room` alarm, or None
+        when the disk could not be read or is critical (the alarm is then kept as it is)."""
+        main = self.main_disk()
+        if not main:
+            return None
+        settings, path, info = main
+        if (findings.get("disk:main") or {}).get("level") == "critical":
+            return None  # the disk alarm and its own clean-up speak; the room alarm stays as it was
+        room, every = state["room"], self.config["cleanup"]["every_minutes"] * 60
+        figures = self.room_figures(info, room.get("image", IMAGE_UNKNOWN))
+        if info["free"] < figures["target"] and now - room.get("image_at", 0) >= every:
+            size = self.lab_image_size()
+            if size:
+                room["image"], room["image_at"] = size, now
+                figures = self.room_figures(info, size)
+        freed = 0
+        if info["free"] < figures["target"] and now - room.get("clean_at", 0) >= every:
+            with self.deploy_lock() as free_to_clean:
+                if free_to_clean:
+                    room["clean_at"] = now
+                    try:
+                        report = self.clean("main", settings, path, now, None, target=figures["target"],
+                                            steps=self.room_steps(), why="room")
+                        freed = report["freed"]
+                    except Exception:
+                        self.log("monitor.log", "the room clean-up could not run")
+                    room["freed"] = freed
+                else:
+                    self.count(state, "room_clean_skipped")
+                    self.log("monitor.log", "the room clean-up waits: a deploy holds its lock", now)
+            after = self.probe("disk", self.probes.statvfs, path)
+            if after:
+                info = after
+        level = "critical" if info["free"] < figures["need"] else "warning" if info["free"] < figures["target"] else None
+        return {"kind": "room", "fs": "main", "level": level, "value": round((info["free"] - figures["need"]) / 10 ** 6),
+                "threshold": round(figures["margin"] / 10 ** 6), "human": level is not None,
+                "freed": room.get("freed", 0)}
+
+    def room_text(self, info, size):
+        """The lines of `room` and `make-room`: decimal MB, no path."""
+        figures = self.room_figures(info, size)
+        mb = lambda value: round(value / 10 ** 6)  # noqa: E731
+        return figures, [f"free {mb(info['free'])} MB of {mb(info['total'])} MB",
+                         f"critical level {mb(figures['critical'])} MB (the stricter rule: {figures['rule']})",
+                         f"lab image {mb(size)} MB, headroom {mb(figures['headroom'])} MB",
+                         f"need {mb(figures['need'])} MB, with the margin {mb(figures['target'])} MB",
+                         f"free above the need {mb(info['free'] - figures['need'])} MB, above need and margin "
+                         f"{mb(info['free'] - figures['target'])} MB"]
+
+    def room(self):
+        """Prints the room for a lab build and changes nothing. Exit 0 when free space is above need and margin."""
+        main = self.main_disk()
+        if not main:
+            print("the room could not be measured", file=self.out)
+            return 2
+        size = self.lab_image_size() or IMAGE_UNKNOWN
+        figures, lines = self.room_text(main[2], size)
+        print("\n".join(lines), file=self.out)
+        enough = main[2]["free"] >= figures["target"]
+        print("enough room" if enough else "short of the room: the clean-up has work", file=self.out)
+        return 0 if enough else 1
+
+    def make_room(self, locked=False):
+        """One clean-up for the room a lab build needs, now. `locked`: the caller (the deploy) holds the deploy's lock
+        and says so, so this does not take it. Writes no state file: only a round does. Exit 0 target reached, 1 not,
+        4 a deploy holds the lock."""
+        main = self.main_disk()
+        if not main:
+            print("the room could not be measured", file=self.out)
+            return 2
+        settings, path, info = main
+        size = self.lab_image_size() or IMAGE_UNKNOWN
+        figures = self.room_figures(info, size)
+        with (contextlib.nullcontext(True) if locked else self.deploy_lock()) as free_to_clean:
+            if not free_to_clean:
+                print("a deploy holds its lock: no clean-up now", file=self.out)
+                return 4
+            report = self.clean("main", settings, path, self.probes.now(), None, target=figures["target"],
+                                steps=self.room_steps(), why="room")
+        after = self.probe("disk", self.probes.statvfs, path) or info
+        removed = ", ".join(f"{kind} {entry['count']} ({round(entry['bytes'] / 10 ** 6)} MB)"
+                            for kind, entry in report["kinds"].items()) or "nothing"
+        print(f"removed: {removed}; {report['skipped']} step(s) skipped", file=self.out)
+        _, lines = self.room_text(after, size)
+        print("\n".join(lines), file=self.out)
+        reached = after["free"] >= figures["target"]
+        print("target reached" if reached else f"short by {round((figures['target'] - after['free']) / 10 ** 6)} MB",
+              file=self.out)
+        return 0 if reached else 1
+
+    def clean(self, label, settings, path, now, before, target=None, steps=None, why=None):
         """Delete what the project owns, regenerable things first and oldest first within each kind, until the
-        filesystem is the margin below critical (decision condition 4). Returns what was done, without paths."""
+        filesystem is the margin below critical (decision condition 4), or, for the room a lab build needs (AP-57), is
+        at `target` after `steps`. Returns what was done, without paths."""
         info = self.probes.statvfs(path)
-        target = max(info["total"] * (100 - settings["critical_percent"]) / 100, self.critical_free(settings)) \
-            + settings["cleanup_margin_gb"] * GB
+        if target is None:
+            target = max(info["total"] * (100 - settings["critical_percent"]) / 100, self.critical_free(settings)) \
+                + settings["cleanup_margin_gb"] * GB
         report = {"at": now, "fs": label, "kinds": {}, "skipped": 0}
 
         def enough():
             current = self.probe("disk", self.probes.statvfs, path)
             return bool(current) and current["free"] >= target
 
-        for step in (self.prune_images, self.prune_build_cache, self.clean_scratch):
+        for step in steps or (self.prune_images, self.prune_build_cache, self.clean_scratch):
             if enough():
                 break
             try:
@@ -709,7 +902,8 @@ class Monitor:
                 report["skipped"] += 1
                 self.log("monitor.log", f"clean-up step failed: {step.__name__}")
         report["freed"] = sum(kind["bytes"] for kind in report["kinds"].values()) + (before or {}).get("freed", 0)
-        self.log("cleanup.log", json.dumps({"fs": label, "kinds": report["kinds"], "skipped": report["skipped"]}), now)
+        entry = {"fs": label, "kinds": report["kinds"], "skipped": report["skipped"]}
+        self.log("cleanup.log", json.dumps(entry | ({"for": why} if why else {})), now)
         return report
 
     def tally(self, report, kind, count, size):
@@ -752,6 +946,12 @@ class Monitor:
         # The build cache older than a day (the decider's ruling 2 of runs/AP-40/03-plan-decision.md).
         age = self.config["cleanup"]["build_cache_age"]
         self.prune(dev, report, "build cache", ["builder", "prune", "--force", "--filter", f"until={age}"],
+                   lambda line: bool(re.match(r"[0-9a-z]{12,}\s", line)))
+
+    def prune_build_cache_all(self, dev, report, enough, now):
+        # All the build cache that no build uses (AP-57): the project's own, rebuilt by the next lab build. Only the
+        # room clean-up takes this step, and last. Images are never pruned with --all.
+        self.prune(dev, report, "build cache, all unused", ["builder", "prune", "--force", "--all"],
                    lambda line: bool(re.match(r"[0-9a-z]{12,}\s", line)))
 
     def scratch_roots(self, report):
@@ -875,6 +1075,11 @@ class Monitor:
         elif kind in ("memory", "load"):
             parts.append("mostly not the project's own use; the project does not act on it" if human
                          else "mostly the game's own use; watched")
+        elif kind == "room":
+            if alarm.get("freed"):
+                parts.append(f"the clean-up freed {alarm.get('freed', 0) / GB:.1f} GB")
+            parts.append("lab builds are held by the deploy until there is room" if level == "critical"
+                         else "the project frees its own rebuildable data; the deploy holds a lab build below the need")
         elif kind == "lab":
             parts.append("the resting game should use less; watched")
         elif kind == "page" and not human:
@@ -889,10 +1094,12 @@ class Monitor:
                 "memory": f"memory available: {alarm['value']:.0f} %",
                 "load": f"load over 15 minutes: {alarm['value']:.1f}",
                 "lab": f"game processor while the agent rests: {alarm['value']:.0f} % of one core",
+                "room": f"free space against what a lab build needs: {alarm['value']:.0f} MB above the need",
                 "page": "the page did not answer"}[kind]
         level = {"disk": f"level {alarm['threshold']} % used" + (", by the pace of the last hours" if alarm.get("pace") else ""),
                  "memory": f"level below {alarm['threshold']} %", "load": f"level above {alarm['threshold']}",
-                 "lab": f"level {alarm['threshold']} %", "page": f"level {alarm['threshold']} checks in a row"}[kind]
+                 "lab": f"level {alarm['threshold']} %",
+                 "room": f"level: the need plus {alarm['threshold']:.0f} MB", "page": f"level {alarm['threshold']} checks in a row"}[kind]
         return f"{KINDS[kind]} {alarm['level']} since {hhmm(alarm['since'], now)} UTC: {what} ({level}). {alarm['action']}."
 
     # ----- requests for a person
@@ -922,17 +1129,24 @@ class Monitor:
                       "in use.",
             "load": "Look at the server's load: it is high, and the project's game causes less than half of it.",
             "lab": "Look at the game's processor use while the agent rests.",
+            "room": "Make room on the server's disk for a lab build, or decide where lab builds run: the project has "
+                    "removed all of its own rebuildable data and the disk is still short of the room a build needs. A "
+                    "lab change waits in the deploy until there is room, and every later merge with it.",
             "page": "Look at the show: the page stopped answering again within an hour of an automatic restart.",
         }[kind]
         why = (f"The resource monitor (AP-40) raised this at {utc(alarm['since']).strftime('%Y-%m-%d %H:%M')} UTC. "
-               f"{self.describe(alarm, now)} The monitor does not act on what is not the project's own, and it "
-               "restarts the show only once an hour.")
+               f"{self.describe(alarm, now)} " + (
+                   "The monitor removes only the project's own rebuildable data." if kind == "room" else
+                   "The monitor does not act on what is not the project's own, and it restarts the show only once an "
+                   "hour."))
         values = {"title": title, "status": "open", "kind": "server", "raised_by": "the monitor, AP-40", "blocks": "",
                   "created": utc(now).strftime("%Y-%m-%d"), "answered": ""}
         sections = {"What is needed": needed, "Why": why,
                     "Cost": "A person's time. No money unless the answer is to rent more room (AP-4).",
                     "Cheapest alternative": "The monitor keeps the hold and the alarm, and the show stays as it is "
-                                            "until the condition clears by itself."}
+                                            "until the condition clears by itself." if kind != "room" else
+                                            "The deploy holds every change of the lab until there is room; the monitor "
+                                            "keeps freeing the project's own caches."}
         template = TEMPLATE.read_text()
         head, body = template.split("\n---\n", 1)
         lines = []
@@ -1165,6 +1379,13 @@ class Monitor:
         reading = self.measure(state, now, costly)
         findings = self.judge(reading, state, now)
         self.act_on_disks(findings, state, now)
+        try:
+            room = self.keep_room(findings, state, now)
+        except Exception:
+            room = None
+            self.log("monitor.log", "the room for a lab build could not be judged")
+        if room:
+            findings["room"] = room
 
         def push(kind, level, number, at):
             if self.topic():
@@ -1246,8 +1467,9 @@ def state_folder():
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "measure", "brief", "allows-build"):
+    for name in ("run", "measure", "brief", "allows-build", "room"):
         commands.add_parser(name)
+    commands.add_parser("make-room").add_argument("--locked", action="store_true")
     commands.add_parser("file-requests").add_argument("checkout")
     args = parser.parse_args(argv)
     if args.command == "brief":
@@ -1266,6 +1488,10 @@ def main(argv=None):
             print(json.dumps(reading, indent=1))
         elif args.command == "allows-build":
             return monitor.allows_build()
+        elif args.command == "room":
+            return monitor.room()
+        elif args.command == "make-room":
+            return monitor.make_room(locked=args.locked)
         else:
             return monitor.file_requests(args.checkout)
     except Exception as error:  # a trace could show a path or a probe's text
