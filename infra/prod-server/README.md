@@ -47,6 +47,10 @@ which names the lab from the show's settings.
 The unit reads its settings from `~/show.env`, which is not in the repository. Neither the script nor these steps
 print it; never `cat` it on the server, the screen may be on air.
 
+One optional setting there is for the CV screen (AP-33): `AGENT_PERCENT_CV`, the absolute path of a folder outside every
+clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It has no default; without it
+the screen shows its placeholder. Its value is never written in this repository, in a record or on a screen.
+
 ## The deploy: `deploy` (AP-24)
 
 A merged change reaches the show by itself. The user timer `agent-percent-deploy.timer` looks at the public repository
