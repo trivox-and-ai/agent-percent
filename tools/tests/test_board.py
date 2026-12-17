@@ -297,6 +297,17 @@ class BoardTest(unittest.TestCase):
         result = self.run_tool("move", "AP-1", "done")
         self.assertEqual((result.returncode, result.stderr), (1, "refused: 02-review.md: not UTF-8 text\n"))
 
+    def test_a_record_that_names_another_ticket_is_refused(self):
+        self.new(body=BODY.replace("- [ ]", "- [x]"))
+        self.reviewed("AP-1")
+        path = self.root / "runs/AP-1/01-pm.md"
+        path.write_text("---\nticket: AP-2\nresult: done\n---\n")
+        self.refused("runs/AP-1/01-pm.md says ticket: AP-2", "move", "AP-1", "done")
+        path.write_text("no frontmatter\n")
+        self.refused("01-pm.md: no frontmatter", "move", "AP-1", "done")
+        path.write_text("---\nresult: done\n---\n")  # no ticket: line, nothing to compare
+        self.ok("move", "AP-1", "done")
+
     def test_ready_needs_a_closed_ticket_and_a_clean_tree(self):
         self.new(body=BODY.replace("- [ ]", "- [x]"))
         self.reviewed("AP-1")

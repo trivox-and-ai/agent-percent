@@ -248,6 +248,11 @@ class Board:
         is settled."""
         folder = self.root / "runs" / key
         self.check_plan(key)
+        for path in sorted(folder.glob("*.md")):
+            # A record that cannot be read is refused by Document; one with no `ticket:` line says nothing to compare.
+            claimed = Document(path).get("ticket")
+            if claimed and claimed != key:
+                raise Refused(f"{key}: runs/{key}/{path.name} says ticket: {claimed}")
         for stage, wanted in (("compliance", "clear"), ("review", "merge"), ("test", "pass")):
             latest = self.latest(key, stage, wanted)
             name = latest.path.name
