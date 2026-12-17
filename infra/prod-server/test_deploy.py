@@ -1098,8 +1098,10 @@ class Idea(unittest.TestCase):
         module = world.load()
         module.RESULTS = world.results
         read = []
-        def counting_open(path, mode="r", *args, **kwargs):
-            handle = open(path, mode, *args, **kwargs)
+        real_open = module.open_regular
+
+        def counting_open(path):  # every reader of the deploy opens through open_regular (round 3)
+            handle = real_open(path)
             real_read = handle.read
             def counted(*a):
                 data = real_read(*a)
@@ -1107,7 +1109,7 @@ class Idea(unittest.TestCase):
                 return data
             handle.read = counted
             return handle
-        module.open = counting_open
+        module.open_regular = counting_open
         self.assertTrue(module.idea_open())
         self.assertLessEqual(sum(read), 64 * 1024)
         with open(notes, "a") as out:

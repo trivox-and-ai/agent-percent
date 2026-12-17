@@ -3,7 +3,7 @@ ticket: AP-24
 stage: build
 role: developer
 result: done
-commit:             # the code commits are 8213c98 to 8a4040b and the merge of main d359fb7 (round 1), then 7e1d38c and f4af3d9 (round 2), then d84edd3 and 0536ac6 (round 3), on agent/AP-24-deploy; this field is for checks only
+commit:             # the code commits are 8213c98 to 8a4040b and the merge of main d359fb7 (round 1), then 7e1d38c and f4af3d9 (round 2), then d84edd3, 0536ac6 and a test fix after it (round 3), on agent/AP-24-deploy; this field is for checks only
 model: opus
 tokens_out: total 304366
 started: 2026-12-16
@@ -643,7 +643,7 @@ no mutation of its own | round 2: a deeply nested marker (the deploy's and the s
 ## Round 3
 
 After the checks of round 2 on bdde87c (`15-compliance.md` clear, `16-review.md` change, `17-test.md` fail). The code
-commit is d84edd3; 0536ac6 only adds a line to the list of what is not mutated.
+commit is d84edd3; 0536ac6 only adds a line to the list of what is not mutated, and a later commit fixes one test (below).
 
 ### The kind of fault, and its members
 
@@ -721,8 +721,8 @@ cannot offer safely.
 
 `AGENT_PERCENT_LIVE=t24 python3 -u infra/prod-server/test_deploy_live.py <empty folder>`, started detached with HEAD at
 d84edd3 (the suite clones HEAD), test names only. The commits after it (0536ac6 and this record) change neither the
-deploy, the units, the show nor the page: `git diff d84edd3 HEAD --stat` names only `seen_to_fail_deploy.py` and this
-file. Result: **all passed**, no `FAIL` line. `deploy install` ran twice on the real user manager, and the second run
+deploy, the units, the show nor the page: `git diff d84edd3 HEAD --stat` names only `seen_to_fail_deploy.py`,
+`test_deploy.py` and this file. Result: **all passed**, no `FAIL` line. `deploy install` ran twice on the real user manager, and the second run
 changed nothing ("the deploy's settings are unchanged", "units unchanged"); both test timers were listed; 0 leftovers;
 the live show's unit (ActiveEnterTimestampMonotonic=6807568732201) and the live lab's container (c0ab9ce783d8, started
 2026-12-16T08:50:04Z) were the same before and after. Read again on 2026-12-17 after the session's interruption: the same
@@ -825,6 +825,13 @@ live show: the suite installs and starts units, timers and a socket in that mana
 manager. That is why the review and the test of round 2 could not prove the install item themselves. The independent
 re-run belongs to AP-49 (the forge), which gives a separate manager; the coordinator adds the item there.
 
-### Results of round 3 (on 0536ac6)
+### Results of round 3
 
-PENDING
+- `test_deploy.py` on 0536ac6: 92 tests, OK (89 and the three `Shapes` tests).
+- `test_monitor.py`: 73 tests, OK.
+- `seen_to_fail_deploy.py` on 0536ac6: unchanged copy 84 tests OK; 129 mutations, 128 caught, all 14 of round 3
+  among them. One was not caught: "L3: the whole notes file read". Its test counted the bytes read by patching the
+  module's `open`, and `idea_open` now opens through `open_regular`, so the count was always 0. The test now wraps
+  `open_regular` instead; the mutation was run again and is caught (`1 mutations, 0 not caught`), and the `Idea` tests
+  pass. A mutation suite that passes on an unchanged copy did not show this; only the mutation did.
+- Live run 6 on d84edd3: all passed (above).
