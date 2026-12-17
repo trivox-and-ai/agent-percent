@@ -5,9 +5,11 @@ must pass. Heavy: it needs a headless Chrome and a page server of a copy of serv
 that the caller started (never the show's port); it starts and stops nothing itself.
 
 Run: python3 services/runner/seen_to_fail_browser.py <devtools port> <port of the copy's server> <the copy's index.html>
-Exit 1 when a break is not caught or the unchanged page fails."""
+with the headless Chrome and the page server of the copy already running.
+Exit 1 when a break is not caught or the unchanged page fails; exit 2 when there is no page server on that port."""
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -52,7 +54,18 @@ def drive(devtools, port):
     return done.returncode, done.stdout.splitlines()
 
 
+def serving(port):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as answer:
+            return answer.status == 200
+    except OSError:
+        return False
+
+
 def main(devtools, port, copy):
+    if not serving(port):
+        print(f"no page server on 127.0.0.1:{port}", file=sys.stderr)
+        return 2
     copy, page, missed = Path(copy), PAGE.read_text(), 0
     try:
         for case, where, edits in BREAKS:
