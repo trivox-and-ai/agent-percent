@@ -14,7 +14,9 @@ Read the feedback you were given, `docs/decisions/` files that concern it, `STAT
 `board/`. Then, for each ticket the feedback touches, choose the smallest thing that makes the board true:
 
 1. **comment**: a dated line under `## Comments`, when a fact or a wish has to be remembered;
-2. **rewrite** the problem or the Definition of Done, when the ticket aims at the wrong thing;
+2. **rewrite** the problem or the Definition of Done, when the ticket aims at the wrong thing. An item only a person can check (a stranger's test, the maintainer's
+   look) goes into a ticket of its own, blocked on its request, when you write it: `tools/board.py` cannot close a ticket
+   while an item is unticked;
 3. **rerank** with `python3 <your clone>/tools/board.py rank`;
 4. **split**, or a new ticket with `python3 <your clone>/tools/board.py new`, only when no open one is really about it;
 5. **cancel** with `python3 <your clone>/tools/board.py move <KEY> cancelled`, when nobody would miss it. First write a comment that starts
