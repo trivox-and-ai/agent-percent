@@ -22,7 +22,7 @@ not run, not by an error the code catches.
 For each limit the ticket promises (a size cap, one message or request per condition, one run at a time), the plan
 lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
 shape, a clock step, two runs at once), and its check feeds each one. The plan lists every file the code reads, including those it wrote itself, and its tests feed each one bytes that do not decode, content of another shape, and a path that is a folder, a pipe or a link to nowhere. A file that cannot be read counts as missing, never as a crash or a wait; for a guard's own policy file, missing means deny.
-The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions. A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
+The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions; a command that a hook of `.claude/hooks/` refuses is not one, and the decider checks each command it sets as a condition against them. A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
 ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
 ticket; and
@@ -41,9 +41,13 @@ Every commit on the branch holds only this ticket's work and records. Other tick
 get a commit of their own. The branch starts from `main`. Work on another unmerged branch, the ticket's own text
 included, reaches `main` through its own pull request first; never merge such a branch into a ticket branch.
 
-1. **In review.** `python3 tools/board.py move <KEY> in-review`. Commit, push, open the pull request.
-   Wait for CI on that commit before step 2. A red CI is a failed build: fix the kind of fault as in step 2 and push
-   again. No check starts on a commit CI has not passed.
+1. **In review.** `python3 tools/board.py move <KEY> in-review`. Before every push, merge `origin/main` into the
+   branch and run `python3 tools/board.py validate`. A `rank` on `main` renames the ticket's file while the branch
+   moves it, which leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the
+   pull request.
+   Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate, and the build record
+   names the run and its conclusion before step 2. A red CI is a failed build: fix the kind of fault as in step 2 and
+   push again. No check starts on a commit CI has not passed.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
    describe the change to any of them. Tell each of the three whether it holds the heavy slot
