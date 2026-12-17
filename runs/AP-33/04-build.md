@@ -190,5 +190,14 @@ The tester also re-runs `python3 tools/check_private.py commits main..HEAD` with
 
 - The plan's table made every check obvious; the broken-version script is the longest part and found two flaws in the tests
   before it ran clean: a fixture folder called `cv` made a "no folder name in the output" check fire on the word "cv", and
-  the tree check caught the script's own `ada.made` piece. The build record's rule "join values from parts" needs one more line:
+  the tree check caught the script's own copy of the local part of the made-up address. The build record's rule "join values from parts" needs one more line:
   the local part is a value too.
+
+## Round 2 (coordinator)
+
+Review `06-review.md` found `CvTree` red: this record quoted the local part of the made-up address, and the review
+record did the same when it reported it. The kind of fault: a record quoting a test value, which the tree check reads in
+every file of `runs/AP-33/`. Fixed in both records by naming the value instead of quoting it; the other members of the
+kind (compliance `05`, the plan, the decision, `seen_to_fail.py`) were searched and hold none. Every later checker is
+told not to quote a made-up value. The review's second finding, the screenshots of item 12, is the tester's in the
+heavy slot.
