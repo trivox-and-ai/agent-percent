@@ -32,6 +32,12 @@ jobs:
           python3 infra/prod-server/test_readme_commands.py
       - name: The live CV screen's setting and checks, each seen to fail on made-up data (AP-54)
         run: python3 infra/prod-server/test_cv_live.py
+      - name: The dev state the Lab reads, and its stage and role words against every run record (AP-25, AP-62)
+        run: python3 -B tools/tests/test_devstate.py
+      - name: The test-file checker's own tests (AP-62)
+        run: python3 -B tools/tests/test_check_ci_tests.py
+      - name: Every committed test file is run here or listed with a reason in .github/ci-not-run.txt (AP-62)
+        run: python3 tools/check_ci_tests.py
       - name: The board is valid
         run: python3 tools/board.py validate
       - name: The board can be exported

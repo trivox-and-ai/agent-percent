@@ -17,6 +17,12 @@ Each tool has `--help` and a `--self-test`.
   monitor, and reads the development repository and the sessions' work folder from two settings of its user unit
   (`infra/prod-server/agent-percent-devstate.{service,timer}`, every 20 s; installed by AP-47). A refused or failing
   `begin` or `end` never stops a stage.
+- `check_ci_tests.py`: CI accounts for every committed test file (AP-62). Every tracked `test_*.py` must be run by
+  `.github/workflows/ci.yml` on a line of an exact form, or listed with a reason in `.github/ci-not-run.txt`; a workflow
+  key that can hide a red step (`continue-on-error:`, `if:`, `shell:`) fails it too. `--table` prints each test file and
+  the job and step that run it. Adding an entry to the not-run list loosens a gate and needs the admin dialogue. It has
+  no `--self-test`: CI runs its tests (`tests/test_check_ci_tests.py`) by name. `tests/seen_to_fail_ci_tests.py` puts
+  each broken version of its plan into a copy of the tree and sees the tests fail (run by hand, about two minutes).
 - `.claude/hooks/usage_guard.py`, not a tool to call: stops every session at 80% of a plan limit. Its file explains the two
   settings. `merge_email.py` beside it checks merges, and `private_data.py` checks every text that `gh` sends.
 
