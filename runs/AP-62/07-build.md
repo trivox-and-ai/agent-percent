@@ -212,3 +212,25 @@ ticket, deciding where they run; some need a browser, so it is a heavy decision 
 - A previous build attempt stopped before writing anything; this one started from the branch as it was.
 - Writing the broken versions found two holes the plan and the decision did not name (continuation lines, folded
   blocks): writing the broken versions before the guard's forms are final is where such holes show.
+
+## Retro fixes
+
+Retro proposal 2 (`runs/AP-62/retro.md`): the page showed `rejected` for the decider's `sent-back`.
+
+- **The fault:** `STEPS["plan-decision"]` and `STEPS["decision"]` in `tools/devstate.py` used `("plan", "rejected")`; now
+  `("plan", "sent back")`, the template's `sent-back` as the page words it.
+- **The kind:** a word the page shows for a record's result that is not in the result vocabulary of
+  `docs/templates/run-record.md`. The new test `test_a_verdict_the_page_shows_is_a_result_value_of_the_template`
+  (`tools/tests/test_devstate.py`) checks every verdict of `STEPS` for the stages whose results the template lists
+  (compliance and compliance-plan, review, test, plan-decision, decision), spaces read as hyphens.
+- **Other members, checked:** compliance-plan and compliance `clear`, `block`: match. Review `merge`, `change`, `park`:
+  match. Test `pass`, `fail`: match. The decider's `approved`: matches. The decider's `parked` at `plan-decision` is not a
+  template value; the test names it as the one exception, for the pm to settle (add `parked` to the template or drop the
+  step). The stages the template groups as "others" (`done | fail | blocked | skipped`) have page verdicts of their own
+  (`accepted`, `written`, `built`, `merged`, `live and healthy`, `rolled back`, `decided`, ...) that no result value
+  matches; they describe the step, not the record, and are not tested.
+- **Seen to fail:** two entries ("retro 2: ...") in `tools/tests/seen_to_fail_ci_tests.py`, one per decider row, each
+  putting `rejected` back with the replaced text asserted to occur exactly once; both fail the new test (run with
+  `python3 -B`, PYTHONDONTWRITEBYTECODE=1: "2 mutations, 0 not caught").
+- **Run alone:** `test_devstate.py` 74 tests OK; `test_check_ci_tests.py` 38 OK; `tools/check_ci_tests.py` 13 run, 1
+  listed; `board.py validate` valid (62 tickets); `check_private.py files` exit 0.

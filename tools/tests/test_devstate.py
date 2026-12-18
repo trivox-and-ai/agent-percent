@@ -469,6 +469,21 @@ class Item4Agents(unittest.TestCase):
         self.assertEqual(shown(template ^ mapped), [])
         self.assertEqual(shown(template ^ set(devstate.STAGES)), [])
 
+    def test_a_verdict_the_page_shows_is_a_result_value_of_the_template(self):
+        line = next(line for line in TEMPLATE.read_text().splitlines() if line.startswith("result:"))
+        listed = {}  # stage group -> the result values the template lists for it
+        for part in line.split("#", 1)[1].split(";"):
+            group, values = part.split(":")
+            listed[group.strip()] = {value.strip() for value in values.split("|")}
+        groups = {"compliance": "compliance", "compliance-plan": "compliance", "review": "review", "test": "test",
+                  "plan-decision": "decider", "decision": "decider"}
+        # "parked" of the decider has no value in the template; it is a finding for the pm (runs/AP-62/07-build.md).
+        outside = {("plan-decision", "parked")}
+        for stage, group in groups.items():
+            for _, verdict in devstate.STEPS[stage][1]:
+                if (stage, verdict) not in outside:
+                    self.assertIn(verdict.replace(" ", "-"), listed[group], (stage, verdict))
+
     def test_the_roles_table_of_the_workflow_names_every_role(self):
         text = WORKFLOW.read_text()
         table = text.split("\n## Roles\n", 1)[1].split("\n## ", 1)[0]
