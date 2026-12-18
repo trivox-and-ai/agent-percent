@@ -33,7 +33,7 @@ maintainer's rule that a disk hold ends at its room level, `docs/decisions/2026-
 and clean-up only of what is provably this project's); AP-55 (an obvious bug: since the red key every attempt scores
 99999, so none can be better; blocked by AP-57, whose build found that the project alone cannot free the margin, see the
 disk item below); AP-58 (an obvious bug: the deploy's results check cannot see a change to the 10.7 MB `story.jsonl`,
-light, built after AP-57's merge because both change the deploy), with AP-61 before it (an obvious bug the maintainer asked about on 2026-12-17: a board move is committed on the ticket's branch, so the live board and its export, which read `main`, never show a ticket in progress or in review; light unless its plan needs a browser, `admin/sessions/2026-12-17-board-status-lag.md`); then the heavy slot's next build, the development
+light, built after AP-57's merge because both change the deploy), with AP-61 before it (an obvious bug the maintainer asked about on 2026-12-17: a board move is committed on the ticket's branch, so the live board and its export, which read `main`, never show a ticket in progress or in review; `admin/sessions/2026-12-17-board-status-lag.md`; built light on 2026-12-18: a fetcher on its own timer lays each ticket's pushed-branch column over `main`'s, `docs/decisions/2026-12-18-board-columns-from-pushed-branches.md`; its merge restarts the show once and is placed when no heavy job runs, `runs/AP-61/06-plan-decision.md` condition 8); then the heavy slot's next build, the development
 system's state that the Lab reads (AP-25, done 2026-12-18; live once the deploy takes the merge), the Lab's backlog as a table with ticket types in colour and the ticket in work
 marked with its stage and agent (AP-60, the maintainer's feedback of 2026-12-17, `admin/sessions/2026-12-17-lab-backlog-view.md`;
 it reads the agent from AP-25's file and follows it in the heavy slot), the worker pool (AP-64, the maintainer's item 4 of
@@ -42,7 +42,7 @@ build; its contract is the maintainer's guide `infra/worker/README.md`; its firs
 AP-64 now that the first worker is registered), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
 the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
 AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
-turns where support falls behind. Beside them as light work: AP-61's stages up to the plan (now), AP-60's stages up to the plan (now), AP-55's and AP-58's stages up to the plan, the stages up to
+turns where support falls behind. Beside them as light work: AP-61's checks and merge (now), AP-60's stages up to the plan (now), AP-55's and AP-58's stages up to the plan, the stages up to
 the plan of AP-19 and then AP-32, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's
 backlog list (a table once AP-60 merges), AP-21's header and the maintainer's real CV now (AP-54), the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
 `deploy` takes about 9 of its 12 minutes; AP-12 owns that. One heavy job runs at a time and
@@ -61,6 +61,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] An account on a streaming platform: the maintainer's action, after AP-1 and AP-4. Videos are hosted on the
       project's own website (AP-20); the maintainer adds a video platform later.
 - [ ] A limited GitHub login for the foreman: `admin/requests/2026-12-14-foreman-github-login.md`.
+- [ ] Whether a ticket's branch is pushed as soon as it moves to in progress, so that the live board shows "in
+      progress" and not only "in review": `admin/requests/2026-12-18-push-at-in-progress.md`, the maintainer's
+      answer (AP-61's decision, ruling 6). Nothing waits for it.
 - [ ] A separate build machine, the forge, that the project's server reaches over SSH with a key, for the heavy jobs:
       `admin/requests/2026-12-16-forge-build-pc.md`, the maintainer's action. Once it exists, AP-49 moves image builds,
       test shows, browser runs and the testers' real-Docker cases there; the live show and the page stay where they are.
