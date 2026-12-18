@@ -70,9 +70,9 @@ PROC_READ = 4096
 
 KEY = re.compile(r"AP-[1-9][0-9]{0,4}")
 STAGES = ("product-review", "architecture", "design", "test-intent", "plan", "compliance-plan", "plan-decision",
-          "decision", "build", "compliance", "review", "test", "deploy", "retro")
+          "decision", "build", "compliance", "review", "test", "retro", "close", "deploy")
 ROLES = ("pm", "architect", "designer", "tester", "developer", "decider", "planner", "compliance", "reviewer",
-         "supervisor", "foreman")
+         "supervisor", "foreman", "coordinator")
 AGENT_NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
 PLAIN = re.compile(r"[A-Za-z0-9 .,;:!?'\"()%+-]*")  # the speedrun agent's rule for what the page shows (agent.py)
 PATH = re.compile(r"(?:^|[^\w.])(?:/|~/?|[A-Za-z]:\\)\w")
@@ -94,14 +94,15 @@ WORKFLOW = {
     "Review": "review",
     "Test": "test",
     "Deploy": "deploy",
-    "Close": None,
+    "Close": "close",
     "Retro": "retro",
 }
 # Records of the decider's half of a row: the row it belongs to.
 DECIDED = {"plan-decision": "Plan", "decision": "Plan"}
 
 # For each stage: what the agent does, in one line; the possible next steps, each with the verdict that leads there; the
-# step expected when all goes well. A step is a stage, or "park" or "done".
+# step expected when all goes well. A step is a stage, or "park" or "done". After the test the order is the one that
+# really happens (the finish skill, docs/workflow.md): retro, close, the merge, then the deploy (AP-62).
 STEPS = {
     "product-review": ("reviews the ticket as a product: accepts, splits, ranks or parks it",
                        [("plan", "accepted"), ("architecture", "structure changes"), ("design", "something is seen"),
@@ -114,18 +115,20 @@ STEPS = {
     "compliance-plan": ("checks the plan for anything private, outside or licensed",
                         [("plan-decision", "clear"), ("plan", "block")], "plan-decision"),
     "plan-decision": ("decides on the plan and writes down why",
-                      [("build", "approved"), ("plan", "rejected"), ("park", "parked")], "build"),
+                      [("build", "approved"), ("plan", "sent back"), ("park", "parked")], "build"),
     "decision": ("decides on another agent's proposal and writes down why",
-                 [("build", "approved"), ("plan", "rejected")], "build"),
+                 [("build", "approved"), ("plan", "sent back")], "build"),
     "build": ("builds the change, its tests and its documents", [("compliance", "built")], "compliance"),
     "compliance": ("checks the finished change for anything private, outside or licensed",
                    [("review", "clear"), ("build", "block")], "review"),
     "review": ("reviews the change against its Definition of Done",
                [("test", "merge"), ("build", "change"), ("park", "park")], "test"),
-    "test": ("tests the change with its own cases", [("deploy", "pass"), ("build", "fail")], "deploy"),
-    "deploy": ("takes the merged change to the live show", [("retro", "live and healthy"), ("build", "rolled back")],
-               "retro"),
-    "retro": ("writes the retro and proposes changes to the process", [("done", "written")], "done"),
+    "test": ("tests the change with its own cases", [("retro", "pass"), ("build", "fail")], "retro"),
+    "retro": ("writes the retro and proposes changes to the process", [("close", "written")], "close"),
+    "close": ("moves the ticket to done once compliance, review, test and the retro agree; the merge follows",
+              [("deploy", "merged")], "deploy"),
+    "deploy": ("takes the merged change to the live show", [("done", "live and healthy"), ("build", "rolled back")],
+               "done"),
 }
 # Roles that run a stage but have no agent file; they are listed always.
 ROLE_WORDS = {
@@ -135,6 +138,7 @@ ROLE_WORDS = {
     "designer": "Designs what the viewer sees.",
     "planner": "Plans a ticket.",
     "foreman": "Takes the next ticket and drives it through the stages.",
+    "coordinator": "Runs the finish skill's close and merge; never writes a verdict.",
 }
 ALWAYS = ("developer", "decider")
 SPEEDRUN = ("speedrun-agent", "Plays Freedoom on the live screen: it has an idea, a script tries it in the game, it "

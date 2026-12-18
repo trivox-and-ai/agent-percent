@@ -10,7 +10,8 @@ last_updated: 2026-12-18
 **Phase: first prototype.** An agent invents a speedrun of Freedoom E1M2 and a page shows it live (AP-18, done
 2026-12-15; no idea has finished the level yet, the best got past the blue key). Since 2026-12-15 the project, its development sessions and the page run on a small shared server, reached only
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
-(`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
+(`docs/decisions/2026-12-15-the-first-server.md`). Since 2026-12-18 the server may also open SSH to the maintainer's
+worker PCs, and to nothing else (`docs/decisions/2026-12-18-worker-pcs.md`). The repository is public on GitHub.
 
 **Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43). The
 monitor writes the files other programs read whole (AP-48, done). AP-24 built the deploy (`infra/prod-server/deploy`, a
@@ -25,7 +26,9 @@ live. Order, after the maintainer's feedback of 2026-12-17 that the CV and the A
 screen (AP-33, done), then the real CV (AP-54, done: the live page shows the maintainer's CV from the private folder,
 named only in the page unit's drop-in, never in `~/show.env`); AP-62 (an obvious bug found on 2026-12-18: `main`'s own
 test of the dev state is red because `tools/devstate.py` lacks the close stage, and CI never runs that test file nor
-notices a test file it does not name; P1, light, the next pick); AP-57, the disk kept above what a lab build needs (light, building; it now also carries the
+notices a test file it does not name; P1, light; built 2026-12-18: the dev state knows the close stage and the
+`coordinator` role, and CI runs every committed test file or lists it with a reason, checked by
+`tools/check_ci_tests.py`, which counts a test only as the whole one-line command of its own CI step; done 2026-12-18 after three rounds of checks); AP-57, the disk kept above what a lab build needs (light, building; it now also carries the
 maintainer's rule that a disk hold ends at its room level, `docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`,
 and clean-up only of what is provably this project's); AP-55 (an obvious bug: since the red key every attempt scores
 99999, so none can be better; blocked by AP-57, whose build found that the project alone cannot free the margin, see the
@@ -33,7 +36,9 @@ disk item below); AP-58 (an obvious bug: the deploy's results check cannot see a
 light, built after AP-57's merge because both change the deploy), with AP-61 before it (an obvious bug the maintainer asked about on 2026-12-17: a board move is committed on the ticket's branch, so the live board and its export, which read `main`, never show a ticket in progress or in review; `admin/sessions/2026-12-17-board-status-lag.md`; built light on 2026-12-18: a fetcher on its own timer lays each ticket's pushed-branch column over `main`'s, `docs/decisions/2026-12-18-board-columns-from-pushed-branches.md`; its merge restarts the show once and is placed when no heavy job runs, `runs/AP-61/06-plan-decision.md` condition 8); then the heavy slot's next build, the development
 system's state that the Lab reads (AP-25, done 2026-12-18; live once the deploy takes the merge), the Lab's backlog as a table with ticket types in colour and the ticket in work
 marked with its stage and agent (AP-60, the maintainer's feedback of 2026-12-17, `admin/sessions/2026-12-17-lab-backlog-view.md`;
-it reads the agent from AP-25's file and follows it in the heavy slot), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
+it reads the agent from AP-25's file and follows it in the heavy slot), the worker pool (AP-64, the maintainer's item 4 of
+admin session 2026-12-18: jobs on the lent worker PCs, built and checked against a stand-in, light, beside AP-60's
+build; its first real worker is AP-65, blocked on `admin/requests/2026-12-18-first-worker.md`), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
 the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
 AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
 turns where support falls behind. Beside them as light work: AP-61's checks and merge (now), AP-60's stages up to the plan (now), AP-55's and AP-58's stages up to the plan, the stages up to
@@ -72,6 +77,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
+- [ ] The first worker PC: the VPN rule, the worker registered on the server only, and the two setup scripts:
+      `admin/requests/2026-12-18-first-worker.md`, the maintainer's action. The pool's mechanism (AP-64) does not wait;
+      AP-65 does. Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's.
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
 - [ ] Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`), and nothing yet finds what a merge broke
       before a viewer does: where the full regression runs and what a regression found in it does, a proposal for the

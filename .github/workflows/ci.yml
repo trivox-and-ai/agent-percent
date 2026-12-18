@@ -16,22 +16,30 @@ jobs:
       - uses: actions/checkout@v4
       - name: Board tool tests
         run: python3 tools/board.py --self-test
+      - name: Tests of the private-data scan and its hooks (in this job, whose shape the test-file checker counts)
+        run: python3 tools/check_private.py --self-test
       - name: Usage guard tests
         run: python3 -m unittest discover -s tools/tests -p test_usage_guard.py
       - name: Show tests
         run: python3 services/runner/test_show.py
       - name: Resource monitor tests
         run: python3 infra/monitor/test_monitor.py
-      - name: Show checkout tests (its hook and its infra script)
-        run: |
-          python3 -m unittest discover -s tools/tests -p test_show_checkout_hook.py
-          python3 infra/prod-server/test_show_checkout.py
-      - name: The show's reusable checks, and every command of the production README (AP-43)
-        run: |
-          python3 infra/prod-server/test_checks.py
-          python3 infra/prod-server/test_readme_commands.py
+      - name: Show checkout hook tests
+        run: python3 -m unittest discover -s tools/tests -p test_show_checkout_hook.py
+      - name: Show checkout infra script tests
+        run: python3 infra/prod-server/test_show_checkout.py
+      - name: The show's reusable checks (AP-43)
+        run: python3 infra/prod-server/test_checks.py
+      - name: Every command of the production README (AP-43)
+        run: python3 infra/prod-server/test_readme_commands.py
       - name: The live CV screen's setting and checks, each seen to fail on made-up data (AP-54)
         run: python3 infra/prod-server/test_cv_live.py
+      - name: The dev state the Lab reads, and its stage and role words against every run record (AP-25, AP-62)
+        run: python3 -B tools/tests/test_devstate.py
+      - name: The test-file checker's own tests (AP-62)
+        run: python3 -B tools/tests/test_check_ci_tests.py
+      - name: Every committed test file is run here or listed with a reason in .github/ci-not-run.txt (AP-62)
+        run: python3 tools/check_ci_tests.py
       - name: The board is valid
         run: python3 tools/board.py validate
       - name: The board can be exported
@@ -53,8 +61,6 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Tests of the scan and its hooks
-        run: python3 tools/check_private.py --self-test
       - name: Nothing private in the files
         run: python3 tools/check_private.py files
       - name: Nothing private in the new commits

@@ -99,8 +99,10 @@ included, reaches `main` through its own pull request first; never merge such a 
 
    Make all changes to anything but records together, commit them and repeat step 2 once, not the retro. The board
    tool checks this: each of the three counts only for the code it saw.
-5. **Close.** Tick the items that only the retro and its settled proposals could prove. Then
-   `python3 tools/board.py move <KEY> done`. Validate the board, commit, push, wait for CI to be green.
+5. **Close.** Mark it on the page with `python3 tools/devstate.py begin <KEY> close coordinator`; a refused or failing
+   mark is noted in the record and the close goes on. Tick the items that only the retro and its settled proposals could
+   prove. Then `python3 tools/board.py move <KEY> done`, and `python3 tools/devstate.py end <KEY> close`. Validate the
+   board, commit, push, wait for CI to be green.
 6. **Merge without asking**, when `python3 tools/board.py ready <KEY>` agrees, the pushed commit is the one it names
    and CI is green on it: `gh pr merge <number> --merge --delete-branch --match-head-commit <hash>
    --author-email <the address from git config user.email>`; without the address GitHub publishes the account's own.

@@ -1,0 +1,3 @@
+# Committed test files that CI does not run, one per line as "path: reason" (tools/check_ci_tests.py, AP-62).
+# Adding an entry takes a test out of CI, which loosens a gate: only the admin dialogue may add one (RULES.md section 4).
+infra/prod-server/test_deploy_live.py: needs the real user service manager and the real container daemon, does nothing without AGENT_PERCENT_LIVE=t24, runs by hand for about half an hour
