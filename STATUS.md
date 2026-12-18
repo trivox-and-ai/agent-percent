@@ -28,7 +28,7 @@ named only in the page unit's drop-in, never in `~/show.env`); AP-62 (an obvious
 test of the dev state is red because `tools/devstate.py` lacks the close stage, and CI never runs that test file nor
 notices a test file it does not name; P1, light; built 2026-12-18: the dev state knows the close stage and the
 `coordinator` role, and CI runs every committed test file or lists it with a reason, checked by
-`tools/check_ci_tests.py`; in its checks); AP-57, the disk kept above what a lab build needs (light, building; it now also carries the
+`tools/check_ci_tests.py`, which counts a test only as the whole one-line command of its own CI step; done 2026-12-18 after three rounds of checks); AP-57, the disk kept above what a lab build needs (light, building; it now also carries the
 maintainer's rule that a disk hold ends at its room level, `docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`,
 and clean-up only of what is provably this project's); AP-55 (an obvious bug: since the red key every attempt scores
 99999, so none can be better; blocked by AP-57, whose build found that the project alone cannot free the margin, see the
