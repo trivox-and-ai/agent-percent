@@ -10,7 +10,8 @@ last_updated: 2026-12-18
 **Phase: first prototype.** An agent invents a speedrun of Freedoom E1M2 and a page shows it live (AP-18, done
 2026-12-15; no idea has finished the level yet, the best got past the blue key). Since 2026-12-15 the project, its development sessions and the page run on a small shared server, reached only
 through the maintainer's VPN; the page is public there and linked from the README, not announced elsewhere yet
-(`docs/decisions/2026-12-15-the-first-server.md`). The repository is public on GitHub.
+(`docs/decisions/2026-12-15-the-first-server.md`). Since 2026-12-18 the server may also open SSH to the maintainer's
+worker PCs, and to nothing else (`docs/decisions/2026-12-18-worker-pcs.md`). The repository is public on GitHub.
 
 **Next:** the resource monitor is built (AP-40) and the live show runs `main` from its own checkout (AP-42, AP-43). The
 monitor writes the files other programs read whole (AP-48, done). AP-24 built the deploy (`infra/prod-server/deploy`, a
