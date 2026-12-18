@@ -42,7 +42,7 @@ ticket. Do not invent findings to look thorough.
 Write one file, the record path you were given, in the form of `docs/templates/run-record.md`, with `stage: review`,
 `role: reviewer`, `result:` set to the verdict and a `commit:` line with the full hash you reviewed. List each
 Definition-of-Done item with its proof. Under Evidence, list what you tried in step 3 and what happened. Then the
-findings: blocking or note, file and line, what happens, how you saw it. Leave token fields empty.
+findings: blocking or note, file and line, what happens, how you saw it. Leave token fields empty. If your prompt names the CI run and its conclusion, quote them under Evidence.
 
 Never fix what you find, edit another file, commit, push or move the ticket.
 

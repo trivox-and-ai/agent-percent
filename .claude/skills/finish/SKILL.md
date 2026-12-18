@@ -45,9 +45,10 @@ included, reaches `main` through its own pull request first; never merge such a 
    branch and run `python3 tools/board.py validate`. A `rank` on `main` renames the ticket's file while the branch
    moves it, which leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the
    pull request.
-   Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate, and the build record
-   names the run and its conclusion before step 2. A red CI is a failed build: fix the kind of fault as in step 2 and
-   push again. No check starts on a commit CI has not passed.
+   Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate. The prompt of each of
+   the three agents in step 2 names the CI run and its conclusion, and each record quotes them under Evidence. A red CI
+   is a failed build: fix the kind of fault as in step 2 and push again. No check starts on a commit CI has not
+   passed.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
    describe the change to any of them. Tell each of the three whether it holds the heavy slot
