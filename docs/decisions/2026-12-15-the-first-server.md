@@ -2,7 +2,7 @@
 title: The first server, shared for now, reached only through the maintainer's VPN
 status: decided
 owner: the maintainer
-last_updated: 2026-12-15
+last_updated: 2026-12-18
 ---
 
 # The first server, shared for now, reached only through the maintainer's VPN
