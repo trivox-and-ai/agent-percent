@@ -47,9 +47,16 @@ which names the lab from the show's settings.
 The unit reads its settings from `~/show.env`, which is not in the repository. Neither the script nor these steps
 print it; never `cat` it on the server, the screen may be on air.
 
-One optional setting there is for the CV screen (AP-33): `AGENT_PERCENT_CV`, the absolute path of a folder outside every
-clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It has no default; without it
-the screen shows its placeholder. Its value is never written in this repository, in a record or on a screen.
+The CV screen (AP-33) has one setting of its own, and it is not in `~/show.env`: `AGENT_PERCENT_CV`, the absolute path
+of a folder outside every clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It
+lives only in a drop-in of the page's unit, `~/.config/systemd/user/agent-percent-page.service.d/cv.conf` (AP-54,
+`runs/AP-54/03-plan-decision.md`, ruling 1), because `~/show.env` is loaded by every shell of this user and by the show's
+unit: there it would hand the real CV to every test, screenshot and page server an agent starts. The deploy leaves the
+drop-in alone, so every restart keeps it. A page server started by hand gets no setting and shows the placeholder;
+give it a made-up folder for a screenshot. It has no default. Its value is never written in this repository, in a record
+or on a screen. `infra/prod-server/cv_live.py` writes and removes the drop-in from a one-line file, restarts the page
+under the deploy's lock, and checks the live screen with counts only (`/cv/text`, the checker of `cv.py` on the page process's
+folder, the picture, the setting found nowhere else, the leak scan); its tests are `test_cv_live.py`.
 
 ## The deploy: `deploy` (AP-24)
 
