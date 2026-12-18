@@ -1,11 +1,11 @@
 ---
 title: The first worker PC - VPN rule in, the worker registered on the server, the two setup scripts handed over
-status: open
+status: answered
 kind: credential, an action only the maintainer can take
 raised_by: the pm, from admin session 2026-12-18 (`admin/sessions/2026-12-18-worker-pcs.md`, "Waiting on the maintainer")
 blocks: AP-65 (the first real worker); AP-64 (the pool's mechanism) does not wait
 created: 2026-12-18
-answered:
+answered: 2026-12-18
 ---
 
 ## What is needed
@@ -39,3 +39,17 @@ shared server.
 ## Answer
 
 (written in the admin dialogue; never by the agent that raised the request)
+
+Written by the coordinating session of the admin dialogue, from the maintainer's words quoted below; the `pm`, which
+raised the request, did not write it.
+
+Answered by the maintainer in the admin dialogue, 2026-12-18 (`admin/sessions/2026-12-18-worker-pcs.md`):
+
+- "The VPN rule is in, and step 5 has been checked from the server." The coordinating session checked it once more:
+  `ap-worker-info` over the server's worker key answered with `enabled: true`, the limits as set, and 210 GB free.
+- The first worker is registered on the server only, as one file in the project's configuration folder (host, user,
+  key path). Its address is in no file of this repository.
+- The two setup scripts and the maintainer's guide `USING-WORKERS.md` were handed over. The guide becomes
+  `infra/worker/README.md`. "Give the guide to the pm for the worker-pool ticket: it's the contract the pool has to
+  follow."
+

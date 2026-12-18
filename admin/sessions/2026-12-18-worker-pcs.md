@@ -36,3 +36,16 @@ last_updated: 2026-12-18
   [`docs/decisions/2026-12-18-worker-pcs.md`](../../docs/decisions/2026-12-18-worker-pcs.md). The `pm` files the ticket.
 - **Waiting on the maintainer:** the VPN rule, the two setup scripts, and the first worker's address for its
   registration file on the server.
+- **Later the same day, the maintainer:** "The VPN rule is in, and step 5 has been checked from the server. Register
+  the worker [...]. The server doesn't resolve *.ts.net names, so use the IP. In ~/inbox/ap-worker/ you'll find my two
+  setup scripts and USING-WORKERS.md, which says how to use workers; every command in it was tested from this server.
+  Put all three in infra/worker/, with the guide as its README. Give the guide to the pm for the worker-pool ticket:
+  it's the contract the pool has to follow." (The worker's address is left out here on purpose.)
+- **Done:** the worker is registered on the server only; one check of `ap-worker-info` over the new key answered
+  (enabled, the limits as set, 210 GB free); the files were read in full and copied unchanged into
+  `infra/worker/`, the guide as `README.md`; the install script is held back (the privacy check refuses its network
+  ranges; `admin/requests/2026-12-18-worker-install-script-addresses.md`). The `pm` makes the guide AP-64's contract
+  and adjusts AP-65.
+- **The maintainer revised the hand-over** a few seconds before the first copy was committed (a new "Adding a PC"
+  section in the guide, and the scripts now point to it). The review of the change found the repository's copies were
+  the earlier versions; the current versions were read in full and copied over, byte for byte.
