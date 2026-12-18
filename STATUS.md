@@ -38,7 +38,8 @@ system's state that the Lab reads (AP-25, done 2026-12-18; live once the deploy 
 marked with its stage and agent (AP-60, the maintainer's feedback of 2026-12-17, `admin/sessions/2026-12-17-lab-backlog-view.md`;
 it reads the agent from AP-25's file and follows it in the heavy slot), the worker pool (AP-64, the maintainer's item 4 of
 admin session 2026-12-18: jobs on the lent worker PCs, built and checked against a stand-in, light, beside AP-60's
-build; its first real worker is AP-65, blocked on `admin/requests/2026-12-18-first-worker.md`), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
+build; its contract is the maintainer's guide `infra/worker/README.md`; its first real job is AP-65, which waits only on
+AP-64 now that the first worker is registered), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
 the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
 AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
 turns where support falls behind. Beside them as light work: AP-61's stages up to the plan (now), AP-60's stages up to the plan (now), AP-55's and AP-58's stages up to the plan, the stages up to
@@ -74,9 +75,10 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
-- [ ] The first worker PC: the VPN rule, the worker registered on the server only, and the two setup scripts:
-      `admin/requests/2026-12-18-first-worker.md`, the maintainer's action. The pool's mechanism (AP-64) does not wait;
-      AP-65 does. Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's.
+- [ ] The worker install script: the privacy check refuses its network ranges, so it is not in `infra/worker/` yet;
+      `admin/requests/2026-12-18-worker-install-script-addresses.md`, the maintainer's decision. The first worker is
+      registered on the server and the guide and the uninstall script are in (`admin/requests/2026-12-18-first-worker.md`,
+      answered); neither AP-64 nor AP-65 waits on the install script. Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's.
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
 - [ ] Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`), and nothing yet finds what a merge broke
       before a viewer does: where the full regression runs and what a regression found in it does, a proposal for the
