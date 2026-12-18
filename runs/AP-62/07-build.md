@@ -234,3 +234,67 @@ Retro proposal 2 (`runs/AP-62/retro.md`): the page showed `rejected` for the dec
   `python3 -B`, PYTHONDONTWRITEBYTECODE=1: "2 mutations, 0 not caught").
 - **Run alone:** `test_devstate.py` 74 tests OK; `test_check_ci_tests.py` 38 OK; `tools/check_ci_tests.py` 13 run, 1
   listed; `board.py validate` valid (62 tickets); `check_private.py files` exit 0.
+
+## Round 2 fix
+
+Review 12 (finding 1, `change`) and test 13 (`fail`, rows B1 to B10) on 95c0f98 found the same kind as test 10's two
+notes in round 1: this is its second failure, so the design changed (finish skill, step 2), and no case was added to the
+old one.
+
+- **What all failures have in common:** the checker read the workflow as lines of text and counted a line of the right
+  form wherever it stood, while whether that line runs, and whether its failure turns the run red, depends on what is
+  around it: the shell (`exit 0`, `false`, `set +e`, a function or alias named `python3`, a heredoc, a quoted string,
+  `if false`), YAML (an `env:` value, a plain value continued on the next line), the job (`needs:`, an earlier step that
+  writes `$GITHUB_PATH` or checks out another commit) and the workflow (`on:`). A list of what is bad around a line is
+  never complete: every disqualifier added in round 1 was one more case of a deny-list.
+- **The design change: an allow-list of one known-good shape** (`tools/check_ci_tests.py`, docstring and
+  `tools/README.md`). A test counts only when its command is the whole `run:` value of its own step, a plain scalar on
+  one line of an exact form; in a job whose keys are only `runs-on: ubuntu-...`, `timeout-minutes: N` and `steps:`,
+  whose every step is a bare `actions/checkout@v4` or such a one-line `python3` run; in a workflow whose top-level keys
+  are only `name`, `on`, `permissions`, `jobs` and whose `on:` is exactly a bare `pull_request:` and `push:` to
+  `branches: [main]` (a bare `workflow_dispatch:` may be added). Any multi-line `run: |` or `run: >` block that names a
+  test fails with a fixed sentence, as does a job that names a test but is not of the shape (the sentence says which:
+  a `needs:`, another key, a line that is not a step key, a step of another shape). The plan decision's condition 5
+  (`continue-on-error:`, `if:`, `shell:` anywhere fail outright) is kept.
+- **`needs:` decided: none, not even on a test job.** A job that needs another is skipped when that one fails or is
+  skipped; on a red run that is harmless, but allowing it would make the guard check each needed job's shape and
+  trigger as well, a second shape for an order `ci.yml` does not use.
+- **Not in scope, named in the docstring:** what the repository's own code does when a counted step runs it (a tool
+  run before a test could change the tree; it is reviewed like any code), and whether GitHub requires the job's check.
+- **`ci.yml` reshaped:** every test command is its own one-line step (the two `run: |` blocks of the `board` job split
+  into four steps), and `python3 tools/check_private.py --self-test` moved from the `private` job to the `board` job,
+  because the `private` job's checkout has `with:` (`fetch-depth`, `ref`) and a multi-line step, so it is not of the
+  counted shape. The self-test makes its own repositories and needs neither. The `private` job keeps the two scans.
+  Job time: the self-test took 47 s here under load; in CI the whole `private` job took 28 s (run 50310341030), so the
+  `board` job grows from about 2 min to about 2.5 min, against its 5-minute limit.
+- **Members tried** (`tools/tests/test_check_ci_tests.py`, class `RefusesWhatCannotRun` and two new `Refuses` cases;
+  50 tests): B1 `exit 0`; B2 `set +e`; B3 `false`; B4 heredoc; B5 a multi-line `echo "..."` and `: <<'X'`; B6 `if false;
+  then ... fi` on one and on two lines, which is also the review's case; B7 the line as an `env:` value; B8 seven
+  trigger sets (only `workflow_dispatch`, only push, only pull request, push to another branch, a `paths:` filter, the
+  flow form `[pull_request, push]`, no `on:`); B9 `needs: private`; B10 `python3() { :; }` and `alias python3=true`; a
+  plain value continued on the next line (`|| true` below it); a step before the test that writes `$GITHUB_PATH`, runs
+  `python3 -c` or runs `date`, and a checkout `with: ref:`. B11 of test 13 (a test line followed by `true`) is no longer
+  counted either, being in a block: refused, on purpose.
+
+Seen to fail: `PYTHONDONTWRITEBYTECODE=1 python3 -B tools/tests/seen_to_fail_ci_tests.py`: "unchanged copy: 45 tests,
+OK", "61 mutations, 0 not caught". New rows, each failing the test named:
+
+| Broken version | Test that failed |
+|---|---|
+| round-1 checker (95c0f98, swapped in whole), one row per case: B1 to B10, the continued plain value, the step before | the case's own test in `RefusesWhatCannotRun` or `Refuses` (12 rows) |
+| a multi-line block that names a test not refused | `test_a_line_that_continues_the_one_before`, `test_b1_exit_0_before_the_line` |
+| a folded `run: >` block not read as a block | `test_a_folded_run_block` |
+| a line deeper than a step key skipped | `test_a_plain_run_value_continued_on_the_next_line` |
+| only the test's own step checked, not the steps before | `test_a_step_before_the_test_that_can_change_what_runs` |
+| `needs:` allowed | `test_b9_needs_on_the_job` |
+| the triggers not checked | `test_b8_triggers_without_pull_request_or_push_to_main` |
+
+The round-1 rows for comments, `name:` lines, the run-line disqualifiers, glob discovers and the self-test command were
+re-anchored on the new code; the round-1 rows for backslash continuation and the folded-block refusal became the
+multi-line and folded rows above. The script now reads the round-1 checker with `git show 95c0f98:...`, so it needs the
+history (not a `--depth 1` clone).
+
+Run alone on the fix: `test_devstate.py` 74 OK; `test_check_ci_tests.py` 50 OK; `check_ci_tests.py` "13 run, 1 listed",
+and `--table` 14 rows (board steps 2 to 13, deploy step 2, one listed); the rest below.
+`python3 -B -m unittest discover -s tools/tests` 220 tests OK (136 s, alone); `board.py validate` valid (62 tickets);
+`check_private.py files` exit 0 (the usual warning that the private list is not on this clone).

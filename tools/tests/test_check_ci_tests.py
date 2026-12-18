@@ -22,7 +22,7 @@ CHECKER = REPO / "tools" / "check_ci_tests.py"
 CANARY = "ap62canary" + "qzx7"  # made when the test runs, so this file holds no whole copy of it
 SECONDS = 30
 # What the checker may print: a plain path or a place, then its own words; nothing of the workflow's commands.
-FIXED = re.compile(r"(?:[A-Za-z0-9._/-]+(?: line [0-9]+)?|\(a path that is not plain\)): [a-z][A-Za-z0-9 ,.:'_*/()>-]*"
+FIXED = re.compile(r"(?:[A-Za-z0-9._/-]+(?: line [0-9]+)?|\(a path that is not plain\)): [a-z][A-Za-z0-9 ,.:'_*/()>\[\]-]*"
                    r"|every test file is run or listed: [0-9]+ run, [0-9]+ listed|git could not list the tracked files"
                    r"|usage: python3 tools/check_ci_tests\.py \[--table\] \[--root FOLDER\]")
 
@@ -30,22 +30,33 @@ WORKFLOW = f"""name: CI
 
 on:
   pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   board:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - name: Board tool tests
         run: python3 tools/board.py --self-test
       - name: A
         run: python3 tools/tests/test_a.py
-      - name: B and C
-        run: |
-          python3 -m unittest discover -s tools/tests -p test_b.py
-          python3 -B infra/test_c.py
+      - name: B
+        run: python3 -m unittest discover -s tools/tests -p test_b.py
+      - name: C
+        run: python3 -B infra/test_c.py
+  other:
+    runs-on: ubuntu-latest
+    steps:
       - name: A made-up value that must never be printed
-        run: echo {CANARY}
+        run: |
+          echo {CANARY}
+          if true; then echo; fi
   private:
     runs-on: ubuntu-latest
     steps:
@@ -121,8 +132,12 @@ def changed(old, new, text=WORKFLOW):
 
 
 A = "        run: python3 tools/tests/test_a.py\n"
-B = "          python3 -m unittest discover -s tools/tests -p test_b.py\n"
+B = "        run: python3 -m unittest discover -s tools/tests -p test_b.py\n"
 NOT_RUN = "is neither run by the workflow nor listed in .github/ci-not-run.txt"
+MULTI_LINE = ("a multi-line run: block names a test, and a test counts only as the whole one-line run: value of its own "
+              "step")
+ON_SHAPE = ("the on: block is not exactly a bare pull_request:, push: to branches [main] and at most a bare "
+            "workflow_dispatch:, so a test may not run on every pull request and every push to main")
 
 
 class Accounts(unittest.TestCase):
@@ -136,7 +151,7 @@ class Accounts(unittest.TestCase):
         self.assertEqual(code, 0)
         rows = dict(line.split("\t") for line in lines)
         self.assertEqual(rows, {
-            "infra/test_c.py": "job board, step 4: python3 infra/test_c.py",
+            "infra/test_c.py": "job board, step 5: python3 infra/test_c.py",
             "infra/test_live.py": "not run: listed in .github/ci-not-run.txt",
             "tools/tests/test_a.py": "job board, step 3: python3 tools/tests/test_a.py",
             "tools/tests/test_b.py": "job board, step 4: unittest discover of tools/tests/test_b.py",
@@ -272,13 +287,33 @@ class Refuses(unittest.TestCase):
                               f"tools/tests/test_a.py: {NOT_RUN}")
 
     def test_a_line_that_continues_the_one_before(self):
-        workflow = changed(B, "          echo \\\n" + B)
+        workflow = changed(B, "        run: |\n          echo \\\n  " + B.replace("run: ", ""))
+        self.fails_on(Fixture(self, workflow=workflow),
+                      f".github/workflows/ci.yml line {line_of(workflow, 'echo \\') - 1}: {MULTI_LINE}")
         self.fails_on(Fixture(self, workflow=workflow), f"tools/tests/test_b.py: {NOT_RUN}")
 
-    def test_a_folded_run_block(self):
-        workflow = changed("        run: |\n", "        run: >\n")
+    def test_a_plain_run_value_continued_on_the_next_line(self):
+        workflow = changed(A, A + "          || true\n")
         self.fails_on(Fixture(self, workflow=workflow),
-                      f".github/workflows/ci.yml line {line_of(workflow, 'run: >')}: has a folded run: block, whose lines join into one command")
+                      f".github/workflows/ci.yml line {line_of(workflow, '|| true')}: job board names a test, but a line "
+                      "of it is not a step key of one plain line")
+        self.fails_on(Fixture(self, workflow=workflow), f"tools/tests/test_a.py: {NOT_RUN}")
+
+    def test_a_folded_run_block(self):
+        workflow = changed(B, "        run: >\n  " + B.replace("run: ", ""))
+        self.fails_on(Fixture(self, workflow=workflow),
+                      f".github/workflows/ci.yml line {line_of(workflow, 'run: >')}: {MULTI_LINE}")
+
+    def test_a_step_before_the_test_that_can_change_what_runs(self):
+        for line in ("echo /tmp/fake >> $GITHUB_PATH", "python3 -c pass", "date"):
+            with self.subTest(line=line):
+                workflow = changed("      - name: A\n", f"      - run: {line}\n      - name: A\n")
+                self.fails_on(Fixture(self, workflow=workflow),
+                              f".github/workflows/ci.yml line {line_of(workflow, line)}: job board names a test, but a "
+                              "step is not a checkout or one plain line that runs python3")
+        workflow = changed("      - uses: actions/checkout@v4\n", "      - uses: actions/checkout@v4\n        with:\n"
+                           "          ref: an-older-commit\n")
+        self.fails_on(Fixture(self, workflow=workflow), f"tools/tests/test_a.py: {NOT_RUN}")
 
     def test_each_key_that_can_hide_a_red_step(self):
         for key, value in (("continue-on-error", "true"), ("if", "false"), ("shell", "bash {0}")):
@@ -290,8 +325,81 @@ class Refuses(unittest.TestCase):
                                   "which can leave a red step unseen")
 
     def test_a_shell_if_inside_a_script_is_not_a_key(self):
-        workflow = changed(B, '          if true; then echo; fi\n' + B)
-        self.assertEqual(Fixture(self, workflow=workflow).run()[0], 0)
+        self.assertIn("          if true; then echo; fi\n", WORKFLOW)
+        self.assertEqual(Fixture(self).run()[0], 0)
+
+
+def block(*shell):
+    """The fixture with step A's run: made a multi-line block of these shell lines."""
+    return changed(A, "        run: |\n" + "".join(f"          {line}\n" for line in shell))
+
+
+A_LINE = "python3 tools/tests/test_a.py"
+
+
+class RefusesWhatCannotRun(unittest.TestCase):
+    """Round 2 (runs/AP-62/13-test.md rows B1 to B10, 12-review.md finding 1): a test line the shell never runs or
+    cannot fail on. Each was let through by the round-1 checker (tools/tests/seen_to_fail_ci_tests.py)."""
+
+    def refused_block(self, *shell):
+        workflow = block(*shell)
+        code, lines = Fixture(self, workflow=workflow).run()
+        self.assertEqual(code, 1, lines)
+        self.assertIn(f".github/workflows/ci.yml line {line_of(workflow, shell[0]) - 1}: {MULTI_LINE}", lines)
+        self.assertIn(f"tools/tests/test_a.py: {NOT_RUN}", lines)
+
+    def test_b1_exit_0_before_the_line(self):
+        self.refused_block("exit 0", A_LINE)
+
+    def test_b2_set_plus_e_before_the_line(self):
+        self.refused_block("set +e", A_LINE, "true")
+
+    def test_b3_false_before_the_line(self):
+        self.refused_block("false", A_LINE)
+
+    def test_b4_a_heredoc_around_the_line(self):
+        self.refused_block("cat <<EOF", A_LINE, "EOF")
+
+    def test_b5_a_quoted_string_around_the_line(self):
+        self.refused_block('echo "', A_LINE, '"')
+        self.refused_block(": <<'X'", A_LINE, "X")
+
+    def test_b6_if_false_around_the_line_the_reviews_case(self):
+        self.refused_block("if false; then", A_LINE, "fi")
+        self.refused_block("if false", "then", "  python3 -B tools/tests/test_a.py", "fi")
+
+    def test_b7_the_line_as_an_env_value(self):
+        workflow = changed(A, "        env:\n          X: |\n            python3 tools/tests/test_a.py\n"
+                              "        run: echo\n")
+        code, lines = Fixture(self, workflow=workflow).run()
+        self.assertEqual(code, 1, lines)
+        self.assertIn(f".github/workflows/ci.yml line {line_of(workflow, 'X: |')}: job board names a test, but a line "
+                      "of it is not a step key of one plain line", lines)
+        self.assertIn(f"tools/tests/test_a.py: {NOT_RUN}", lines)
+
+    def test_b8_triggers_without_pull_request_or_push_to_main(self):
+        on = "on:\n  pull_request:\n  push:\n    branches: [main]\n"
+        for triggers in ("on:\n  workflow_dispatch:\n", "on:\n  push:\n    branches: [main]\n",
+                         "on:\n  pull_request:\n", "on:\n  pull_request:\n  push:\n    branches: [other]\n",
+                         "on:\n  pull_request:\n    paths: [docs/x]\n  push:\n    branches: [main]\n",
+                         "on: [pull_request, push]\n", ""):
+            with self.subTest(triggers=triggers):
+                code, lines = Fixture(self, workflow=changed(on, triggers)).run()
+                self.assertEqual(code, 1, lines)
+                self.assertIn(f".github/workflows/ci.yml: {ON_SHAPE}", lines)
+        self.assertEqual(Fixture(self, workflow=changed(on, on + "  workflow_dispatch:\n")).run()[0], 0)
+
+    def test_b9_needs_on_the_job(self):
+        workflow = changed("    timeout-minutes: 5\n", "    timeout-minutes: 5\n    needs: private\n")
+        code, lines = Fixture(self, workflow=workflow).run()
+        self.assertEqual(code, 1, lines)
+        self.assertIn(f".github/workflows/ci.yml line {line_of(workflow, 'needs:')}: job board names a test, but it has "
+                      "a needs: key, which skips it when another job fails", lines)
+        self.assertIn(f"tools/tests/test_a.py: {NOT_RUN}", lines)
+
+    def test_b10_a_function_or_alias_named_python3(self):
+        self.refused_block("python3() { :; }", A_LINE)
+        self.refused_block("shopt -s expand_aliases", "alias python3=true", A_LINE)
 
 
 class BadInput(unittest.TestCase):

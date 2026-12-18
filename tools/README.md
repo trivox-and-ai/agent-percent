@@ -18,11 +18,18 @@ Each tool has `--help` and a `--self-test`.
   (`infra/prod-server/agent-percent-devstate.{service,timer}`, every 20 s; installed by AP-47). A refused or failing
   `begin` or `end` never stops a stage.
 - `check_ci_tests.py`: CI accounts for every committed test file (AP-62). Every tracked `test_*.py` must be run by
-  `.github/workflows/ci.yml` on a line of an exact form, or listed with a reason in `.github/ci-not-run.txt`; a workflow
-  key that can hide a red step (`continue-on-error:`, `if:`, `shell:`) fails it too. `--table` prints each test file and
-  the job and step that run it. Adding an entry to the not-run list loosens a gate and needs the admin dialogue. It has
-  no `--self-test`: CI runs its tests (`tests/test_check_ci_tests.py`) by name. `tests/seen_to_fail_ci_tests.py` puts
-  each broken version of its plan into a copy of the tree and sees the tests fail (run by hand, about two minutes).
+  `.github/workflows/ci.yml` or listed with a reason in `.github/ci-not-run.txt`. It is an allow-list of one shape: a
+  test counts only when its command is the whole one-line `run:` value of its own step (`python3 [-B] <path>`, the
+  `unittest discover -s <folder> -p <name>` form or a tool's `--self-test`), in a job with only `runs-on:`,
+  `timeout-minutes:` and `steps:` (no `needs:`), whose every step is a bare checkout or such a one-line `python3` run,
+  in a workflow that runs on every pull request and every push to `main`. It does not count a test inside a multi-line
+  `run: |` or `run: >` block, whatever the shell does around it: such a block that names a test fails the check, as
+  does a `continue-on-error:`, `if:` or `shell:` key anywhere. It does not judge what the repository's own code does
+  when a step runs it. `--table` prints each test file and the job and step that run it. Adding an entry to the
+  not-run list loosens a gate and needs the admin dialogue. It has no `--self-test`: CI runs its tests
+  (`tests/test_check_ci_tests.py`) by name. `tests/seen_to_fail_ci_tests.py` puts each broken version of its plan into
+  a copy of the tree, and the round-1 checker of commit 95c0f98 against each case it let through, and sees the tests
+  fail (run by hand, a few minutes; it needs the repository's history).
 - `.claude/hooks/usage_guard.py`, not a tool to call: stops every session at 80% of a plan limit. Its file explains the two
   settings. `merge_email.py` beside it checks merges, and `private_data.py` checks every text that `gh` sends.
 

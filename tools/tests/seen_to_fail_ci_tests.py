@@ -6,6 +6,11 @@ exactly once, and the tests named with it must fail. The tests run with `python3
 no stale byte code can let a broken version pass. One mutation per case of runs/AP-62/06-plan-decision.md, condition 7
 (never one for a group), and per bad input of condition 8. The unchanged copy must pass every test named first.
 
+Round 2 (runs/AP-62/07-build.md, "Round 2 fix"): each case the round-1 checker let through (13-test.md rows B1 to B10,
+the review's `if false`) is run against that checker itself, taken whole from commit 95c0f98 with `git show` (so this
+script needs the repository's history, not a `--depth 1` clone), and must fail; and each part of the new shape check
+has a broken version of its own.
+
 Run: python3 -B tools/tests/seen_to_fail_ci_tests.py [name ...]   (about two minutes; it changes nothing in the checkout).
 Exit 1 when a mutation is not caught, 2 when the unchanged copy fails.
 """
@@ -20,18 +25,20 @@ REPO = Path(__file__).resolve().parents[2]
 CK, DS, TPL, WF = "tools/check_ci_tests.py", "tools/devstate.py", "docs/templates/run-record.md", "docs/workflow.md"
 SECONDS = 300
 C = "test_check_ci_tests."
-R, BI, AC = C + "Refuses.", C + "BadInput.", C + "Accounts."
+R, BI, AC, RW = C + "Refuses.", C + "BadInput.", C + "Accounts.", C + "RefusesWhatCannotRun."
+ROUND_1 = "95c0f98"  # the commit whose checker counted a test line that a run: block never runs (12-review, 13-test)
+WHOLE = None  # in a replacement: the whole file, swapped for the round-1 checker
 D = "test_devstate."
 I2, I4 = D + "Item2RecordsAndScan.", D + "Item4Agents."
 
-FULL = "        direct, discover = DIRECT.fullmatch(line), DISCOVER.fullmatch(line)"
-SEARCH = "        direct, discover = DIRECT.search(line), DISCOVER.search(line)"
-COMMENT = '        if not line or line.startswith("#") or NAME_KEY.match(raw) or continued:'
+FORMS = "    return RUN.fullmatch(value), DISCOVER.fullmatch(value)"
+ANYWHERE = "    found = {}\n    for name, rows in jobs.items():"
+ANYWHERE_BROKEN = '    found = {p: "anywhere" for p in files if p in workflow}\n    for name, rows in jobs.items():'
 TRACKED_CHECK = "        elif path not in files:\n"
 LISTED = "        elif test in listed:\n"
-IN_FILES = "        if direct and direct[1] in files:\n            found.setdefault(direct[1],"
-GLOB_DISCOVER = "        elif discover and not GLOB.search(discover[1] + discover[2]):"
-PATH_DISCOVER = '            if path in files and "/" not in discover[2]:'
+GLOB_DISCOVER = "            elif discover and not GLOB.search(discover[1] + discover[2]):"
+PATH_DISCOVER = '                if path in files and "/" not in discover[2]:'
+KNOWN_DISCOVER = "(discover and not GLOB.search(discover[1] + discover[2]))"
 KEYS = 'HIDING_KEY = re.compile(r"^\\s*(?:-\\s+)?[\\"\']?(continue-on-error|if|shell)[\\"\']?\\s*:")'
 STEPS_NOW = '''    "test": ("tests the change with its own cases", [("retro", "pass"), ("build", "fail")], "retro"),
     "retro": ("writes the retro and proposes changes to the process", [("close", "written")], "close"),
@@ -85,50 +92,63 @@ MUTATIONS = [
       (CK, LISTED, '        elif test in listed or any(test.startswith(p.rstrip("/") + "/") for p in listed):\n')],
      R + "test_an_entry_that_is_a_folder"),
     ("a self-test command missing from the workflow is let through",
-     [(CK, "            if line == command and test in files:", "            if test in files:")],
+     [(CK, "                if command == self_test and test in files:", "                if test in files:")],
      R + "test_a_self_test_command_missing_from_the_workflow"),
     ("condition 6: the tool's own source is not read",
      [(CK, "                unnamed = naming not in read(root, tool)", "                unnamed = False")],
      R + "test_a_self_test_whose_tool_no_longer_names_the_file"),
     ("a glob -p pattern counts (discover matched as the runner would)",
-     [(CK, GLOB_DISCOVER, "        elif discover:"),
-      (CK, PATH_DISCOVER, '            for path in [f for f in files if __import__("fnmatch").fnmatch(f, '
+     [(CK, GLOB_DISCOVER, "            elif discover:"),
+      (CK, KNOWN_DISCOVER, "discover"),
+      (CK, PATH_DISCOVER, '                for path in [f for f in files if __import__("fnmatch").fnmatch(f, '
                           'path.replace(\'"\', ""))]:')],
      R + "test_a_glob_discover_pattern"),
-    ("a path only in a comment line counts (substring search, comments not skipped)",
-     [(CK, FULL, SEARCH), (CK, COMMENT, "        if not line or NAME_KEY.match(raw) or continued:")],
-     R + "test_a_path_only_in_a_comment_line"),
-    ("a path only in a name: line counts (substring search, name: lines not skipped)",
-     [(CK, FULL, SEARCH), (CK, COMMENT, '        if not line or line.startswith("#") or continued:')],
-     R + "test_a_path_only_in_a_name_line"),
+    ("a path only in a comment line counts (any mention of the path in the workflow counts)",
+     [(CK, ANYWHERE, ANYWHERE_BROKEN)], R + "test_a_path_only_in_a_comment_line"),
+    ("a path only in a name: line counts (any mention of the path in the workflow counts)",
+     [(CK, ANYWHERE, ANYWHERE_BROKEN)], R + "test_a_path_only_in_a_name_line"),
     ("condition 4: echo before the command is let through",
-     [(CK, FULL, '        direct, discover = DIRECT.fullmatch(line.removeprefix("echo ")), DISCOVER.fullmatch(line)')],
+     [(CK, FORMS, '    return RUN.fullmatch(value.removeprefix("echo ")), DISCOVER.fullmatch(value)')],
      R + "test_each_disqualifier_on_the_run_line"),
     ("condition 4: || true after the command is let through",
-     [(CK, FULL, '        direct, discover = DIRECT.fullmatch(line.removesuffix(" || true")), '
-                 'DISCOVER.fullmatch(line)')], R + "test_each_disqualifier_on_the_run_line"),
+     [(CK, FORMS, '    return RUN.fullmatch(value.removesuffix(" || true")), DISCOVER.fullmatch(value)')],
+     R + "test_each_disqualifier_on_the_run_line"),
     ("condition 4: a ; after the command is let through",
-     [(CK, FULL, '        direct, discover = DIRECT.fullmatch(line.split(";")[0]), DISCOVER.fullmatch(line)')],
+     [(CK, FORMS, '    return RUN.fullmatch(value.split(";")[0]), DISCOVER.fullmatch(value)')],
      R + "test_each_disqualifier_on_the_run_line"),
     ("condition 4: a & after the command is let through",
-     [(CK, FULL, '        direct, discover = DIRECT.fullmatch(line.rstrip("& ")), DISCOVER.fullmatch(line)')],
+     [(CK, FORMS, '    return RUN.fullmatch(value.rstrip("& ")), DISCOVER.fullmatch(value)')],
      R + "test_each_disqualifier_on_the_run_line"),
     ("condition 4: a trailing # is let through",
-     [(CK, FULL, '        direct, discover = DIRECT.fullmatch(line.split(" #")[0]), DISCOVER.fullmatch(line)')],
+     [(CK, FORMS, '    return RUN.fullmatch(value.split(" #")[0]), DISCOVER.fullmatch(value)')],
      R + "test_each_disqualifier_on_the_run_line"),
     ("condition 4: a longer path that starts with the test's path counts",
-     [(CK, 'DIRECT = re.compile(r"python3(?: -B)? (\\S+)")', 'DIRECT = re.compile(r"python3(?: -B)? (\\S+?\\.py)")'),
-      (CK, FULL, "        direct, discover = DIRECT.match(line), DISCOVER.fullmatch(line)")],
+     [(CK, 'RUN = re.compile(r"python3(?: -B)? ([A-Za-z0-9._/-]+\\.py)((?: [A-Za-z0-9_-]+)*)")',
+       'RUN = re.compile(r"python3(?: -B)? ([A-Za-z0-9._/-]+?\\.py)((?: [A-Za-z0-9_-]+)*)")'),
+      (CK, FORMS, "    return RUN.match(value), DISCOVER.fullmatch(value)")],
      R + "test_each_disqualifier_on_the_run_line"),
     ("condition 4: a longer path that ends with the test's path counts",
-     [(CK, IN_FILES, "        if direct and any(direct[1].endswith(f) for f in files):\n"
-                     "            found.setdefault(next(f for f in files if direct[1].endswith(f)),")],
+     [(CK, "    return path if path in files else None",
+       "    return next((f for f in files if path.endswith(f)), None)")],
      R + "test_each_disqualifier_on_the_run_line"),
-    ("condition 4: a line that continues the one before counts",
-     [(CK, COMMENT, '        if not line or line.startswith("#") or NAME_KEY.match(raw):')],
-     R + "test_a_line_that_continues_the_one_before"),
-    ("condition 4: a folded run block is let through",
-     [(CK, "        if FOLDED.match(raw):", "        if False:")], R + "test_a_folded_run_block"),
+    ("round 2: a multi-line run: block that names a test is not refused",
+     [(CK, "        if names_a_test(inside, files):", "        if False:")],
+     R + "test_a_line_that_continues_the_one_before " + RW + "test_b1_exit_0_before_the_line"),
+    ("round 2: a folded run: > block is not read as a multi-line block",
+     [(CK, 'BLOCK = re.compile(r"^( *)(?:- )?run:\\s*[|>]")', 'BLOCK = re.compile(r"^( *)(?:- )?run:\\s*[|]")')],
+     R + "test_a_folded_run_block"),
+    ("round 2: a line deeper than a step key is skipped (a plain value continued on the next line)",
+     [(CK, '            return (number, "a line of it is not a step key of one plain line"), []', "            continue")],
+     R + "test_a_plain_run_value_continued_on_the_next_line"),
+    ("round 2: only the test's own step is checked, not the steps before it",
+     [(CK, '            return (number, "a step is not a checkout or one plain line that runs python3"), []',
+       "            continue")], R + "test_a_step_before_the_test_that_can_change_what_runs"),
+    ("round 2: needs: allowed on a job",
+     [(CK, '                return (number, "it has a needs: key, which skips it when another job fails"), []',
+       "                continue")], RW + "test_b9_needs_on_the_job"),
+    ("round 2: the triggers not checked",
+     [(CK, '    if "on" not in top or not triggers(*top["on"]):', '    if "on" not in top:')],
+     RW + "test_b8_triggers_without_pull_request_or_push_to_main"),
     ("condition 5: continue-on-error is let through",
      [(CK, KEYS, KEYS.replace("continue-on-error|", ""))], R + "test_each_key_that_can_hide_a_red_step"),
     ("condition 5: if is let through", [(CK, KEYS, KEYS.replace("|if|", "|"))], R + "test_each_key_that_can_hide_a_red_step"),
@@ -140,6 +160,21 @@ MUTATIONS = [
     ("compliance: a line of the list is printed",
      [(CK, 'problems.append(f"{place}: {say(path)} is listed twice")',
        'problems.append(f"{place}: {say(path)} is listed twice ({reason})")')], R + "test_an_entry_listed_twice"),
+    # ----- round 2: each case the round-1 checker (95c0f98) let through, run against that checker
+    *[(f"round 1 checker: {case}", [(CK, WHOLE, ROUND_1)], test) for case, test in (
+        ("B1, exit 0 before the line", RW + "test_b1_exit_0_before_the_line"),
+        ("B2, set +e before the line", RW + "test_b2_set_plus_e_before_the_line"),
+        ("B3, false before the line", RW + "test_b3_false_before_the_line"),
+        ("B4, a heredoc around the line", RW + "test_b4_a_heredoc_around_the_line"),
+        ("B5, a quoted string around the line", RW + "test_b5_a_quoted_string_around_the_line"),
+        ("B6 and the review's case, if false around the line", RW + "test_b6_if_false_around_the_line_the_reviews_case"),
+        ("B7, the line as an env: value", RW + "test_b7_the_line_as_an_env_value"),
+        ("B8, triggers without pull_request or push to main", RW + "test_b8_triggers_without_pull_request_or_push_to_main"),
+        ("B9, needs: on the job", RW + "test_b9_needs_on_the_job"),
+        ("B10, a function or alias named python3", RW + "test_b10_a_function_or_alias_named_python3"),
+        ("a plain run: value continued on the next line", R + "test_a_plain_run_value_continued_on_the_next_line"),
+        ("a step before the test that can change what runs", R + "test_a_step_before_the_test_that_can_change_what_runs"),
+    )],
     # ----- condition 8: each bad input
     ("bytes that do not decode are read with replacements",
      [(CK, 'data.decode("utf-8")', 'data.decode("utf-8", "replace")')], BI + "test_bytes_that_do_not_decode"),
@@ -241,6 +276,12 @@ def main(argv):
             for path, old, new in replacements:
                 file = tree / path
                 text = file.read_text()
+                if old is WHOLE:
+                    new = subprocess.run(["git", "-C", str(REPO), "show", f"{new}:{path}"], check=True,
+                                         capture_output=True, text=True).stdout
+                    assert new and new != text, (name, path)
+                    file.write_text(new)
+                    continue
                 assert text.count(old) == 1, (name, path, text.count(old))
                 file.write_text(text.replace(old, new))
             caught, tail = run(tree, tests)
