@@ -2,7 +2,7 @@
 title: The first server, shared for now, reached only through the maintainer's VPN
 status: decided
 owner: the maintainer
-last_updated: 2026-12-15
+last_updated: 2026-12-18
 ---
 
 # The first server, shared for now, reached only through the maintainer's VPN
@@ -37,3 +37,6 @@ stream and a separate server.
 
 **Superseded in part** by [the README links the live page](2026-12-15-the-readme-links-the-live-page.md) (2026-12-15):
 the README links the page; announcing it elsewhere still waits for AP-21.
+
+**Superseded in part** by [worker PCs](2026-12-18-worker-pcs.md) (2026-12-18): the server may open SSH to the worker
+hosts the VPN rules name, and to nothing else.
