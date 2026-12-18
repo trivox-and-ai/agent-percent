@@ -42,6 +42,13 @@ Nothing public was deleted.
 (b), after your word. If the answer is no, the deploy holds lab changes until the disk has room, page-only and
 document merges still go live, and the alarm stays open.
 
+## Update 2026-12-18: measurement 2
+
+The disk lost 182 MB in a day with no lab build (4427 MB free on 2026-12-17 at 14:18 UTC, 4245 MB on 2026-12-18 at
+14:19 UTC). Free space is 320 MB below what a lab build needs, and at this rate it reaches the critical level in about
+6 days, around 2026-12-24, with no build at all. This project's own folders do not explain the loss
+(`runs/AP-57/15-measurement-2.md`).
+
 ## Answer
 
 (written in the admin dialogue; never by the agent that raised the request)
