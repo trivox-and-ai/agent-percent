@@ -22,8 +22,8 @@ its checks; its close waits for the maintainer's answer on F4's one-time outage
 which also waits for a server restart (`admin/requests/2026-12-17-server-restart.md`). AP-53 is done: the deploy's
 snapshot names what it could not copy. AP-28 (the Lab's backlog list), AP-45 and AP-21 (the page's header) are done and
 live. Order, after the maintainer's feedback of 2026-12-17 that the CV and the Agentic Lab are the showstoppers: the CV
-screen (AP-33, done), then the real CV (AP-54, built: the live page shows the maintainer's CV from the private folder,
-named only in the page unit's drop-in, never in `~/show.env`; in its finish stages); AP-57, the disk kept above what a lab build needs (light, building; it now also carries the
+screen (AP-33, done), then the real CV (AP-54, done: the live page shows the maintainer's CV from the private folder,
+named only in the page unit's drop-in, never in `~/show.env`); AP-57, the disk kept above what a lab build needs (light, building; it now also carries the
 maintainer's rule that a disk hold ends at its room level, `docs/decisions/2026-12-17-disk-hold-ends-at-room-level.md`,
 and clean-up only of what is provably this project's); AP-55 (an obvious bug: since the red key every attempt scores
 99999, so none can be better; blocked by AP-57, whose build found that the project alone cannot free the margin, see the
