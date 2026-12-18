@@ -1,0 +1,49 @@
+--- the page as built
+pass | working: ticket and stage | working | Development works: AP-900, build (developer), since 15:51 UTC. | Speedrun agent: The agent is at work on the speedrun. | 0 alarm line(s)
+pass | resting, waiting for a human decision | resting | Development rests, waiting for a human decision. It works only while the maintainer's session is open; there is no autonomous foreman yet. | Speedrun agent: Resting, and waiting for a human decision. | 0 alarm line(s)
+pass | waiting for tokens | tokens | Development waits for some tokens until 17:06 UTC. | Speedrun agent: Waiting for some tokens. | 0 alarm line(s)
+pass | unknown, from the file | unknown | The state of development is not known right now. | Speedrun agent: The agent is at work on the speedrun. | 0 alarm line(s)
+pass | a file 120 s old: not known, last seen | unknown | The state of development is not known (last seen 16:06 UTC). |  | 0 alarm line(s)
+pass | a clock step: the file a day in the future | unknown | The state of development is not known (last seen 16:06 UTC). |  | 0 alarm line(s)
+pass | no file at all | unknown | The state of development is not known right now. |  | 0 alarm line(s)
+pass | the viewer's clock a day ahead: the same line | working | Development works: AP-900, build (developer), since 15:51 UTC. | Speedrun agent: The agent is at work on the speedrun. | 0 alarm line(s)
+pass | the viewer's clock a day behind: the same line | working | Development works: AP-900, build (developer), since 15:51 UTC. | Speedrun agent: The agent is at work on the speedrun. | 0 alarm line(s)
+pass | one line per alarm, under the state line | working | Development works: AP-900, build (developer), since 15:51 UTC. | Speedrun agent: The agent is at work on the speedrun. | 2 alarm line(s)
+pass | 50 alarm lines in the file: 10 drawn | working | Development works: AP-900, build (developer), since 15:51 UTC. | Speedrun agent: The agent is at work on the speedrun. | 10 alarm line(s)
+pass | an alarm line with markup is shown as text | working | Development works: AP-900, build (developer), since 15:51 UTC. | Speedrun agent: The agent is at work on the speedrun. | 1 alarm line(s)
+pass | alarms with the state not known | unknown | The state of development is not known right now. | Speedrun agent: The agent is at work on the speedrun. | 1 alarm line(s)
+--- broken: the page reads a wrong key: failed, as it must
+FAIL | working: ticket and stage | working | The state of development is not known (last seen 16:07 UTC). | 0 alarm line(s)
+--- broken: the page decides the age by the viewer's clock: failed, as it must
+FAIL | the viewer's clock a day ahead: the same line | unknown | The state of development is not known (last seen 16:07 UTC). | 0 alarm line(s)
+FAIL | the viewer's clock a day behind: the same line | unknown | The state of development is not known (last seen 16:07 UTC). | 0 alarm line(s)
+--- broken: a negative age believed (clock step): failed, as it must
+FAIL | a clock step: the file a day in the future | working | Development works: AP-900, build (developer), since 15:51 UTC. | 0 alarm line(s)
+--- broken: the stale limit at 900 s: failed, as it must
+FAIL | a file 120 s old: not known, last seen | working | Development works: AP-900, build (developer), since 15:51 UTC. | 0 alarm line(s)
+--- broken: alarm lines set as markup: failed, as it must
+FAIL | an alarm line with markup is shown as text | working | Development works: AP-900, build (developer), since 15:51 UTC. | 1 alarm line(s)
+--- broken: no draw cap: failed, as it must
+FAIL | 50 alarm lines in the file: 10 drawn | working | Development works: AP-900, build (developer), since 15:51 UTC. | 50 alarm line(s)
+--- broken: two alarms collapse into one: failed, as it must
+FAIL | one line per alarm, under the state line | working | Development works: AP-900, build (developer), since 15:51 UTC. | 1 alarm line(s)
+--- broken: the alarms replace the state line: failed, as it must
+FAIL | one line per alarm, under the state line | working | disk nearly full: the lab records no new films and builds no images | 2 alarm line(s)
+--- the unchanged page again
+pass | working: ticket and stage
+pass | resting, waiting for a human decision
+pass | waiting for tokens
+pass | unknown, from the file
+pass | a file 120 s old: not known, last seen
+pass | a clock step: the file a day in the future
+pass | no file at all
+pass | the viewer's clock a day ahead: the same line
+pass | the viewer's clock a day behind: the same line
+pass | one line per alarm, under the state line
+pass | 50 alarm lines in the file: 10 drawn
+pass | an alarm line with markup is shown as text
+pass | alarms with the state not known
+pass | screenshot lab-dev-1440.png | horizontal overflow 0 px
+pass | screenshot lab-dev-390.png | horizontal overflow 0 px
+--- broken: the Lab section may not shrink below its content: failed, as it must | horizontal overflow 19 px at 390
+0 wrong

@@ -1,0 +1,7 @@
+pass | exporter every 20 s, run 1: both resting lines on the page 21.0 s after the stop (must be under 60 s)
+pass | exporter every 20 s, run 2: both resting lines on the page 20.7 s after the stop (must be under 60 s)
+pass | exporter every 20 s, run 3: both resting lines on the page 21.0 s after the stop (must be under 60 s)
+failed, as it must | exporter every 120 s, run 1: both resting lines on the page 121.3 s after the stop (must be over 60 s)
+pass | the agent's resting lines came from its own rest events: 4 rest event(s) written by agent.py, with the reasons ['away', 'away', 'away', 'away']
+pass | the browser never counted as a viewer: no 'watched' file
+0 wrong

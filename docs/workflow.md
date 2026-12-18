@@ -32,6 +32,13 @@ Compliance (9), review (10) and test (11), retro (14) and close (13) run in that
 through the `finish` skill, and the merge completes the close. The merge needs no person once compliance, reviewer and
 tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
 
+The page's Agentic Lab shows which agent works on which ticket and stage (AP-25). A run record marks the end of a stage,
+never its start, so whoever starts a stage agent marks it: `python3 tools/devstate.py begin <KEY> <stage> <role>`
+before, and `python3 tools/devstate.py end <KEY> <stage>` after (a record of that stage also ends it). Marking is for
+the viewer only: a refused or failing `begin` or `end` is noted in the record and the stage goes on, and no gate
+depends on it. Until the run-log tool (AP-3) or the foreman (AP-8) writes the marks, a stage nobody marked shows as
+"no stage is running".
+
 Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`): every merge into `main` goes live by itself,
 and there are no release candidates. The deploy (12) runs after the merge, by itself (AP-24, `infra/prod-server/README.md`). A user timer on the server looks
 at the public repository every five minutes and runs `infra/prod-server/deploy auto`: it brings the show's own checkout

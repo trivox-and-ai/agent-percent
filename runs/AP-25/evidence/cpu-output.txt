@@ -1,0 +1,1 @@
+30 exports in 600 s; CPU 5.50 s in all, 0.183 s each; 0.92 % of one core; slowest export 0.62 s

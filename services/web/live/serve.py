@@ -1,5 +1,5 @@
-"""Serves the page on the loopback address only: the page (at three addresses, one per screen), the level, the story and
-the picture, and nothing else.
+"""Serves the page on the loopback address only: the page (at three addresses, one per screen), the level, the story,
+the picture, the development state and nothing else.
 
 Viewers from outside come through the VPN's public-address service, which forwards to this address.
 """
@@ -10,6 +10,7 @@ import re
 import select
 import signal
 import socket
+import stat
 import sys
 import threading
 import time
@@ -118,6 +119,33 @@ def events(path, after):
     return found, after + len(whole), damaged
 
 
+DEV_STATE_MOST = 64 * 1024  # the development state's file (AP-25); its writer refuses a larger one too
+
+
+def dev_state(path, now=None):
+    """The development state (AP-25) and its age by this server's clock, so that every viewer sees the same line,
+    whatever the viewer's own clock says: {"age": seconds, "state": the file}, or both None when the file is missing,
+    a link, not a regular file, larger than DEV_STATE_MOST or not JSON. Reads only; never wakes the lab."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {"age": None, "state": None}
+    try:
+        status = os.fstat(descriptor)
+        data = os.read(descriptor, DEV_STATE_MOST + 1) if stat.S_ISREG(status.st_mode) else b""
+    except OSError:
+        data = b""
+    finally:
+        os.close(descriptor)
+    try:
+        found = json.loads(data) if 0 < len(data) <= DEV_STATE_MOST else None
+    except ValueError:
+        found = None
+    if not isinstance(found, dict):
+        return {"age": None, "state": None}
+    return {"age": round((time.time() if now is None else now) - status.st_mtime, 1), "state": found}
+
+
 class Presence:
     """Tells the lab that someone watches, by touching results/watched while a picture is sent or the story was asked
     for lately. The file holds one word; nothing about who watches is kept anywhere."""
@@ -204,6 +232,8 @@ class Page(BaseHTTPRequestHandler):
                 self.send_error(404)
             else:
                 self.answer(picture, "image/png")
+        elif address.path == "/dev-state":  # AP-25: the development system's state; reads, never wakes the lab
+            self.answer(json.dumps(dev_state(self.results / "dev-state.json")).encode(), "application/json")
         elif address.path == "/version":  # AP-24: the checkout's commit and the one this server started from
             self.answer(json.dumps({"head": head(), "started": STARTED}).encode(), "application/json")
         elif address.path == "/deploys":  # AP-24: the deploy's public records, a file of fixed fields

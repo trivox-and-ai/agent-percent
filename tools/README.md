@@ -8,6 +8,15 @@ Each tool has `--help` and a `--self-test`.
   credential, a home path or a phone number. Run `python3 tools/check_private.py install` once in every clone that
   commits. It also creates the maintainer's private list, outside the repository: names, streets and other values that
   have no form to recognise. CI checks every pull request for all kinds but that list, which it never gets.
+- `devstate.py`: the development system's state for the page and the Agentic Lab (AP-25). `begin <KEY> <stage> <role>`
+  before a stage agent starts and `end <KEY> <stage>` after it (a run record of that stage also ends it); `export`
+  writes `services/runner/results/dev-state.json` beside it, which the page reads at `/dev-state`. It says whether
+  development works (which agent, ticket and stage, the next steps and the expected one), rests, waits for tokens or is
+  not known, lists every agent, and carries the monitor's alarm lines. Only enums, keys, times, fixed sentences and
+  checked text reach the file; its output is fixed words. It runs from the show's own checkout of `main`, like the
+  monitor, and reads the development repository and the sessions' work folder from two settings of its user unit
+  (`infra/prod-server/agent-percent-devstate.{service,timer}`, every 20 s; installed by AP-47). A refused or failing
+  `begin` or `end` never stops a stage.
 - `.claude/hooks/usage_guard.py`, not a tool to call: stops every session at 80% of a plan limit. Its file explains the two
   settings. `merge_email.py` beside it checks merges, and `private_data.py` checks every text that `gh` sends.
 
