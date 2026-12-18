@@ -36,4 +36,4 @@ fi
 rm -rf "$ETC"
 rm -f /usr/local/bin/ap-worker-info /usr/local/bin/ap-worker-off /usr/local/bin/ap-worker-on
 sed -i "/^$WUSER:/d" /etc/subuid /etc/subgid
-echo "worker removed. Remove its VPN rule too (README step 3)."
+echo "worker removed. Remove its VPN rule too (\"Adding a PC\" in the worker guide)."

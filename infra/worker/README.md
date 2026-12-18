@@ -59,8 +59,28 @@ $S apworker@$W "systemctl --user stop $J"                            # cancel, i
 - Each round, ask every registered worker for `ap-worker-info` in parallel, then dispatch to the ones that
   answered, by free cores and disk. Record which job went where, so a lost worker's jobs can be re-dispatched
   (after a timeout you choose).
-- Adding a PC: the maintainer runs `install-worker.sh` on it and adds its VPN rule (a host line, a `dst`
-  entry, a test). You add one registry file and check it with `ap-worker-info`. Nothing else changes.
+- Adding a PC: see below. You add one registry file and check it with `ap-worker-info`. Nothing else changes.
+
+## Adding a PC
+
+Done by the maintainer, because both steps need a person.
+
+1. On the PC, read `install-worker.sh`, then run it:
+   `sudo ./install-worker.sh --name <name> --orchestrator-ip <server VPN IPv4>,<server VPN IPv6> --pubkey <server's ap_worker.pub>`.
+   It ends with its own checks and prints `done: <name> is a worker.`
+2. In the VPN policy, let the server reach that PC on SSH only. Add a host entry (one for each address), add
+   it to the server's grant, and add a test that the PC accepts port 22 and refuses another port:
+   ```jsonc
+   "hosts":  { "worker-<name>": "<PC VPN IPv4>", "worker-<name>-v6": "<PC VPN IPv6>" },
+   "grants": [ { "src": ["tag:agent-percent"], "dst": ["worker-<name>", "worker-<name>-v6"], "ip": ["tcp:22"] } ],
+   "tests":  [ { "src": "tag:agent-percent", "accept": ["worker-<name>:22"], "deny": ["worker-<name>:80"] } ]
+   ```
+   Keep the PC untagged, so it stays the maintainer's own device. The existing tests, which keep the server off
+   every other device, stay as they are.
+3. Tell the orchestrator the PC's VPN IPv4. It registers the PC and checks it.
+
+Removing a PC: `sudo ./uninstall-worker.sh` on it (it asks first, and deletes the worker's data), then
+remove its VPN entries and its registry file.
 
 ## Public repository hygiene
 

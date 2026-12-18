@@ -40,6 +40,9 @@ shared server.
 
 (written in the admin dialogue; never by the agent that raised the request)
 
+Written by the coordinating session of the admin dialogue, from the maintainer's words quoted below; the `pm`, which
+raised the request, did not write it.
+
 Answered by the maintainer in the admin dialogue, 2026-12-18 (`admin/sessions/2026-12-18-worker-pcs.md`):
 
 - "The VPN rule is in, and step 5 has been checked from the server." The coordinating session checked it once more:
