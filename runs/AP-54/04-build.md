@@ -220,6 +220,8 @@ phone form, the scan would count it), and `ORDINARY` set to every number (9 fail
 
 **Pass with the fix.** `test_cv_live.py` 35 tests OK (the records test reads every `runs/AP-54/*.md`, this one
 included: 0 shapes); `test_readme_commands.py` 8 tests OK; `board.py validate`: 61 tickets, valid;
-`check_private.py files`: exit 0, private list missing as before, no hit. The four plus-form rows of the new test are
-split as `FAKE_PHONE` is, after the private-data check caught them whole. No subcommand ran against the live page or
+`check_private.py files`: exit 0, private list missing as before, no hit. The phone rows of the new test are written as forms
+with `#` for digits and filled at run time (`dial`): written out, they were caught by the private-data check (the plus
+forms) and by the scan itself (17 shapes on the branch at the first fix commit, all in the test file), the same kind
+again, in the test's own fixtures. The short hashes of that test are split the same way. No subcommand ran against the live page or
 the real systemctl; the heavy slot was not held.

@@ -397,21 +397,26 @@ class RowH_ShapesInRecords(unittest.TestCase):
         "12582912 bytes, 4096 KiB, 1 048 576 bytes",
         "pid 3141592",
     ]
-    PHONES = [  # every real form; each still counts once
-        "call " + test_show.FAKE_PHONE,
-        "+44 20 " + "7946 0958",  # split, as FAKE_PHONE is, so the private-data check passes the file
-        "+49 (30) " + "1234 5678",
-        "+33 1 23 " + "45 67 89",
-        "phone: +1-202-" + "555-0143",
-        "(030) 123-4567",
-        "030 123 45 67",
-        "030-123-4567",
-        "030.123.4567",
-        "0301234567",
-        "030/1234567",
-        "123 45 67",
-        "call 030 123 45 67 today",
+    PHONES = [  # every real form, written with # for digits so this file holds none (the scan reads it too)
+        "+## ## #### ####",
+        "+## (##) #### ####",
+        "+## # ## ## ## ##",
+        "phone: +#-###-###-####",
+        "(###) ###-####",
+        "### ### ## ##",
+        "###-###-####",
+        "###.###.####",
+        "##########",
+        "###/#######",
+        "### ## ##",
+        "call ### ### ## ## today",
     ]
+
+    @staticmethod
+    def dial(form):
+        """The form with its # filled by made-up digits."""
+        digits = iter(str(n % 10) for n in range(3, 23))
+        return "".join(next(digits) if sign == "#" else sign for sign in form)
 
     def test_seen_to_fail_ordinary_record_text_is_no_shape(self):
         for line in self.ORDINARY:
@@ -419,17 +424,18 @@ class RowH_ShapesInRecords(unittest.TestCase):
                 self.assertEqual(cv_live.shapes(line), 0)
 
     def test_real_phone_forms_and_an_address_still_count(self):
-        for line in self.PHONES:
-            with self.subTest(line=line):
-                self.assertEqual(cv_live.shapes(line), 1)
+        for form in self.PHONES + ["call " + test_show.FAKE_PHONE]:
+            with self.subTest(form=form):
+                self.assertEqual(cv_live.shapes(self.dial(form)), 1)
         self.assertEqual(cv_live.shapes("write to " + FAKE_EMAIL.replace("ada", "eve")), 1)
-        self.assertEqual(cv_live.shapes(f"{self.ORDINARY[0]}, then call 030 123 45 67"), 1)
+        self.assertEqual(cv_live.shapes(self.ORDINARY[0] + ", then call " + self.dial("### ### ## ##")), 1)
 
     def test_seen_to_fail_a_short_hash_of_digits_only_when_the_commit_is_known(self):
-        known = "1234567" + "ab" * 16 + "c"  # made up
-        self.assertEqual(cv_live.shapes("at `1234567`"), 1)  # unknown: it could be a phone
-        self.assertEqual(cv_live.shapes("at `1234567`", [known]), 0)
-        self.assertEqual(cv_live.shapes("at `7654321`", [known]), 1)
+        short, other = "12345" + "67", "76543" + "21"  # made up, split so this file holds no seven-digit run
+        known = short + "ab" * 16 + "c"
+        self.assertEqual(cv_live.shapes(f"at `{short}`"), 1)  # unknown: it could be a phone
+        self.assertEqual(cv_live.shapes(f"at `{short}`", [known]), 0)
+        self.assertEqual(cv_live.shapes(f"at `{other}`", [known]), 1)
 
     def test_seen_to_fail_the_committed_records_of_ap_54(self):
         records = sorted((ROOT / "runs" / "AP-54").glob("*.md"))

@@ -318,7 +318,7 @@ ORDINARY = re.compile(
     r"|(?<![\d.])\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?!\d)"  # a time or a duration: 10:23, 10:23:45, 1:23:45.678
     r"|\d+(?:[.,]\d+)?\s?(?:%|(?:\w+\s)?(?:tokens?|bytes?|[KMG]i?B|ms|sec)\b)"  # 37 %, 2043000 recorded tokens
     r"|\b(?:tokens?\w*|total|runs?|jobs?|pid|port)\b\W{0,3}\d+"  # labelled counts: CI run 50419283746, pid 3141592
-    r"|(?<=[A-Za-z_]/)\d+\b",  # a number after a named URL segment: .../runs/50419283746/job/14290387561, not 030/1234567
+    r"|(?<=[A-Za-z_]/)\d+\b",  # a number after a named URL segment (.../runs/<n>/job/<n>), not a phone with a slash
     re.I)
 DIGIT_WORD = re.compile(r"\b\d{7,40}\b")
 
