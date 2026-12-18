@@ -2502,6 +2502,187 @@ class BoardStatusFallback(BoardStatusFixture):
         self.assert_main("a hanging interface")
 
 
+def is_bare_store(path):
+    return path.is_dir() and not path.is_symlink() and (path / "HEAD").is_file() and (path / "objects").is_dir()
+
+
+class BoardStatusInputs(BoardStatusFixture):
+    """AP-61 retro, proposal 3 (the `finish` skill: every file the code reads is fed bytes that do not decode, another
+    shape, a folder, a pipe and a link to nowhere; one that cannot be read counts as missing, never a crash or a wait).
+    Each run is bounded: a run still waiting is let go and fails the test."""
+
+    SHAPES = ("a pipe with no writer", "a folder", "a link to nowhere", "undecodable bytes", "another shape")
+    BOUND = 30  # seconds; a good run of the fetcher on the scratch origin takes about one
+
+    @staticmethod
+    def remove(path):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            path.unlink()
+
+    def make(self, path, shape, wrong=b"[]\n"):
+        self.remove(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if shape == "a pipe with no writer":
+            os.mkfifo(path)
+        elif shape == "a folder":
+            path.mkdir()
+            (path / "inside").write_text("x\n")
+        elif shape == "a link to nowhere":
+            path.symlink_to(self.scratch / f"nowhere-{path.name}")  # in a folder that exists: a create would land
+        elif shape == "undecodable bytes":
+            path.write_bytes(b"\xff\xfe\x80{\x00")
+        else:
+            path.write_bytes(wrong)
+
+    def bounded(self, call, pipes):
+        """call() in a thread; a thread still waiting after BOUND seconds waits on a pipe: it is let go, and the test
+        fails. A call that raises fails it too: a crash is not a fallback."""
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(value=call()), daemon=True)
+        thread.start()
+        thread.join(self.BOUND)
+        if thread.is_alive():
+            for pipe in pipes:
+                for flags in (os.O_RDONLY | os.O_NONBLOCK, os.O_WRONLY | os.O_NONBLOCK):
+                    with contextlib.suppress(OSError):
+                        os.close(os.open(pipe, flags))
+            thread.join(10)
+            self.fail(f"waited on a pipe: {[p.name for p in pipes]}")
+        self.assertIn("value", result, "the call raised")
+        return result["value"]
+
+    def export(self, statuses):
+        """The page's own command, killed at the bound: (source, AP-30's column)."""
+        try:
+            done = subprocess.run([sys.executable, str(self.root / "tools" / "board.py"), "--root", str(self.root),
+                                   "export", "--out", "-", "--statuses", str(statuses)], capture_output=True, text=True,
+                                  timeout=self.BOUND, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            self.fail("the export waited on its statuses file")
+        self.assertEqual(done.returncode, 0, done.stderr[-300:])
+        data = json.loads(done.stdout)
+        return data["statuses"]["source"], next(t["status"] for t in data["tickets"] if t["key"] == "AP-30")
+
+    def test_a_statuses_file_of_another_kind_counts_as_missing_and_is_never_waited_on(self):
+        path = self.state / "columns.json"
+        good = json.dumps({"version": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "ok": True,
+                           "columns": {"AP-30": "in-review"}}).encode()
+        self.state.mkdir(parents=True, exist_ok=True)
+        aim = self.scratch / "good.json"
+        aim.write_bytes(good)
+        self.assertEqual(self.export(aim), ("branches", "in-review"))  # the good file itself is used
+        for shape in (*self.SHAPES, "a link to a good file"):
+            with self.subTest(shape=shape):
+                if shape == "a link to a good file":
+                    path.unlink(missing_ok=True)
+                    path.symlink_to(aim)
+                else:
+                    self.make(path, shape, wrong=b'{"version": 1, "ok": true, "columns": "AP-30"}')
+                began = time.monotonic()
+                self.assertEqual(self.export(path), ("main", "backlog"), shape)
+                self.assertLess(time.monotonic() - began, self.BOUND)
+        self.make(path, "a pipe with no writer")
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        status, answer = self.bounded(lambda: board_page.board_answer("", 1000.0), [path])
+        self.assertEqual((status, statuses_of(answer)), (200, "main"))  # the page's run is not killed at its timeout
+
+    def test_a_board_file_of_another_kind_is_refused_by_name_and_never_waited_on(self):
+        """The export the page runs reads every ticket, epic and request file and the README's counter: in any of them,
+        a file that cannot be read stops the export with a refusal (the page answers 503), validate names it, and
+        neither waits nor prints a traceback or a path."""
+        for rel in ("board/backlog/099-AP-99.md", "board/epics/02-y.md", "board/README.md"):
+            for shape in self.SHAPES:
+                with self.subTest(file=rel, shape=shape):
+                    path = self.root / rel
+                    kept = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                    self.make(path, shape, wrong=b"no frontmatter\n")
+                    done = {}
+                    try:
+                        for command in (["validate"], ["export", "--out", "-"]):
+                            done[command[0]] = subprocess.run(
+                                [sys.executable, str(self.root / "tools" / "board.py"), "--root", str(self.root),
+                                 *command], capture_output=True, text=True, timeout=self.BOUND, stdin=subprocess.DEVNULL)
+                    except subprocess.TimeoutExpired as error:
+                        self.fail(f"{error.cmd[4]} waited on {path.name}")
+                    finally:
+                        self.remove(path)
+                        if kept is not None:
+                            path.write_bytes(kept)
+                    for command, run in done.items():
+                        self.assertEqual(run.returncode, 1, (command, run.stdout[-200:]))
+                        self.assertNotIn("Traceback", run.stderr)
+                        self.assertNotIn(str(self.root), run.stderr + run.stdout)
+                    self.assertIn(path.name, done["validate"].stdout + done["validate"].stderr)
+
+    def test_a_state_file_of_another_kind_neither_stops_nor_hangs_the_fetcher(self):
+        """wait.json, lock, columns.json and the store, each in every shape: the run ends within the bound, writes a file
+        the page can use or one that says ok: false, and nothing is made through a link."""
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        expected = {  # (name, shape) -> the journal line; any other pair reads the branches
+            ("lock", "a pipe with no writer"): "unreadable (lock)", ("lock", "a folder"): "unreadable (lock)",
+            ("lock", "a link to nowhere"): "unreadable (lock)", ("columns.json", "a folder"): "unreadable (write)"}
+        for name in ("wait.json", "lock", "columns.json", "branches.git"):
+            for shape in self.SHAPES:
+                path = self.state / name
+                with self.subTest(file=name, shape=shape):
+                    try:
+                        self.bounded(self.fetch, [])  # a good state first
+                        self.make(path, shape, wrong=b'{"until": "soon"}')
+                        printed = self.bounded(self.fetch, [path])
+                        line = expected.get((name, shape), "read 1 branches")
+                        self.assertEqual(printed, f"board status: {line}\n")
+                        self.assertEqual(list(self.scratch.glob("nowhere-*")), [], "a file was made through a link")
+                        if line == "read 1 branches":
+                            self.assertEqual(self.shown()["AP-30"], "in-review")
+                        elif name == "lock":
+                            self.assertFalse(json.loads((self.state / "columns.json").read_text())["ok"])
+                    finally:  # a failed case leaves no pipe behind for the next one to wait on
+                        for made in self.scratch.glob("nowhere-*"):
+                            made.unlink()
+                        if name != "branches.git" or not is_bare_store(path):
+                            self.remove(path)
+
+    def test_a_state_folder_of_another_kind_is_refused_and_nothing_is_written_through_it(self):
+        aim = self.scratch / "elsewhere"
+        aim.mkdir(mode=0o755)
+        for shape in ("a pipe with no writer", "a link to nowhere", "a link to a folder", "a file"):
+            with self.subTest(shape=shape):
+                self.remove(self.state)
+                if shape == "a link to a folder":
+                    self.state.symlink_to(aim)
+                elif shape == "a file":
+                    self.state.write_text("x\n")
+                else:
+                    self.make(self.state, shape)
+                try:
+                    printed = self.bounded(self.fetch, [self.state])
+                finally:
+                    made = [p.name for p in self.scratch.glob("nowhere-*")]
+                    for name in made:
+                        (self.scratch / name).unlink()
+                self.assertEqual(made, [], "a file was made through a link")
+                self.assertEqual(printed, "board status: unreadable (state)\n")
+                self.assertEqual(os.listdir(aim), [])
+                self.assertEqual(aim.stat().st_mode & 0o777, 0o755)
+        self.remove(self.state)
+
+    def test_a_scanner_of_another_kind_passes_nothing_and_is_never_waited_on(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        checkout = self.scratch / "checkout"
+        path = checkout / "tools" / "check_private.py"
+        for shape in self.SHAPES:
+            with self.subTest(shape=shape):
+                self.make(path, shape, wrong=b"Scan = None\n")
+                with mock.patch.object(self.fetcher, "CHECKOUT", checkout):
+                    printed = self.bounded(self.fetch, [path])
+                self.assertEqual(printed, "board status: unreadable (scan)\n")
+                self.assertFalse(json.loads((self.state / "columns.json").read_text())["ok"])
+                self.assertEqual(statuses_of(self.bounded(lambda: board_page.board_answer("", 1000.0), [])[1]), "main")
+                board_page._kept.update(data=None, at=None, tried=None, stale=False)
+
+
 class BoardStatusAgree(BoardStatusFixture):
     """Check F (AP-61, DoD 6): the export and the page's /board show the same columns from the same file."""
 

@@ -367,3 +367,77 @@ and build record: AP-47 installs and proves them).
 | `python3 -B tools/tests/test_devstate.py` | 67 tests, 1 failure: `test_every_stage_of_the_run_records_is_accepted`, `['close'] != []`. Not AP-61's: AP-25's test against a stage name in the run records, filed as Bug AP-62 on `main` |
 | `python3 tools/board.py validate` | board is valid: 61 tickets |
 | `python3 tools/check_private.py files` | exit 0; it warns that the private list is missing on this server, so names are not checked |
+
+## Retro fixes
+
+Proposal 3 of `runs/AP-61/retro.md`, from the test's note (`10-test.md`: "`board.py export --statuses <named pipe with no
+writer>` blocks").
+
+- **Kind.** A file was opened by its path without asking what the path is. A pipe in its place makes the open, or the
+  read, wait forever; a folder or a link to nowhere raises an error that some callers did not catch; a link is followed,
+  and for a file opened to be written, followed to make a file elsewhere. The `finish` skill's rule ("a file that cannot
+  be read counts as missing, never as a crash or a wait") was not applied to any reader of AP-61.
+- **Why it was possible.** The plan (`04-plan.md`) did not list the files the code reads with their wrong shapes (the
+  retro's proposal 2), so no test fed a folder, a pipe or a link, and the tests of hostile columns files (`10-test.md`
+  case 24) fed only regular files of bad content and one folder.
+- **The fix.** One rule in every reader: open with `O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC`, `fstat` the descriptor and
+  use it only when `S_ISREG`; anything else is missing. The check is on the descriptor that is then read, so nothing can
+  be swapped in between. Reads keep their caps.
+- **Readers checked, one by one** (every file `services/web/live/board.py` and `infra/prod-server/board-status` read,
+  and every file the board tool reads when the page runs it):
+
+| Reader | Before | Now |
+|---|---|---|
+| `tools/board.py` `read_statuses()`: `columns.json` | `open(path, "rb")`: a pipe waits | `read_regular()`; anything else is `(None, None)`, `main`'s columns; a link, even to a good file, too |
+| `tools/board.py` `Document`: every ticket, epic, request and run record; `Board.counter()` and `create`: `board/README.md` | `read_text()`: a pipe waits, a folder is a traceback | `read_text()` over `read_regular()`: refused by file name (`not a readable file`), exit 1; the page answers 503 |
+| `board-status` `waiting()`: `wait.json` | `read_text()`: a pipe waits | `read_regular(…, 4096)`: anything else means not waiting |
+| `board-status` `run()`: `lock` | `open(…, "a")`: a pipe waits, a folder is a traceback, a link to nowhere makes the file it names | `open_lock()`: `O_WRONLY \| O_CREAT \| O_NONBLOCK \| O_NOFOLLOW`, mode 600, `S_ISREG`; else `ok: false` and `unreadable (lock)` |
+| `board-status` `record()`: `columns.json`, written | a folder in its place is a traceback | `unreadable (write)`; the reader finds no usable file and shows `main`'s columns |
+| `board-status` `prepare()`: the store `branches.git` | anything but a store: `unreadable (store)` on every run, for good; a link was followed | a file, pipe or link in its place is removed, and so is a folder with no `HEAD` file or no `objects` folder; made again |
+| `board-status` `scanned()`: `tools/check_private.py` of the show's checkout | loaded by path: a pipe waits | `read_regular(…, 1 MiB)` and compiled from those bytes; anything else passes nothing (`unreadable (scan)`) |
+| `board-status` `run()`: the state folder itself | `mkdir`, `chmod` by path: a file or pipe in its place is a traceback, a link to a folder is followed and its mode changed | `O_DIRECTORY \| O_NOFOLLOW` open, `fchmod` on it; else `unreadable (state)` |
+| `board-status` `origin_url()` and the store's git commands | git, each with its timeout and the run's deadline | unchanged: bounded, and an error is `unreadable` |
+| `services/web/live/board.py` | reads no file itself: it passes the path to the board tool, run with a 10 s timeout | unchanged; with the fix its run of a pipe answers `main` instead of a 503 after 10 s |
+
+  Not changed: `board.py create --body-file`, a file the caller names on the command line (not read by the page or
+  the fetcher).
+- **Tests.** `BoardStatusInputs` in `services/runner/test_show.py`, five tests. Each feeds a pipe with no writer, a
+  folder, a link to nowhere (in a folder that exists, so a create through it would land), undecodable bytes and content
+  of another shape to: the statuses file (also a link to a good file, and the page's own answer on a pipe), a ticket,
+  an epic and the README (validate and export), `wait.json`, `lock`, `columns.json`, the store, the scanner, and the
+  state folder (also a file and a link to a real folder). Every run is bounded at 30 s: the board tool by a subprocess
+  timeout, the fetcher in a thread that is let go (its pipe opened from the other end) and fails the test. Undecodable
+  bytes and another shape already gave the fallback before this fix (the existing `except` clauses); they are kept as
+  members of the kind.
+- **Seen to fail.** Twelve broken versions, added to `runs/AP-61/seen_to_fail.py` under the check `retro 3`, each an
+  exact-once replacement; the script now runs the tests with `python3 -B` and `PYTHONDONTWRITEBYTECODE=1` (it ran them
+  without `-B` before) and can be given a check's name. `python3 -B runs/AP-61/seen_to_fail.py "retro 3"`:
+
+| Broken version | First failure | Restored |
+|---|---|---|
+| the statuses file read as before | `(shape='a pipe with no writer') \| AssertionError: the export waited on its statuses file` | OK |
+| the board tool's reader without its kind check and opened blocking | `(shape='a pipe with no writer') \| AssertionError: the export waited on its statuses file` | OK |
+| the board tool's reader follows a link | `(shape='a link to a good file') \| AssertionError: Tuples differ: ('branches', 'in-review') != ('main', 'backlog')` | OK |
+| a ticket, epic or README read as before | `(file='board/backlog/099-AP-99.md', shape='a pipe with no writer') \| AssertionError: validate waited on 099-AP-99.md` | OK |
+| wait.json read as before | `(file='wait.json', shape='a pipe with no writer') \| AssertionError: waited on a pipe: ['wait.json']` | OK |
+| the lock opened as before | `(file='lock', shape='a pipe with no writer') \| AssertionError: waited on a pipe: ['lock']` | OK |
+| the lock made through a link | `(file='lock', shape='a link to nowhere') \| AssertionError: 'board status: read 1 branches\n' != 'board status: unreadable (lock)\n'` | OK |
+| columns.json that cannot be written crashes the run | `(file='columns.json', shape='a folder') \| AssertionError: 'value' not found in {} : the call raised` | OK |
+| a store of another kind kept | `(file='branches.git', shape='a pipe with no writer') \| AssertionError: 'board status: unreadable (store)\n' != 'board status: read 1 branches\n'` | OK |
+| a folder that is no bare store kept | `(file='branches.git', shape='a folder') \| AssertionError: 'board status: unreadable (store)\n' != 'board status: read 1 branches\n'` | OK |
+| the scanner loaded as before | `(shape='a pipe with no writer') \| AssertionError: waited on a pipe: ['check_private.py']` | OK |
+| the state folder taken through a link | `(shape='a link to a folder') \| AssertionError: 'board status: read 0 branches\n' != 'board status: unreadable (state)\n'` | OK |
+
+  A first run of the script stopped at the lock: the test's case that had been let go left its pipe in place, and the
+  next case's unbounded "good state" run waited on it until the script's 900 s timeout. The test now removes what a case
+  made in a `finally` and bounds that run too; the run above is the one after that change.
+- **Runs after the fix**, one at a time, `PYTHONDONTWRITEBYTECODE=1 python3 -B`:
+
+| Command | Result |
+|---|---|
+| `services/runner/test_show.py` | 230 tests, OK (113 s) |
+| `infra/prod-server/test_deploy.py` | 113 tests, OK (373 s) |
+| `infra/prod-server/test_checks.py` | 58 tests, OK |
+| `tools/board.py --self-test` | 42 tests, OK |
+| `tools/board.py validate` | board is valid: 63 tickets |
+| `tools/check_private.py files` | exit 0; it warns that the private list is missing on this server, so names are not checked |

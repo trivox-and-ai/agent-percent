@@ -7,7 +7,9 @@ success; a refusal prints the reason on stderr, changes nothing and exits with 1
 import argparse
 import datetime
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -42,6 +44,42 @@ class Refused(Exception):
     """The command must not run; the message says why."""
 
 
+def read_regular(path, cap=None):
+    """The bytes of a regular file (at most cap + 1 of them when a cap is given), or None for anything else: missing, a
+    folder, a pipe, a device, a link (to nowhere or not) or unreadable. The check is on the open descriptor, so nothing
+    can be swapped in between, and a pipe is opened without waiting for a writer."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except (OSError, ValueError, TypeError):
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        chunks, size = [], 0
+        while cap is None or size <= cap:
+            chunk = os.read(descriptor, 1 << 16 if cap is None else min(1 << 16, cap + 1 - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+
+
+def read_text(path):
+    """A file of the board or the kitchen as text; anything but a readable regular file of UTF-8 is refused by name."""
+    data = read_regular(path)
+    if data is None:
+        raise Refused(f"{Path(path).name}: not a readable file")
+    try:
+        return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # as text mode read it
+    except UnicodeDecodeError:
+        raise Refused(f"{Path(path).name}: not UTF-8 text") from None
+
+
 def read_statuses(path, now=None):
     """(columns, age) from the fetcher's file: {key: in-progress | in-review} and its age in whole seconds, or (None, None)
     when it cannot be used: missing, too large, unreadable, failed, stale, from the future, or holding any other word or
@@ -49,9 +87,10 @@ def read_statuses(path, now=None):
     if path is None:
         return None, None
     now = time.time() if now is None else now
+    data = read_regular(path, STATUS_CAP)  # a folder, a pipe or a link to nowhere counts as missing, never a wait
+    if data is None:
+        return None, None
     try:
-        with open(path, "rb") as file:
-            data = file.read(STATUS_CAP + 1)
         if len(data) > STATUS_CAP:
             return None, None
         found = json.loads(data.decode("utf-8"))
@@ -101,10 +140,7 @@ class Document:
 
     def __init__(self, path):
         self.path = path
-        try:
-            text = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            raise Refused(f"{path.name}: not UTF-8 text") from None
+        text = read_text(path)
         match = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S)
         if not match:
             raise Refused(f"{path.name}: no frontmatter")
@@ -176,7 +212,7 @@ class Board:
         return max((ticket.rank for ticket in self.tickets(column)), default=0) + 1
 
     def counter(self):
-        match = COUNTER.search((self.dir / "README.md").read_text(encoding="utf-8"))
+        match = COUNTER.search(read_text(self.dir / "README.md"))
         if not match:
             raise Refused("board/README.md: the line with the next free key is missing")
         return int(match[2])
@@ -341,7 +377,7 @@ class Board:
         path = self.dir / "backlog" / f"{self.next_rank('backlog'):03d}-{key}.md"
         path.write_text(f"---\n{head}\n---\n\n{body.strip()}\n", encoding="utf-8")
         readme = self.dir / "README.md"
-        readme.write_text(COUNTER.sub(rf"\g<1>{number + 1}\g<3>", readme.read_text(encoding="utf-8")),
+        readme.write_text(COUNTER.sub(rf"\g<1>{number + 1}\g<3>", read_text(readme)),
                           encoding="utf-8")
         return f"{key} created: {path.relative_to(self.root)}"
 

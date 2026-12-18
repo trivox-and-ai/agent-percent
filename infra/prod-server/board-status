@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,8 @@ API_BYTES = 1_000_000
 CAP = 65536  # bytes of columns.json
 STORE_CAP = 64 * 1024 * 1024  # a store larger than this is made again
 WAIT_MAX = 3600  # after a refusal of the interface (403, 429) it is not asked again for at most this long
+WAIT_CAP = 4096  # bytes of wait.json
+SCAN_CAP = 1024 * 1024  # bytes of tools/check_private.py
 
 
 class Unreadable(Exception):
@@ -59,6 +62,61 @@ def state_folder():
     if base:
         return Path(base)
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "agent-percent-board"
+
+
+def read_regular(path, cap):
+    """The bytes of a regular file, at most cap + 1, or None for anything else: missing, a folder, a pipe, a device, a
+    link (to nowhere or not) or unreadable. Checked on the open descriptor; a pipe is never waited on."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except (OSError, ValueError, TypeError):
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        data = b""
+        while len(data) <= cap:
+            more = os.read(descriptor, cap + 1 - len(data))
+            if not more:
+                break
+            data += more
+        return data
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+
+
+def open_lock(path):
+    """The lock file's descriptor, made if missing, or None when the path is anything but a regular file: a folder, a
+    pipe (opened without waiting for a reader) or a link, which is never followed to make a file elsewhere."""
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        return None
+    try:
+        if stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return descriptor
+    except OSError:
+        pass
+    os.close(descriptor)
+    return None
+
+
+def is_regular(path):
+    """True for a regular file; a link, even to one, is not one."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def is_folder(path):
+    """True for a real folder; a link, even to a folder, is not one."""
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
 
 
 def repository(url):
@@ -112,11 +170,17 @@ class Run:
         return done.stdout
 
     def prepare(self):
-        """The bare store, made with the blob-less filter; made again when it grew too large."""
-        size = sum(p.stat().st_size for p in self.store.rglob("*") if p.is_file()) if self.store.is_dir() else 0
+        """The bare store, made with the blob-less filter; made again when it grew too large. Anything but a real
+        folder in its place (a file, a pipe, a link) counts as missing: it is removed, never followed; so does a folder
+        that is no bare store (no HEAD file or no objects folder)."""
+        if os.path.lexists(self.store) and not is_folder(self.store):
+            self.store.unlink()
+        if is_folder(self.store) and not (is_regular(self.store / "HEAD") and is_folder(self.store / "objects")):
+            shutil.rmtree(self.store)
+        size = sum(p.stat().st_size for p in self.store.rglob("*") if p.is_file()) if is_folder(self.store) else 0
         if size > STORE_CAP:
             shutil.rmtree(self.store)
-        if not self.store.is_dir():
+        if not is_folder(self.store):
             self.git("init", "-q", "--bare", str(self.store), word="store")
             for name, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
                                 ("remote.origin.promisor", "true"), ("remote.origin.partialclonefilter", "blob:none"),
@@ -210,9 +274,12 @@ class Run:
         write_file(self.state / "wait.json", json.dumps({"until": int(until)}))
 
     def waiting(self):
+        data = read_regular(self.state / "wait.json", WAIT_CAP)  # anything but a small regular file: not waiting
+        if data is None or len(data) > WAIT_CAP:
+            return False
         try:
-            until = json.loads((self.state / "wait.json").read_text())["until"]
-        except (OSError, ValueError, KeyError, TypeError):
+            until = json.loads(data.decode("utf-8"))["until"]
+        except (ValueError, KeyError, TypeError):
             return False
         return isinstance(until, int) and self.now < until <= self.now + WAIT_MAX
 
@@ -275,11 +342,15 @@ def write_file(path, text):
 
 def scanned(text):
     """True when the project's scan for private data finds nothing in the text (defence in depth: the words are fixed)."""
+    path = CHECKOUT / "tools" / "check_private.py"
+    source = read_regular(path, SCAN_CAP)  # a folder, a pipe or a link in its place: no scan, so nothing passes
+    if source is None or len(source) > SCAN_CAP:
+        return False
     try:
-        spec = importlib.util.spec_from_file_location("check_private_for_board_status", CHECKOUT / "tools" / "check_private.py")
-        module = importlib.util.module_from_spec(spec)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("check_private_for_board_status", None))
+        module.__file__ = str(path)
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            spec.loader.exec_module(module)
+            exec(compile(source, str(path), "exec"), module.__dict__)  # noqa: S102 - the checkout's own scanner
             scan = module.Scan()
             scan.text("columns.json", text)
         return not scan.problems
@@ -288,20 +359,40 @@ def scanned(text):
 
 
 def record(state, ok, columns, now):
+    """Writes columns.json; "ok", "scan" when the scan refused the columns, or "write" when the file could not be
+    written (its path is a folder, say): the reader then finds no usable file and shows main's columns."""
     text = json.dumps({"version": 1, "at": utc(now), "ok": ok, "columns": columns if ok else {}}, sort_keys=True)
+    word = "ok" if ok else "failed"
     if len(text) > CAP or not scanned(text):
-        text, ok = json.dumps({"version": 1, "at": utc(now), "ok": False, "columns": {}}, sort_keys=True), False
-    write_file(state / "columns.json", text + "\n")
-    return ok
+        text, word = json.dumps({"version": 1, "at": utc(now), "ok": False, "columns": {}}, sort_keys=True), "scan"
+    try:
+        write_file(state / "columns.json", text + "\n")
+    except OSError:
+        return "write"
+    return word
 
 
 def run(state, remote, api, repo, now=None):
     """One run. Returns 0 when the columns were read, 1 when columns.json says `ok: false`."""
     now = time.time() if now is None else now
     state = Path(state)
-    state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    state.chmod(0o700)
-    with open(state / "lock", "a") as lock:
+    try:
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # A file, a pipe or a link in the folder's place: refused on the descriptor, so nothing is written through it.
+        folder = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            os.fchmod(folder, 0o700)
+        finally:
+            os.close(folder)
+    except OSError:
+        print("board status: unreadable (state)")
+        return 1
+    descriptor = open_lock(state / "lock")
+    if descriptor is None:  # a folder, a pipe or a link in the lock's place: no run can hold it, so the page falls back
+        record(state, False, {}, now)
+        print("board status: unreadable (lock)")
+        return 1
+    with os.fdopen(descriptor, "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -321,8 +412,9 @@ def run(state, remote, api, repo, now=None):
             record(state, False, {}, now)
             print("board status: unreadable (error)")
             return 1
-        if not record(state, True, columns, now):
-            print("board status: unreadable (scan)")
+        word = record(state, True, columns, now)
+        if word != "ok":
+            print(f"board status: unreadable ({word})")
             return 1
         print(f"board status: read {count} branches")
         return 0

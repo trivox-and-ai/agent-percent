@@ -2,8 +2,9 @@
 applies each broken version there (every replaced text must occur exactly once), runs the named tests, prints the first
 failure line, restores the file and runs the same tests again to show the pass. The checkout itself is never changed.
 
-    python3 runs/AP-61/seen_to_fail.py [part of a case name]
+    python3 -B runs/AP-61/seen_to_fail.py [part of a case name, or a check such as "retro 3"]
 """
+import os
 import re
 import shutil
 import subprocess
@@ -112,11 +113,60 @@ CASES = [
      (DEPLOY_TESTS, "Install.test_a_test_install_never_names_the_live_board_state_or_a_live_unit")),
     ("cond. 6", "the Lab script as it is at dcadf89 (\"in work\")", [(INDEX, None, AT_PLAN)],
      (SHOW, "LabPage.test_a_row_names_its_column_from_the_overlaid_answer")),
+    # Retro proposal 3: every file the board tool and the fetcher read, in every kind; a run that waits is killed at the
+    # test's bound (30 s) and fails.
+    ("retro 3", "the statuses file read as before (a blocking open of any kind of file)",
+     [(BOARD, "    data = read_regular(path, STATUS_CAP)  # a folder, a pipe or a link to nowhere counts as missing, never a wait\n",
+       "    data = Path(path).read_bytes()[:STATUS_CAP + 1]\n")],
+     (SHOW, "BoardStatusInputs.test_a_statuses_file_of_another_kind_counts_as_missing_and_is_never_waited_on")),
+    ("retro 3", "the board tool's reader without its kind check and opened blocking",
+     [(BOARD, "os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)", "os.open(path, os.O_RDONLY | os.O_CLOEXEC)"),
+      (BOARD, "        if not stat.S_ISREG(os.fstat(descriptor).st_mode):\n            return None\n        chunks", "        chunks")],
+     (SHOW, "BoardStatusInputs.test_a_statuses_file_of_another_kind_counts_as_missing_and_is_never_waited_on "
+            "BoardStatusInputs.test_a_board_file_of_another_kind_is_refused_by_name_and_never_waited_on")),
+    ("retro 3", "the board tool's reader follows a link",
+     [(BOARD, "os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)", "os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)")],
+     (SHOW, "BoardStatusInputs.test_a_statuses_file_of_another_kind_counts_as_missing_and_is_never_waited_on")),
+    ("retro 3", "a ticket, epic or README read as before (read_text of any kind of file)",
+     [(BOARD, "    data = read_regular(path)\n    if data is None:\n        raise Refused(f\"{Path(path).name}: not a readable file\")\n",
+       "    data = Path(path).read_bytes()\n")],
+     (SHOW, "BoardStatusInputs.test_a_board_file_of_another_kind_is_refused_by_name_and_never_waited_on")),
+    ("retro 3", "wait.json read as before",
+     [(FETCHER, 'read_regular(self.state / "wait.json", WAIT_CAP)', '(self.state / "wait.json").read_bytes()')],
+     (SHOW, "BoardStatusInputs.test_a_state_file_of_another_kind_neither_stops_nor_hangs_the_fetcher")),
+    ("retro 3", "the lock opened as before (blocking, any kind, through a link)",
+     [(FETCHER, '    descriptor = open_lock(state / "lock")\n',
+       '    descriptor = os.open(state / "lock", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)\n')],
+     (SHOW, "BoardStatusInputs.test_a_state_file_of_another_kind_neither_stops_nor_hangs_the_fetcher")),
+    ("retro 3", "the lock made through a link",
+     [(FETCHER, "os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC", "os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | os.O_CLOEXEC")],
+     (SHOW, "BoardStatusInputs.test_a_state_file_of_another_kind_neither_stops_nor_hangs_the_fetcher")),
+    ("retro 3", "columns.json that cannot be written crashes the run",
+     [(FETCHER, '    try:\n        write_file(state / "columns.json", text + "\\n")\n    except OSError:\n        return "write"\n',
+       '    write_file(state / "columns.json", text + "\\n")\n')],
+     (SHOW, "BoardStatusInputs.test_a_state_file_of_another_kind_neither_stops_nor_hangs_the_fetcher")),
+    ("retro 3", "a store of another kind kept",
+     [(FETCHER, "        if os.path.lexists(self.store) and not is_folder(self.store):\n            self.store.unlink()\n", "")],
+     (SHOW, "BoardStatusInputs.test_a_state_file_of_another_kind_neither_stops_nor_hangs_the_fetcher")),
+    ("retro 3", "a folder that is no bare store kept",
+     [(FETCHER, '        if is_folder(self.store) and not (is_regular(self.store / "HEAD") and is_folder(self.store / "objects")):\n'
+                "            shutil.rmtree(self.store)\n", "")],
+     (SHOW, "BoardStatusInputs.test_a_state_file_of_another_kind_neither_stops_nor_hangs_the_fetcher")),
+    ("retro 3", "the scanner loaded as before",
+     [(FETCHER, "    source = read_regular(path, SCAN_CAP)  # a folder, a pipe or a link in its place: no scan, so nothing passes\n",
+       "    source = path.read_bytes()\n")],
+     (SHOW, "BoardStatusInputs.test_a_scanner_of_another_kind_passes_nothing_and_is_never_waited_on")),
+    ("retro 3", "the state folder taken through a link",
+     [(FETCHER, "        folder = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)\n"
+                "        try:\n            os.fchmod(folder, 0o700)\n        finally:\n            os.close(folder)\n",
+       "        state.chmod(0o700)\n")],
+     (SHOW, "BoardStatusInputs.test_a_state_folder_of_another_kind_is_refused_and_nothing_is_written_through_it")),
 ]
 
 
 def run(where, test_file, names):
-    done = subprocess.run([sys.executable, test_file, *names.split()], cwd=where, capture_output=True, text=True,
+    done = subprocess.run([sys.executable, "-B", test_file, *names.split()], cwd=where, capture_output=True, text=True,
+                          env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
                           timeout=900)
     out = done.stderr + done.stdout
     lines = out.splitlines()
@@ -124,7 +174,8 @@ def run(where, test_file, names):
     why = ""
     if first is not None:
         why = next((line.strip() for line in lines[first + 1:] if re.match(r"\s*\w*(Error|Exception)\b", line)), "")
-        why = lines[first].strip() + " | " + why
+        case = re.sub(r" \(__main__\.[^)]*\)", "", lines[first].strip())  # the case once, not twice
+        why = case + " | " + why
     last = [line for line in lines if line.strip()][-1] if lines else ""
     return why, last
 
@@ -135,7 +186,7 @@ def main():
         where = Path(folder) / "copy"
         shutil.copytree(ROOT, where, ignore=shutil.ignore_patterns(".git", "__pycache__", "dist"))
         for check, name, edits, (test_file, names) in CASES:
-            if wanted not in name:
+            if wanted not in name and wanted != check:
                 continue
             kept = {}
             for rel, old, new in edits:
@@ -155,7 +206,7 @@ def main():
                 for rel, text in kept.items():
                     (where / rel).write_text(text)
             restored = run(where, test_file, names)[1]
-            print(f"- {check}: {name}\n    broken: {broken[:220] or 'NOT SEEN TO FAIL: ' + last}\n    restored: {restored}",
+            print(f"- {check}: {name}\n    broken: {broken[:400] or 'NOT SEEN TO FAIL: ' + last}\n    restored: {restored}",
                   flush=True)
 
 
