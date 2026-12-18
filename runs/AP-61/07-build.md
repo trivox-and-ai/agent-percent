@@ -329,3 +329,41 @@ the service and infra READMEs.
 - The command hook refuses a shell command that names a git settings variable, even in an inline Python script that only
   builds a test environment. Edits that would trip it went through script files in the scratch folder. This cost a few
   turns, and nothing was loosened.
+
+## Fix after merging main
+
+After `origin/main` (with AP-25, PR #53) was merged in (1d44f83), `python3 -B infra/prod-server/test_deploy.py` failed
+`Install.test_every_unit_file_of_the_folders_is_installed_and_every_timer_enabled`: `infra/prod-server/` now holds
+AP-25's `agent-percent-devstate.service` and `.timer`, which `UNIT_FILES` leaves out on purpose (AP-25's plan decision
+and build record: AP-47 installs and proves them).
+
+- **Kind.** A guard of the form "every file of a folder is in list X" that had no way to say "this file is kept out of
+  X on purpose, until ticket Y". Any ticket that lands a unit ahead of its install broke it, and the only fix the test
+  allowed (adding the file to `UNIT_FILES`) would have installed units another ticket owns.
+- **Why it was possible.** The test was written on a `main` where every unit file beside the others was installed, so
+  "found" and "installed" were the same set; nothing recorded a deliberate exception.
+- **The fix.** `deploy` gains `NOT_YET_INSTALLED`, a path-to-ticket map beside `UNIT_FILES` that names AP-47 for both
+  devstate units, with the reason. The test now requires `UNIT_FILES` to be exactly the unit files of the folders minus
+  that map, and a new test (`test_a_unit_left_out_of_the_install_names_an_open_ticket_that_installs_it`) requires every
+  listed file to exist, not to be in `UNIT_FILES`, and its ticket to be open (not in `done` or `cancelled`). AP-47
+  moves the two files into `UNIT_FILES` and empties the map; a list left behind after its ticket closes fails.
+  Nothing is installed: the deploy's install still reads only `UNIT_FILES`. `infra/prod-server/README.md`'s install
+  paragraph says so.
+- **Seen to fail.** With a copy `infra/prod-server/agent-percent-forgotten.timer` added and listed nowhere:
+  `FAIL: test_every_unit_file_of_the_folders_is_installed_and_every_timer_enabled` ...
+  `+  'infra/prod-server/agent-percent-forgotten.timer'`. With the timer's ticket changed to AP-25 (done):
+  `AssertionError: 0 != 1 : infra/prod-server/agent-percent-devstate.timer: AP-25 is not an open ticket`. Both
+  breakages were removed and the two tests pass.
+- **Other members tried.** The other folder-enumerating checks AP-61 added (the installed units' texts in the test
+  world's own folder, AP-54's records, the board files in a scratch copy) read folders the test creates or fixed
+  records, not a folder another ticket adds to. `TIMERS` is derived from `UNIT_FILES`, so a not-yet-installed timer is
+  never enabled.
+
+| Command (each alone) | Result |
+|---|---|
+| `python3 -B infra/prod-server/test_deploy.py` | 113 tests, OK |
+| `python3 -B services/runner/test_show.py` | 225 tests, OK |
+| `python3 -B infra/prod-server/test_checks.py` | 58 tests, OK |
+| `python3 -B tools/tests/test_devstate.py` | 67 tests, 1 failure: `test_every_stage_of_the_run_records_is_accepted`, `['close'] != []`. Not AP-61's: AP-25's test against a stage name in the run records, filed as Bug AP-62 on `main` |
+| `python3 tools/board.py validate` | board is valid: 61 tickets |
+| `python3 tools/check_private.py files` | exit 0; it warns that the private list is missing on this server, so names are not checked |

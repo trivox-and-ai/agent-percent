@@ -159,7 +159,9 @@ Starting values; a change names its reason in a run record. Inputs the deploy di
 installs the units of the deploy, the page and its port's socket, the stand-in, the monitor and the board status (AP-61)
 from the checkout into `~/.config/systemd/user` (the checkout's path and the show's port filled in), reloads the
 manager when one changed and enables the timers of the deploy, the monitor and the board status; a second run changes
-nothing. Run it again after any change to `~/show.env`. These are
+nothing. The development state's units (`agent-percent-devstate.*`, AP-25) sit beside them but are not installed:
+`NOT_YET_INSTALLED` in `deploy` names AP-47 as the ticket that installs them, and a test requires every other unit file
+here to be installed. Run it again after any change to `~/show.env`. These are
 the steps of AP-23's setup script to take over. On this server, in this order:
 
     ~/show/agent-percent/infra/prod-server/show-checkout          # the show's checkout at AP-24's merge; the show restarts and starts its page itself, since no page unit is installed yet

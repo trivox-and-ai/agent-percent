@@ -88,6 +88,14 @@ UNIT_FILES = {  # the units a deploy installs, from the commit it deploys
     "board-status.timer": "infra/prod-server/agent-percent-board-status.timer",
 }
 TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer")
+# Unit files that sit beside the installed ones but that no deploy installs yet, each with the ticket that installs it.
+# That ticket moves its files into UNIT_FILES; a test requires every other unit file of the folders in UNIT_FILES and
+# every ticket named here to be still open (AP-61).
+NOT_YET_INSTALLED = {
+    # AP-25 built the development-state exporter; installing and proving it on the server is AP-47's (AP-25's plan).
+    "infra/prod-server/agent-percent-devstate.service": "AP-47",
+    "infra/prod-server/agent-percent-devstate.timer": "AP-47",
+}
 # What a changed path restarts; a path that is not listed restarts the show (more, never less).
 NOTHING = ("docs/", "board/", "runs/", "tools/", ".claude/", ".github/", "admin/", "infra/monitor/", "infra/prod-server/",
            "infra/README.md", "README.md", "STATUS.md", "CHANGELOG.md", "CLAUDE.md")

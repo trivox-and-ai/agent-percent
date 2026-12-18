@@ -977,8 +977,17 @@ class Install(unittest.TestCase):
         module = world.load()
         found = sorted(str(path.relative_to(REPO)) for folder in ("infra/prod-server", "infra/monitor")
                        for path in (REPO / folder).iterdir() if path.suffix in (".service", ".timer", ".socket"))
-        self.assertEqual(sorted(module.UNIT_FILES.values()), found)
+        self.assertEqual(sorted(module.UNIT_FILES.values()), [p for p in found if p not in module.NOT_YET_INSTALLED])
         self.assertEqual(sorted(module.TIMERS), sorted(role for role in module.UNIT_FILES if role.endswith(".timer")))
+
+    def test_a_unit_left_out_of_the_install_names_an_open_ticket_that_installs_it(self):
+        """AP-61: a unit kept out of UNIT_FILES on purpose exists, is not installed too, and its ticket is still open."""
+        module = World(self, page=False).load()
+        for path, key in module.NOT_YET_INSTALLED.items():
+            self.assertTrue((REPO / path).is_file(), path)
+            self.assertNotIn(path, module.UNIT_FILES.values())
+            tickets = [t for t in (REPO / "board").glob(f"*/*-{key}.md") if t.parent.name not in ("done", "cancelled")]
+            self.assertEqual(len(tickets), 1, f"{path}: {key} is not an open ticket")
 
     def test_the_deploys_unit_reads_only_its_own_settings(self):
         text = (HERE / "agent-percent-deploy.service").read_text()
