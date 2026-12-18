@@ -150,6 +150,9 @@ def deploy_lock():
 def restart(arguments):
     """daemon-reload and restart the page while holding the deploy's lock; never creates or removes the lock or the
     marker of a running update."""
+    if (arguments.lock or arguments.marker) and "AGENT_PERCENT_SYSTEMCTL" not in os.environ:
+        print("refused: a made-up lock needs a stub systemctl")
+        return 2
     marker = Path(arguments.marker or home() / "show" / "agent-percent" / "services" / "runner" / "results" / "updating")
     lock = Path(arguments.lock) if arguments.lock else deploy_lock()
     if os.path.lexists(marker):
@@ -448,8 +451,12 @@ def parser():
 
 def main(argv):
     arguments = parser().parse_args(argv)
-    return {"dropin": dropin, "undrop": undrop, "restart": restart, "page": page, "check": check,
-            "elsewhere": elsewhere, "scan": scan}[arguments.do](arguments)
+    try:
+        return {"dropin": dropin, "undrop": undrop, "restart": restart, "page": page, "check": check,
+                "elsewhere": elsewhere, "scan": scan}[arguments.do](arguments)
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"failed: {type(error).__name__}")  # the class only: a message holds paths
+        return 2
 
 
 if __name__ == "__main__":

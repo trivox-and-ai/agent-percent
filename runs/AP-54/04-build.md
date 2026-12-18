@@ -163,3 +163,15 @@ terminal was kept clean: every output read was a word, a count or a verdict; not
 went only through the file tools; shell commands got the folder only through `$SCRATCH/cv-where`, which was deleted
 after the last scan. No screenshot of the real CV was taken. The branch merged `origin/main` without a conflict and the
 board validated (60 tickets).
+
+## Retro fixes (retro proposals 3 and 4)
+
+- `restart` now refuses with exit 2 ("refused: a made-up lock needs a stub systemctl") when `--lock` or `--marker` is
+  given and `AGENT_PERCENT_SYSTEMCTL` is unset. `main()` catches `OSError` and `CalledProcessError` and prints
+  `failed: <class name>` only, exit 2.
+- Seen to fail against the old `cv_live.py` (30 tests, 1 failure, 2 errors): `test_refused_without_a_stub_systemctl`
+  (`AssertionError: reached systemctl`, the call was mocked, nothing reached the real program);
+  `test_a_missing_excluded_file_is_a_word_not_a_traceback` (`FileNotFoundError`, uncaught);
+  `test_a_folder_that_is_not_a_repository_is_a_word_not_a_traceback` (`CalledProcessError`, uncaught).
+- Pass with the fix: `test_cv_live.py` and `test_readme_commands.py`, 38 tests, OK. `board.py validate`: 60 tickets,
+  valid. `check_private.py files`: private list still missing, no hit.

@@ -258,6 +258,14 @@ class RowK_Restart(Base):
         self.assertEqual(self.called(), [])
         self.assertTrue(self.marker.exists() and self.lock.exists())  # neither removed
 
+    def test_refused_without_a_stub_systemctl(self):
+        del os.environ["AGENT_PERCENT_SYSTEMCTL"]
+        self.lock.write_text("")
+        with mock.patch.object(cv_live, "systemctl", side_effect=AssertionError("reached systemctl")) as reached:
+            code, said = self.restart()
+        self.assertEqual((code, said), (2, "refused: a made-up lock needs a stub systemctl\n"))
+        reached.assert_not_called()
+
 
 class RowL_Scan(Base):
     """The leak scan in a made-up repository with a base commit and a branch on it."""
@@ -283,6 +291,20 @@ class RowL_Scan(Base):
 
     def scan(self, *more):
         return self.run_tool("scan", "--where", self.where, "--repo", self.repo, "--base", "base", *more)
+
+    def test_a_missing_excluded_file_is_a_word_not_a_traceback(self):
+        missing = self.tmp / "no-such-excluded"
+        code, said = self.scan("--excluded", missing)
+        self.assertEqual((code, said), (2, "failed: FileNotFoundError\n"))
+        self.assertNotIn(str(missing), said)
+
+    def test_a_folder_that_is_not_a_repository_is_a_word_not_a_traceback(self):
+        elsewhere = self.tmp / "not-a-repo"
+        elsewhere.mkdir()
+        code, said = self.run_tool("scan", "--where", self.where, "--repo", elsewhere, "--base", "base")
+        self.assertEqual(code, 2)
+        self.assertEqual(said.splitlines()[-1], "failed: CalledProcessError")
+        self.assertNotIn(str(elsewhere), said)
 
     def test_clean(self):
         code, said = self.scan()
