@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-17
+last_updated: 2026-12-18
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -57,11 +57,13 @@ at its start; the admin session reopens the ticket whose merge failed. Later the
 | `architect` | options with pros and cons, ADR drafts | picks its own option |
 | `designer` | what the viewer sees: site, overlay, video look | approves its own design |
 | `tester` | intent before the build, cases after it | writes cases before the code exists |
+| `planner` | writes a ticket's plan when the developer hands that stage to an agent of its own | builds or approves its own plan |
 | `developer` | plans and builds | reviews its own diff |
 | `reviewer` | missing and extra, against the DoD and the plan | fixes what it finds |
 | `decider` | decides on another agent's proposal and records why | proposes |
 | `supervisor` | the retro; improves the process | judges anything but the process |
 | `foreman` | takes the ticket the `pm` names before each pick, starts `/run`, deploys | decides inside a stage |
+| `coordinator` | the session that runs the `finish` skill: starts the checking agents, closes the ticket (13) and merges it | writes a verdict, a test result, a compliance result or the retro |
 
 ## The decider
 

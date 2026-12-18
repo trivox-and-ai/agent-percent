@@ -28,6 +28,10 @@ import check_private  # noqa: E402
 import devstate  # noqa: E402
 
 WORKFLOW = REPO / "docs" / "workflow.md"
+TEMPLATE = REPO / "docs" / "templates" / "run-record.md"
+# Files under runs/ that open with frontmatter but are evidence, not a run record (AP-62, condition 3).
+NOT_RECORDS = {"runs/AP-18/reference-episode.md"}
+WORD = re.compile(r"[a-z][a-z0-9-]{0,30}")
 UNITS = REPO / "infra" / "prod-server"
 
 
@@ -36,6 +40,34 @@ def load(name, path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def frontmatter(path):
+    """The lines of a file's frontmatter, between its first two `---` lines; None when it has none."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        return None
+    return lines[1:lines.index("---", 1)]
+
+
+def records():
+    """{repository-relative path: {"stage": value or None, "role": value or None}} for every record under runs/."""
+    found = {}
+    for path in sorted((REPO / "runs").glob("*/*.md")):
+        lines = frontmatter(path)
+        if lines is None:
+            continue
+        values = {}
+        for key in ("stage", "role"):
+            line = next((line for line in lines if re.match(rf"{key}:", line)), None)
+            values[key] = line.split(":", 1)[1].strip() if line is not None else None
+        found[path.relative_to(REPO).as_posix()] = values
+    return found
+
+
+def shown(values):
+    """Values as a failing test may print them: a plain word, or a fixed stand-in (a record is public input)."""
+    return sorted(value if WORD.fullmatch(value) else "(not a plain word)" for value in values)
 
 
 def leak_message(kind, place, value):
@@ -338,13 +370,31 @@ class Item2RecordsAndScan(unittest.TestCase):
         guard.ask.assert_not_called()
 
     def test_every_stage_of_the_run_records_is_accepted(self):
-        stages = set()
-        for path in (REPO / "runs").glob("*/*.md"):
-            found = re.search(r"^stage:[ \t]*(\S+)", path.read_text(encoding="utf-8", errors="replace"), re.M)
-            if found:
-                stages.add(found[1])
+        stages = {values["stage"] for values in records().values() if values["stage"]}
         self.assertTrue(stages)
-        self.assertEqual(sorted(stages - set(devstate.STAGES)), [])
+        self.assertEqual(shown(stages - set(devstate.STAGES)), [])
+
+    def test_every_role_of_the_run_records_is_accepted(self):
+        roles = {values["role"] for values in records().values() if values["role"]}
+        self.assertTrue(roles)
+        self.assertEqual(shown(roles - set(devstate.ROLES)), [])
+
+    def test_every_record_names_its_stage_and_role(self):
+        found = records()
+        self.assertTrue(set(found) >= NOT_RECORDS, "a file of the named list is gone: take it off the list")
+        lacking = sorted(path for path, values in found.items()
+                         if path not in NOT_RECORDS and not (values["stage"] and values["role"]))
+        self.assertEqual(lacking, [])
+
+    def test_every_stage_and_role_pair_of_the_records_is_marked_by_begin(self):
+        marks = Path(tempfile.mkdtemp())  # the test's own state folder, never the real one
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(marks)])
+        pairs = {(values["stage"], values["role"]) for values in records().values() if values["stage"]}
+        self.assertTrue(pairs)
+        refused = [f"{shown([stage])[0]} by {shown([role or '-'])[0]}" for stage, role in sorted(pairs, key=str)
+                   if not devstate.begin("AP-900", stage, role or "", folder=marks, now=time.time())]
+        self.assertEqual(refused, [])
+        self.assertTrue((marks / "AP-900.close.json").is_file())
 
 
 class Item4Agents(unittest.TestCase):
@@ -411,6 +461,41 @@ class Item4Agents(unittest.TestCase):
             self.assertIn(expected, [step for step, _ in steps], stage)
             for step, _ in steps:
                 self.assertIn(step, (*devstate.STAGES, "park", "done"), stage)
+
+    def test_the_template_the_workflow_and_devstate_name_the_same_stages(self):
+        line = next(line for line in TEMPLATE.read_text().splitlines() if line.startswith("stage:"))
+        template = {word.strip() for word in line.split("#", 1)[1].split("|")}
+        mapped = {stage for stage in devstate.WORKFLOW.values() if stage} | set(devstate.DECIDED)
+        self.assertEqual(shown(template ^ mapped), [])
+        self.assertEqual(shown(template ^ set(devstate.STAGES)), [])
+
+    def test_a_verdict_the_page_shows_is_a_result_value_of_the_template(self):
+        line = next(line for line in TEMPLATE.read_text().splitlines() if line.startswith("result:"))
+        listed = {}  # stage group -> the result values the template lists for it
+        for part in line.split("#", 1)[1].split(";"):
+            group, values = part.split(":")
+            listed[group.strip()] = {value.strip() for value in values.split("|")}
+        groups = {"compliance": "compliance", "compliance-plan": "compliance", "review": "review", "test": "test",
+                  "plan-decision": "decider", "decision": "decider"}
+        # "parked" of the decider has no value in the template; it is a finding for the pm (runs/AP-62/07-build.md).
+        outside = {("plan-decision", "parked")}
+        for stage, group in groups.items():
+            for _, verdict in devstate.STEPS[stage][1]:
+                if (stage, verdict) not in outside:
+                    self.assertIn(verdict.replace(" ", "-"), listed[group], (stage, verdict))
+
+    def test_the_roles_table_of_the_workflow_names_every_role(self):
+        text = WORKFLOW.read_text()
+        table = text.split("\n## Roles\n", 1)[1].split("\n## ", 1)[0]
+        named = set(re.findall(r"^\| `([a-z-]+)` \|", table, re.M))
+        self.assertEqual(shown(named ^ set(devstate.ROLES)), [])
+
+    def test_after_the_test_come_the_retro_the_close_and_the_deploy(self):
+        chain, stage = ["test"], "test"
+        while stage in devstate.STEPS and len(chain) < 20:
+            stage = devstate.STEPS[stage][2]
+            chain.append(stage)
+        self.assertEqual(chain, ["test", "retro", "close", "deploy", "done"])
 
     def test_at_most_50_agent_files_and_the_rest_counted(self):
         world = self.world
