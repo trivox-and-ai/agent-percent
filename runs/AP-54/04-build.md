@@ -225,3 +225,7 @@ with `#` for digits and filled at run time (`dial`): written out, they were caug
 forms) and by the scan itself (17 shapes on the branch at the first fix commit, all in the test file), the same kind
 again, in the test's own fixtures. The short hashes of that test are split the same way. No subcommand ran against the live page or
 the real systemctl; the heavy slot was not held.
+
+**Scan of the branch, repository only** (`cv_live.py scan --repo . --base main`, no folder, no process, no page, so no
+needles; the gate's full form with `--pid`, `--page` and `--text` is the tester's): `commits read: 16`, `images added or
+changed on the branch: 0`, `phone or email shapes on the branch and in the texts: 0`, `hits: 0`.
