@@ -2402,10 +2402,10 @@ class BoardStatusPrivate(BoardStatusFixture):
     def test_an_origin_with_a_login_in_it_is_refused_and_never_printed(self):
         self.assertIsNotNone(self.fetcher)
         login = "ap61user:" + self.VALUES["a token-shaped string"]
-        for url in (f"https://{login}" + "@github.com/o/r", "http://github.com/o/r", "git" + "@github.com:o/r.git",
+        for number, url in enumerate((f"https://{login}" + "@github.com/o/r", "http://github.com/o/r", "git" + "@github.com:o/r.git",
                     "https://github.com/o/r/x", "https://github.com.evil.example/o/r", "https://github.com/o/..",
-                    "file:///o/r", ""):
-            with self.subTest(url=url[:12]):
+                    "file:///o/r", "")):
+            with self.subTest(case=number):  # the number, never the address
                 self.assertIsNone(self.fetcher.repository(url))
         self.assertEqual(self.fetcher.repository("https://github.com/o/r.git"),
                          ("https://github.com/o/r", "https://api.github.com/repos/o/r", "o/r"))
