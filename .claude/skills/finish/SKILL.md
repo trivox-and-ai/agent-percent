@@ -69,7 +69,11 @@ included, reaches `main` through its own pull request first; never merge such a 
        git -C <dir> switch -q --detach <hash> && git -C <dir> remote remove origin
 
    Give `compliance`, `reviewer` and `tester` the key, their clone, the commit and a record path inside the clone, and
-   tell `compliance` that this is the look at the change. The base of the change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count,
+   tell `compliance` that this is the look at the change. Mark each of the four agents of this skill on the page
+   (AP-25): before it starts, `python3 tools/devstate.py begin <KEY> <stage> <role>` (stages `compliance`, `review`,
+   `test` and `retro`; roles `compliance`, `reviewer`, `tester` and `supervisor`), and once its record is in,
+   `python3 tools/devstate.py end <KEY> <stage>`. A refused or failing `begin` or `end` is noted in the record and the
+   stage goes on. The base of the change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count,
    whatever the agent reported.
 
    They agree when compliance says `clear`, the review `merge` and the test `pass`. Otherwise:

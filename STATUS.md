@@ -29,7 +29,7 @@ and clean-up only of what is provably this project's); AP-55 (an obvious bug: si
 99999, so none can be better; blocked by AP-57, whose build found that the project alone cannot free the margin, see the
 disk item below); AP-58 (an obvious bug: the deploy's results check cannot see a change to the 10.7 MB `story.jsonl`,
 light, built after AP-57's merge because both change the deploy), with AP-61 before it (an obvious bug the maintainer asked about on 2026-12-17: a board move is committed on the ticket's branch, so the live board and its export, which read `main`, never show a ticket in progress or in review; light unless its plan needs a browser, `admin/sessions/2026-12-17-board-status-lag.md`); then the heavy slot's next build, the development
-system's state that the Lab reads (AP-25), the Lab's backlog as a table with ticket types in colour and the ticket in work
+system's state that the Lab reads (AP-25, done 2026-12-18; live once the deploy takes the merge), the Lab's backlog as a table with ticket types in colour and the ticket in work
 marked with its stage and agent (AP-60, the maintainer's feedback of 2026-12-17, `admin/sessions/2026-12-17-lab-backlog-view.md`;
 it reads the agent from AP-25's file and follows it in the heavy slot), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
 the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
@@ -91,6 +91,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       write of `alarms-public.json`, a Bug ranked first (AP-48, done); the first live deploy, which installs the monitor on
       the show's checkout and proves it and the deploy on the live show, right after AP-24 (AP-46); and the
       development state reaching the page from the installed exporter and monitor, after AP-24 and AP-25 (AP-47).
+      AP-25's build (2026-12-17) proves the exporter, the route and the Lab's block beside the show, with a loop for the
+      timer and a stand-in session; the installed timer, a real alarm, a real session and the CPU share over an hour
+      remain AP-47's.
 
 ## Key facts
 
