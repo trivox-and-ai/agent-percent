@@ -32,7 +32,7 @@ Read the ticket and the diff (`base...HEAD`). Since the last tested commit the c
 | 5 | `cv_live.py page` (live, DoD 2) | `ready`, counts as the build | `ready True 9 14`, exit 0 |
 | 6 | `cv_live.py check` (live, DoD 2) | good, `picture: same` | `cv.json: good (9 sections, 14 entries)`, `email.txt: good`, `picture: same (200)`, exit 0 |
 | 7 | `cv_live.py elsewhere` (live, condition 2) | 0 0 0 | `show.env: 0; this shell: 0; show process: 0 (no show process read)` |
-| 8 | Phone forms I wrote (plain, dashed, dotted, bracketed, spaced, `+` forms, `0049`, Russian 8 and +7, `tel:`, `tel:+`, `mobile`, `t.me/+`, "my number is", "id", "version" followed by ten digits, "555 1234567") | each counts 1 | all 1 |
+| 8 | Phone forms I wrote (plain, dashed, dotted, bracketed, spaced, `+` forms, `####`, Russian 8 and +7, `tel:`, `tel:+`, `mobile`, `t.me/+`, "my number is", "id", "version" followed by ten digits, "### #######") | each counts 1 | all 1 |
 | 9 | Ordinary record text: a 40-character hash, `183143 (34 %)`, a hash alone | each counts 0 | all 0 |
 | 10 | Odd forms that could hide a phone: digits glued to letters (`tel5551234567`), after a labelled word (`run`, `pid`, `port`, `total`, `tokens` plus digits), before a unit (`ms`, `bytes`, `sec`, `tokens`, `%`), after a named URL segment (`wa.me/5551234567`, `.../runs/<n>`) | blind spot or counted | 0 for all of these. A real phone could pass in these forms. Note A below |
 | 11 | A real phone beside an ordinary hash in one line | 1 | 1 (the unit test covers it too) |
