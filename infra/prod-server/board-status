@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""The columns of pushed ticket branches, for the live page's board (AP-61).
+
+Run every five minutes by agent-percent-board-status.timer, as the project's user, never in a terminal. It reads the
+public repository over https with no login: the names of the `agent/AP-n-*` branches and the file names under board/ on
+each (a blob-less fetch into a bare store of its own: commits and trees, never a file's content), and the state of the
+pull requests from GitHub's public REST interface. It writes one small file, columns.json, in its state folder:
+{"version": 1, "at": "<UTC>", "ok": true | false, "columns": {"AP-n": "in-progress" | "in-review"}}. The board tool lays
+those columns over main's board (`board.py export --statuses`); titles and every other text stay main's.
+
+The rule for a column and its numbers are in docs/decisions/2026-12-18-board-columns-from-pushed-branches.md. What it
+prints is fixed words only. Any failure writes `ok: false` at once, so the page shows main's columns and says that
+statuses may lag. Standard library and git only.
+"""
+import contextlib
+import datetime
+import fcntl
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CHECKOUT = Path(__file__).resolve().parents[2]  # the show's checkout of main; its origin names the repository
+ORIGIN = re.compile(r"https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
+BRANCH = re.compile(r"agent/(AP-[0-9]{1,6})-[a-z0-9-]{1,60}")
+NAME = re.compile(r"board/(backlog|todo|in-progress|in-review|done|cancelled)/[0-9]{3}-(AP-[0-9]{1,6})\.md")
+SHOWN = {"in-progress": "in-progress", "in-review": "in-review", "done": "in-review"}  # done on the page means merged
+ORDER = ("in-progress", "in-review")
+USER_AGENT = "agent-percent-board-status"
+QUERIES = {"open": "state=open&per_page=100", "closed": "state=closed&sort=updated&direction=desc&per_page=100"}
+PAGE = 100  # a full page of closed pull requests may not hold a branch's own
+GRACE = 90 * 60  # a merged pull request's branch still counts this long: the deploy's worst lag (L1) and a margin
+UNASKED = 7 * 24 * 3600  # a branch with no pull request counts this long after its head commit
+FUTURE = 5 * 60  # a head commit from further ahead than this counts as nothing
+HEAD_CALLS = 1  # extra calls for one branch each run: at most 3 calls a run, 36 an hour
+DEADLINE = 120  # seconds for one run; then it is unreadable
+LS_REMOTE_SECONDS, FETCH_SECONDS, GIT_SECONDS, API_SECONDS = 30, 60, 20, 10
+API_BYTES = 1_000_000
+CAP = 65536  # bytes of columns.json
+STORE_CAP = 64 * 1024 * 1024  # a store larger than this is made again
+WAIT_MAX = 3600  # after a refusal of the interface (403, 429) it is not asked again for at most this long
+
+
+class Unreadable(Exception):
+    """A part could not be read; the word says which, and nothing else is said."""
+
+
+def state_folder():
+    base = os.environ.get("AGENT_PERCENT_BOARD_STATE")
+    if base:
+        return Path(base)
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "agent-percent-board"
+
+
+def repository(url):
+    """(remote, interface, owner/name) rebuilt from the parsed origin; None for anything but a plain public https
+    address of GitHub. The address as written is never passed on."""
+    found = ORIGIN.fullmatch(url or "")
+    if not found or found[2] in (".", ".."):
+        return None
+    owner, name = found[1], found[2]
+    return f"https://github.com/{owner}/{name}", f"https://api.github.com/repos/{owner}/{name}", f"{owner}/{name}"
+
+
+def utc(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def seconds_of(text):
+    try:
+        return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+class Run:
+    def __init__(self, state, remote, api, repo, now):
+        self.state, self.remote, self.api, self.repo, self.now = Path(state), remote, api, repo.lower(), now
+        self.store = self.state / "branches.git"
+        self.ends = time.monotonic() + DEADLINE
+        self.calls = 0
+
+    # ----- git, with no setting of the user's and no way to ask for a login
+
+    def left(self, most):
+        rest = self.ends - time.monotonic()
+        if rest <= 1:
+            raise Unreadable("deadline")
+        return min(most, rest)
+
+    def git(self, *args, most=GIT_SECONDS, word="git"):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GH_", "GITHUB_"))}
+        env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/false", SSH_ASKPASS="/bin/false",
+                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_NO_LAZY_FETCH="1", LC_ALL="C")
+        try:
+            done = subprocess.run(["git", "-c", "credential.helper=", "-c", "core.askPass=/bin/false", *args],
+                                  capture_output=True, text=True, timeout=self.left(most), env=env,
+                                  stdin=subprocess.DEVNULL, shell=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise Unreadable(word) from None
+        if done.returncode:
+            raise Unreadable(word)
+        return done.stdout
+
+    def prepare(self):
+        """The bare store, made with the blob-less filter; made again when it grew too large."""
+        size = sum(p.stat().st_size for p in self.store.rglob("*") if p.is_file()) if self.store.is_dir() else 0
+        if size > STORE_CAP:
+            shutil.rmtree(self.store)
+        if not self.store.is_dir():
+            self.git("init", "-q", "--bare", str(self.store), word="store")
+            for name, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
+                                ("remote.origin.promisor", "true"), ("remote.origin.partialclonefilter", "blob:none"),
+                                ("gc.auto", "0")):
+                self.git("-C", str(self.store), "config", name, value, word="store")
+        self.git("-C", str(self.store), "config", "remote.origin.url", self.remote, word="store")
+
+    def branches(self):
+        """{branch: (key, head commit time)} for the remote's branches of the form agent/AP-n-topic."""
+        listed = self.git("-C", str(self.store), "ls-remote", "--heads", "origin", "refs/heads/agent/*",
+                          most=LS_REMOTE_SECONDS, word="fetch")
+        names = [line.split("\t", 1)[1].removeprefix("refs/heads/") for line in listed.splitlines() if "\t" in line]
+        if names:
+            self.git("-C", str(self.store), "gc", "-q", "--prune=now", word="store")
+            self.git("-C", str(self.store), "fetch", "-q", "--depth=1", "--filter=blob:none", "--prune", "--no-tags",
+                     "origin", "+refs/heads/agent/*:refs/b/agent/*", most=FETCH_SECONDS, word="fetch")
+        else:  # nothing to fetch: a fetch would fail, and no branch is left to count
+            for ref in self.git("-C", str(self.store), "for-each-ref", "--format=%(refname)", "refs/b/").split():
+                self.git("-C", str(self.store), "update-ref", "-d", ref, word="store")
+        found = {}
+        for line in self.git("-C", str(self.store), "for-each-ref", "--format=%(refname) %(committerdate:unix)",
+                             "refs/b/").splitlines():
+            ref, _, when = line.partition(" ")
+            branch = ref.removeprefix("refs/b/")
+            match = BRANCH.fullmatch(branch)
+            if match and when.isdigit():
+                found[branch] = (match[1], int(when))
+        return found
+
+    def column(self, branch, key):
+        """The column the branch gives its own ticket, or None. Only file names are read, and only names of one form."""
+        names = self.git("-C", str(self.store), "ls-tree", "-r", "--name-only", f"refs/b/{branch}", "--", "board/",
+                         word="tree").splitlines()
+        own = [found for found in map(NAME.fullmatch, names) if found and found[2] == key]
+        return SHOWN.get(own[0][1]) if len(own) == 1 else None
+
+    # ----- the pull requests, from GitHub's public interface
+
+    def ask(self, query):
+        """One GET of the one template, with no body and no login; the list of pull requests it gives."""
+        wait = self.waiting()
+        if wait:
+            raise Unreadable("limit")
+        self.calls += 1
+        request = urllib.request.Request(f"{self.api}/pulls?{query}", method="GET",
+                                         headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
+        try:
+            with urllib.request.urlopen(request, timeout=self.left(API_SECONDS)) as answer:
+                data = answer.read(API_BYTES + 1)
+        except urllib.error.HTTPError as error:
+            if error.code in (403, 429):
+                self.wait_until(error.headers)
+                raise Unreadable("limit") from None
+            raise Unreadable("api") from None
+        except (OSError, ValueError):
+            raise Unreadable("api") from None
+        if len(data) > API_BYTES:
+            raise Unreadable("api")
+        try:
+            pulls = json.loads(data.decode("utf-8"))
+        except ValueError:
+            raise Unreadable("api") from None
+        if not isinstance(pulls, list):
+            raise Unreadable("api")
+        return [kept for kept in map(self.keep, pulls) if kept]
+
+    def keep(self, pull):
+        """Of a pull request only the head's branch, whether the head is in this repository, the state and the merge
+        time; titles, bodies and the rest are dropped here."""
+        if not isinstance(pull, dict) or not isinstance(pull.get("head"), dict):
+            return None
+        head = pull["head"]
+        repo = head.get("repo") if isinstance(head.get("repo"), dict) else {}
+        full = repo.get("full_name")
+        if not isinstance(head.get("ref"), str) or pull.get("state") not in ("open", "closed"):
+            return None
+        return {"ref": head["ref"], "ours": isinstance(full, str) and full.lower() == self.repo,
+                "open": pull["state"] == "open", "merged": seconds_of(pull.get("merged_at"))}
+
+    def wait_until(self, headers):
+        """After a refusal, the interface is not asked again until it allows it, and at most for an hour."""
+        until = self.now + WAIT_MAX
+        try:
+            if headers.get("Retry-After", "").isdigit():
+                until = self.now + int(headers["Retry-After"])
+            elif headers.get("X-RateLimit-Reset", "").isdigit():
+                until = int(headers["X-RateLimit-Reset"])
+        except (AttributeError, ValueError):
+            pass
+        until = min(max(until, self.now + 60), self.now + WAIT_MAX)
+        write_file(self.state / "wait.json", json.dumps({"until": int(until)}))
+
+    def waiting(self):
+        try:
+            until = json.loads((self.state / "wait.json").read_text())["until"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        return isinstance(until, int) and self.now < until <= self.now + WAIT_MAX
+
+    # ----- the rule
+
+    def counts(self, branch, when, open_pulls, closed_pulls, full):
+        """Whether a branch counts: an open pull request of this repository; else its latest closed one merged within the
+        grace; else, with no pull request at all, a head commit of the last seven days. Unsettled counts as nothing."""
+        mine = lambda pulls: [p for p in pulls if p["ref"] == branch and p["ours"]]
+        if mine(open_pulls):
+            return True
+        closed = mine(closed_pulls)
+        if not closed and full:
+            if self.calls >= 2 + HEAD_CALLS:
+                return False  # not settled in this run: nothing is guessed
+            owner = self.repo.split("/")[0]
+            found = mine(self.ask(f"head={owner}:{branch}&state=all&per_page=100"))
+            if any(p["open"] for p in found):
+                return True
+            closed = [p for p in found if not p["open"]]
+        if closed:
+            merged = [p["merged"] for p in closed if p["merged"] is not None]
+            return bool(merged) and 0 <= self.now - max(merged) < GRACE
+        return self.now - UNASKED <= when <= self.now + FUTURE
+
+    def columns(self):
+        self.prepare()
+        branches = self.branches()
+        open_pulls, closed_pulls, full = [], [], False
+        if branches:
+            open_pulls = self.ask(QUERIES["open"])
+            closed_pulls = self.ask(QUERIES["closed"])
+            full = len(closed_pulls) >= PAGE
+        found = {}
+        for branch, (key, when) in sorted(branches.items()):
+            if not self.counts(branch, when, open_pulls, closed_pulls, full):
+                continue
+            column = self.column(branch, key)
+            if column and (key not in found or ORDER.index(column) > ORDER.index(found[key])):
+                found[key] = column
+        return found, len(branches)
+
+
+# ----- the file
+
+
+def write_file(path, text):
+    """Written beside and renamed, mode 600: a reader sees the old file or the new one, never half of one."""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".new-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.chmod(name, 0o600)
+        os.replace(name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
+        raise
+
+
+def scanned(text):
+    """True when the project's scan for private data finds nothing in the text (defence in depth: the words are fixed)."""
+    try:
+        spec = importlib.util.spec_from_file_location("check_private_for_board_status", CHECKOUT / "tools" / "check_private.py")
+        module = importlib.util.module_from_spec(spec)
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            spec.loader.exec_module(module)
+            scan = module.Scan()
+            scan.text("columns.json", text)
+        return not scan.problems
+    except Exception:  # noqa: BLE001 - a scan that cannot run passes nothing
+        return False
+
+
+def record(state, ok, columns, now):
+    text = json.dumps({"version": 1, "at": utc(now), "ok": ok, "columns": columns if ok else {}}, sort_keys=True)
+    if len(text) > CAP or not scanned(text):
+        text, ok = json.dumps({"version": 1, "at": utc(now), "ok": False, "columns": {}}, sort_keys=True), False
+    write_file(state / "columns.json", text + "\n")
+    return ok
+
+
+def run(state, remote, api, repo, now=None):
+    """One run. Returns 0 when the columns were read, 1 when columns.json says `ok: false`."""
+    now = time.time() if now is None else now
+    state = Path(state)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state.chmod(0o700)
+    with open(state / "lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("board status: busy")
+            return 0
+        if remote is None:
+            record(state, False, {}, now)
+            print("board status: unreadable (origin)")
+            return 1
+        try:
+            columns, count = Run(state, remote, api, repo, now).columns()
+        except Unreadable as why:
+            record(state, False, {}, now)
+            print(f"board status: unreadable ({why})")
+            return 1
+        except Exception:  # noqa: BLE001 - whatever it was, the page falls back and nothing of it is printed
+            record(state, False, {}, now)
+            print("board status: unreadable (error)")
+            return 1
+        if not record(state, True, columns, now):
+            print("board status: unreadable (scan)")
+            return 1
+        print(f"board status: read {count} branches")
+        return 0
+
+
+def origin_url(checkout):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GH_", "GITHUB_"))}
+    try:
+        done = subprocess.run(["git", "-C", str(checkout), "config", "--get", "remote.origin.url"], capture_output=True,
+                              text=True, timeout=GIT_SECONDS, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv:
+        print("usage: board-status (no arguments; run by its timer)")
+        return 2
+    found = repository(origin_url(CHECKOUT))
+    remote, api, repo = found if found else (None, None, "")
+    return run(state_folder(), remote, api, repo)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

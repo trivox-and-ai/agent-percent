@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 COLUMNS = ["backlog", "todo", "in-progress", "in-review", "done", "cancelled"]
@@ -27,10 +28,52 @@ CANCELLED = re.compile(r"^.*\bCancelled: *\S", re.M)
 COUNTER = re.compile(r"(\*\*Next free key: AP-)(\d+)(\.\*\*)")
 BRANCH_KEY = re.compile(r"(?<![A-Za-z0-9])AP-(\d+)(?![0-9])")
 DOD_ITEM = re.compile(r"^\s*- \[([ xX])\]\s+(\S.*)$", re.M)
+# The columns of pushed branches (AP-61, docs/decisions/2026-12-18-board-columns-from-pushed-branches.md): a file that
+# infra/prod-server/board-status writes. Only these two words come from it; everything else stays main's.
+STATUS_WORDS = ("in-progress", "in-review")
+STATUS_KEY = re.compile(r"AP-[0-9]{1,6}")
+STATUS_CAP = 65536  # bytes; a larger file is not read
+STATUS_STALE = 12 * 60  # seconds after which the file is ignored: the fetcher's timer has stopped
+STATUS_FUTURE = 5 * 60  # a file from further ahead than this means the clock stepped: ignored
+SHOWN_ORDER = ["backlog", "todo", "in-progress", "in-review"]  # a branch only ever moves a ticket further along
 
 
 class Refused(Exception):
     """The command must not run; the message says why."""
+
+
+def read_statuses(path, now=None):
+    """(columns, age) from the fetcher's file: {key: in-progress | in-review} and its age in whole seconds, or (None, None)
+    when it cannot be used: missing, too large, unreadable, failed, stale, from the future, or holding any other word or
+    key. Nothing of the file but those words is ever taken."""
+    if path is None:
+        return None, None
+    now = time.time() if now is None else now
+    try:
+        with open(path, "rb") as file:
+            data = file.read(STATUS_CAP + 1)
+        if len(data) > STATUS_CAP:
+            return None, None
+        found = json.loads(data.decode("utf-8"))
+        at = datetime.datetime.strptime(found["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None, None
+    age = now - at.timestamp()
+    columns = found.get("columns")
+    if (found.get("version") != 1 or found.get("ok") is not True or not isinstance(columns, dict)
+            or age > STATUS_STALE or age < -STATUS_FUTURE):
+        return None, None
+    if not all(isinstance(key, str) and STATUS_KEY.fullmatch(key) and value in STATUS_WORDS
+               for key, value in columns.items()):
+        return None, None
+    return dict(columns), max(0, int(age))
+
+
+def shown_column(main_column, branch_column):
+    """The column shown for a ticket: main's, or a branch's when that is further along. Done and cancelled stand."""
+    if main_column not in SHOWN_ORDER or branch_column not in STATUS_WORDS:
+        return main_column
+    return max(main_column, branch_column, key=SHOWN_ORDER.index)
 
 
 def parse_value(name, raw):
@@ -152,10 +195,17 @@ class Board:
                 blockers.append(ref)
         return blockers
 
-    def queue(self):
-        """The keys of the open tickets in the order the next one is taken: by column, then by rank."""
-        return [ticket.file_key for column in QUEUE_COLUMNS for ticket in sorted(self.tickets(column),
-                                                                                   key=lambda ticket: ticket.rank)]
+    def queue(self, shown=None):
+        """The keys of the open tickets in the order the next one is taken: by column, then by rank. With `shown`
+        ({key: column}), by the shown column; in it, the tickets main already has there come first, then the rest by
+        their column on main and rank."""
+        if not shown:
+            return [ticket.file_key for column in QUEUE_COLUMNS for ticket in sorted(self.tickets(column),
+                                                                                       key=lambda ticket: ticket.rank)]
+        tickets = [ticket for ticket in self.tickets() if ticket.column in QUEUE_COLUMNS]
+        place = lambda ticket: (QUEUE_COLUMNS.index(shown.get(ticket.file_key, ticket.column)),
+                                QUEUE_COLUMNS.index(ticket.column), ticket.rank)
+        return [ticket.file_key for ticket in sorted(tickets, key=place)]
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True)
@@ -383,11 +433,16 @@ class Board:
             found.append(f"README.md: the next free key must be above AP-{highest}")
         return found
 
-    def export_data(self):
-        """The board as one JSON-ready dictionary. Reads files only: no git, no write."""
+    def export_data(self, statuses=None, now=None):
+        """The board as one JSON-ready dictionary. Reads files only: no git, no write. With `statuses` (the fetcher's
+        file), the column of an open ticket is the one of its pushed branch where that is further along; only `status`
+        and the queue change, and `statuses.source` says which it is."""
         problems = self.problems()
         if problems:
             raise Refused(f"the board is not valid ({len(problems)} problems); run validate")
+        columns, age = read_statuses(statuses, now)
+        shown = {ticket.file_key: shown_column(ticket.column, (columns or {}).get(ticket.file_key))
+                 for ticket in self.tickets()}
         epics = [{**epic.fields, "description": epic.body.strip()} for epic in self.epics()]
         sides = {epic["key"]: epic.get("side", "") for epic in epics}
         tickets = []
@@ -395,17 +450,18 @@ class Board:
             parts = sections(ticket.body)
             items = [{"done": done, "text": text} for done, text in dod_items(ticket.body)]
             key = ticket.file_key
-            tickets.append({**{name: ticket.get(name) for name in FIELDS}, "rank": ticket.rank,
+            tickets.append({**{name: ticket.get(name) for name in FIELDS}, "status": shown[key], "rank": ticket.rank,
                             "side": sides.get(ticket.get("epic"), ""),
                             "open_blockers": self.open_blockers(ticket),
                             "file": f"board/{ticket.column}/{ticket.path.name}",
                             "kitchen": f"runs/{key}" if (self.root / "runs" / key).is_dir() else "",
                             "definition_of_done": items, "problem": parts.get("Problem", ""),
                             "related": parts.get("Related", ""), "comments": parts.get("Comments", "")})
-        return {"columns": COLUMNS, "queue": self.queue(), "epics": epics, "tickets": tickets}
+        return {"columns": COLUMNS, "queue": self.queue(shown if columns is not None else None), "epics": epics,
+                "tickets": tickets, "statuses": {"source": "main" if columns is None else "branches", "age": age}}
 
-    def export(self, out):
-        data = self.export_data()
+    def export(self, out, statuses=None):
+        data = self.export_data(statuses)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return f"exported {len(data['tickets'])} tickets and {len(data['epics'])} epics to {out}"
@@ -437,6 +493,8 @@ def main(argv=None):
     commands.add_parser("validate", help="report every inconsistency on the board")
     export = commands.add_parser("export", help="write the board as one JSON file")
     export.add_argument("--out", type=Path, help="default: dist/board.json; - prints it and writes nothing")
+    export.add_argument("--statuses", type=Path, help="the columns of pushed branches (infra/prod-server/board-status); "
+                        "without it, or when it cannot be used, main's columns")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -462,9 +520,9 @@ def main(argv=None):
             print(f"board is valid: {len(board.tickets())} tickets")
         elif args.command == "export":
             if str(args.out) == "-":
-                print(json.dumps(board.export_data(), ensure_ascii=False, indent=2))
+                print(json.dumps(board.export_data(args.statuses), ensure_ascii=False, indent=2))
             else:
-                print(board.export(args.out or args.root / "dist" / "board.json"))
+                print(board.export(args.out or args.root / "dist" / "board.json", args.statuses))
         else:
             parser.error("a command is needed")
     except (Refused, OSError) as error:

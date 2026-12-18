@@ -183,6 +183,8 @@ const LAB_FILE = /^board\/(backlog|todo|in-progress|in-review|done|cancelled)\/[
 const LAB_KITCHEN = /^runs\/AP-[0-9]+$/;
 const LAB_KEY = /^AP-[0-9]+$/;
 const LAB_CLOSED = ["done", "cancelled"];
+// AP-61: when the columns of pushed branches cannot be read, the server's answer says `statuses.source` is "main".
+const LAB_LAG = "Ticket statuses may lag: only merged moves are shown just now.";
 const LAB_KINDS = { ticket: labTicket };  // a new kind of line (a release, AP-38) is one more entry here
 const lab = { started: false, busy: false, again: false, good: null, done: false, open: new Set() };
 
@@ -205,7 +207,7 @@ function labAge(seconds) { return seconds < 90 ? Math.max(0, Math.round(seconds)
 function labState(item) {
   if (LAB_CLOSED.includes(item.status)) return item.status;
   const words = [];
-  if (item.status === "in-progress" || item.status === "in-review") words.push("in work");
+  if (item.status === "in-progress" || item.status === "in-review") words.push(item.status.replace("-", " "));
   const by = (Array.isArray(item.blocked_by) ? item.blocked_by : []).filter(key => LAB_KEY.test(key));
   if (item.blocked_by_request) by.push("a request");
   if (by.length) words.push("blocked by " + by.join(", "));
@@ -274,8 +276,9 @@ async function labRead() {
     } catch { answer = null; }
     const usable = answer && Array.isArray(answer.items) && !answer.updating;
     if (usable) labRender(answer);
-    if (usable && !answer.stale) { lab.good = labNow(); labSay(""); }
-    else if (usable) labSay("The board could not be read just now. The list shown is " + labAge(answer.now - answer.fetched) + " old.");
+    const lag = usable && !(answer.statuses && answer.statuses.source === "branches") ? " " + LAB_LAG : "";
+    if (usable && !answer.stale) { lab.good = labNow(); labSay(lag.trim()); }
+    else if (usable) labSay("The board could not be read just now. The list shown is " + labAge(answer.now - answer.fetched) + " old." + lag);
     else if (lab.good === null) labSay("The board could not be read just now.");
     else labSay("The board could not be read just now. The list shown is " + labAge((labNow() - lab.good) / 1000) + " old.");
   } finally {
