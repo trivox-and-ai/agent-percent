@@ -60,7 +60,7 @@
           border: 1px solid var(--quiet); white-space: nowrap; }
   nav a[aria-current] { color: var(--ground); background: var(--thought); border-color: var(--thought); }
   nav a:hover:not([aria-current]) { color: var(--text); }
-  section[data-screen="lab"], section[data-screen="cv"] { max-width: 46rem; }
+  section[data-screen="lab"], section[data-screen="cv"] { max-width: 46rem; min-width: 0; }
   section[data-screen] h2 { font-size: 22px; margin-bottom: 8px; }
   section[data-screen] p { margin-bottom: 10px; }
   section[data-screen] a { color: var(--way); }
@@ -81,6 +81,17 @@
   #board .b-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   #board h3 { font-size: 16px; margin: 12px 0 4px; }
   #board .b-done { padding-left: 1.2em; list-style: none; }
+  #dev { background: var(--panel); border-left: 4px solid var(--quiet); border-radius: 4px; padding: 10px 14px; margin: 4px 0 18px; }
+  #dev[data-state="working"] { border-left-color: var(--thought); }
+  #dev[data-state="tokens"] { border-left-color: var(--way); }
+  #dev[data-state="unknown"] { border-left-color: var(--bad); }
+  #dev h3 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--quiet); margin: 0 0 4px; }
+  #dev #dev-line { font-size: 18px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+  #dev[data-state="working"] #dev-line { color: var(--thought); }
+  #dev #dev-op { color: var(--quiet); margin: 4px 0 0; overflow-wrap: anywhere; }
+  #dev #dev-alarms { list-style: none; padding: 0; margin: 6px 0 0; }
+  #dev #dev-alarms li { color: var(--bad); padding-left: 1.3em; position: relative; overflow-wrap: anywhere; }
+  #dev #dev-alarms li::before { content: "!"; position: absolute; left: .4em; font-weight: 700; }
   #cv .cv-line, #cv .cv-meta { color: var(--quiet); }
   #cv .cv-line { font-size: 18px; margin-bottom: 14px; }
   #cv h3 { font-size: 17px; margin: 18px 0 6px; color: var(--thought); }
@@ -147,6 +158,12 @@
 
 <section data-screen="lab">
   <h2>Agentic Lab</h2>
+  <div id="dev" data-state="unknown" role="status">
+    <h3>Development now</h3>
+    <p id="dev-line">Reading the state of development...</p>
+    <p id="dev-op"></p>
+    <ul id="dev-alarms"></ul>
+  </div>
   <div id="lab-agents"></div>
   <div id="board">
     <p class="b-note">Open tickets, in the order they are taken: in review, in progress, to do, backlog, each by rank.</p>
@@ -295,6 +312,60 @@ function startLab() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden && labShown()) labRead(); });
   const loop = () => setTimeout(() => { if (!document.hidden && labShown()) labRead(); loop(); }, LAB_POLL);
   labRead(); loop();
+}
+</script>
+
+<script>
+"use strict";
+// The development system's state (AP-25). Its one entry is startDev(), called from show() when the Lab is shown. It reads
+// /dev-state every 10 s while the Lab is shown. Whether the state is recent is decided by the age the server measured,
+// never by this computer's clock, so every viewer sees the same line. Every string is set as text, never as markup;
+// at most DEV_ALARMS alarm lines are drawn. Reading the state never wakes the speedrun agent.
+const DEV_POLL = 10000;
+const DEV_STALE = 90;  // s: an older file says "not known"; the exporter writes every 20 s
+const DEV_ALARMS = 10;
+const DEV_STATES = ["working", "resting", "tokens", "unknown"];
+const dev = { started: false, busy: false };
+const devId = id => document.getElementById(id);
+const devText = value => (typeof value === "string" ? value : "");
+function devRender(answer) {
+  const found = answer && answer.state && typeof answer.state === "object" ? answer.state : null;
+  const age = answer && typeof answer.age === "number" ? answer.age : null;
+  const fresh = !!found && age !== null && age >= -5 && age < DEV_STALE;
+  let line = fresh ? devText(found.line) : "";
+  if (!line) {
+    const seen = found ? /T([0-9]{2}:[0-9]{2})/.exec(devText(found.written)) : null;
+    line = "The state of development is not known " + (seen ? "(last seen " + seen[1] + " UTC)." : "right now.");
+  }
+  devId("dev").dataset.state = fresh && DEV_STATES.includes(found.state) && devText(found.line) ? found.state : "unknown";
+  devId("dev-line").textContent = line;
+  const op = fresh && found.operational && typeof found.operational === "object" ? devText(found.operational.line) : "";
+  devId("dev-op").textContent = op ? "Speedrun agent: " + op : "";
+  const alarms = fresh && Array.isArray(found.alarms) ? found.alarms.filter(text => typeof text === "string") : [];
+  devId("dev-alarms").replaceChildren(...alarms.slice(0, DEV_ALARMS).map(text => {
+    const item = document.createElement("li");
+    item.textContent = text;
+    return item;
+  }));
+}
+async function devRead() {
+  if (dev.busy) return;
+  dev.busy = true;
+  let answer = null;
+  try {
+    const got = await fetch("/dev-state");
+    if (got.ok) answer = await got.json();
+  } catch { answer = null; } finally { dev.busy = false; }
+  if (answer && answer.updating) return;  // the update's stand-in answers so: keep what is shown
+  devRender(answer);
+}
+function devShown() { return !document.querySelector('section[data-screen="lab"]').hidden; }
+function startDev() {
+  if (dev.started) { devRead(); return; }  // shown again: read at once
+  dev.started = true;
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && devShown()) devRead(); });
+  const loop = () => setTimeout(() => { if (!document.hidden && devShown()) devRead(); loop(); }, DEV_POLL);
+  devRead(); loop();
 }
 </script>
 
@@ -569,6 +640,7 @@ function show(path) {
   document.title = TITLES[name];
   if (name === "live") startLive();
   if (name === "lab") startLab();
+  if (name === "lab") startDev();
   if (name === "cv") startCv();
 }
 // A click on a link of the nav changes the screen without a page load; without the script the same links are ordinary

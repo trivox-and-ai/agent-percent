@@ -850,7 +850,7 @@ class Screens(unittest.TestCase):
         self.assertIn('if (name === "lab") startLab();', self.script)
         self.assertNotIn("startLab", self.script.replace('if (name === "lab") startLab();', ""))
         self.assertIsNone(re.search(r"\bstartLive\b|\blisten\b|\bdraw\b", self.lab_script))
-        self.assertEqual(len(self.blocks), 3)  # the live part, the Lab's list and the CV (AP-33)
+        self.assertEqual(len(self.blocks), 4)  # the live part, the Lab's list, the development state (AP-25) and the CV
 
     def test_the_lab_script_never_reloads_never_sorts_and_polls_at_most_every_30_seconds(self):
         for banned in ("location.reload", ".sort(", "location.href", "location.assign"):
