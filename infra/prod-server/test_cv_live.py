@@ -359,12 +359,83 @@ class RowL_Scan(Base):
         self.assertEqual(code, 1)
         self.assertIn("phone or email shapes on the branch and in the texts: 2", said)
 
+    def test_seen_to_fail_a_stage_record_with_a_hash_and_token_counts(self):
+        record = self.repo / "runs" / "AP-0" / "05-review.md"
+        record.parent.mkdir(parents=True)
+        record.write_text("---\ncommit: " + RowH_ShapesInRecords.MADE_UP_HASH + "\n---\n"
+                          "Tokens 204518 (37 %). CI run 50419283746: success.\n")
+        self.commit("docs(AP-0): review on 3a9e0412785b6c1d90f4e2a7381c5d6b0e9f1a24")
+        code, said = self.scan()
+        self.assertEqual((code, said.splitlines()[-1]), (0, "hits: 0"))
+
     def test_seen_to_fail_an_excluded_name_in_the_cv(self):
         excluded = self.tmp / "excluded"
         excluded.write_text("Example Works\n")
         code, said = self.scan("--excluded", excluded)
         self.assertEqual(code, 1)
         self.assertIn("excluded names in the CV: 1", said)
+
+
+class RowH_ShapesInRecords(unittest.TestCase):
+    """The shape rule against the text the scan reads: run records, commit messages, pull request bodies (round 2)."""
+
+    MADE_UP_HASH = "3a9e0412785b6c1d90f4e2a7381c5d6b0e9f1a24"  # made up, with a 7-digit run
+    ORDINARY = [  # every member of the kind tried; each is no phone
+        "commit: " + MADE_UP_HASH,
+        "merged at `8304127e` after `3a9e041`",
+        "sha256 " + MADE_UP_HASH + "4417826c9b0d5e3f1a27",
+        "the build 204518 (37 %), the checks 118034 (21 %)",
+        "tokens_out: total 1043877",
+        "about 2043000 recorded tokens",
+        "CI run 50419283746: success",
+        "was green (run 50419283746, success)",
+        "https://github.com/o/r/actions/runs/50419283746/job/14290387561",
+        "started 2026-12-18T10:23:45Z, ended 2026-12-18 10:23:45",
+        "Python 3.12.10, git v2.41.0, cv.py 1.4.2",
+        "127.0.0.1:8018 and port 8018",
+        "took 1:23:45.678, 12m 34s, 4521873 ms",
+        "12582912 bytes, 4096 KiB, 1 048 576 bytes",
+        "pid 3141592",
+    ]
+    PHONES = [  # every real form; each still counts once
+        "call " + test_show.FAKE_PHONE,
+        "+44 20 " + "7946 0958",  # split, as FAKE_PHONE is, so the private-data check passes the file
+        "+49 (30) " + "1234 5678",
+        "+33 1 23 " + "45 67 89",
+        "phone: +1-202-" + "555-0143",
+        "(030) 123-4567",
+        "030 123 45 67",
+        "030-123-4567",
+        "030.123.4567",
+        "0301234567",
+        "030/1234567",
+        "123 45 67",
+        "call 030 123 45 67 today",
+    ]
+
+    def test_seen_to_fail_ordinary_record_text_is_no_shape(self):
+        for line in self.ORDINARY:
+            with self.subTest(line=line):
+                self.assertEqual(cv_live.shapes(line), 0)
+
+    def test_real_phone_forms_and_an_address_still_count(self):
+        for line in self.PHONES:
+            with self.subTest(line=line):
+                self.assertEqual(cv_live.shapes(line), 1)
+        self.assertEqual(cv_live.shapes("write to " + FAKE_EMAIL.replace("ada", "eve")), 1)
+        self.assertEqual(cv_live.shapes(f"{self.ORDINARY[0]}, then call 030 123 45 67"), 1)
+
+    def test_seen_to_fail_a_short_hash_of_digits_only_when_the_commit_is_known(self):
+        known = "1234567" + "ab" * 16 + "c"  # made up
+        self.assertEqual(cv_live.shapes("at `1234567`"), 1)  # unknown: it could be a phone
+        self.assertEqual(cv_live.shapes("at `1234567`", [known]), 0)
+        self.assertEqual(cv_live.shapes("at `7654321`", [known]), 1)
+
+    def test_seen_to_fail_the_committed_records_of_ap_54(self):
+        records = sorted((ROOT / "runs" / "AP-54").glob("*.md"))
+        self.assertGreaterEqual(len(records), 10)
+        found = {record.name: cv_live.shapes(record.read_text()) for record in records}
+        self.assertEqual({name: count for name, count in found.items() if count}, {})
 
 
 class RowT_TestsIgnoreTheSetting(Base):

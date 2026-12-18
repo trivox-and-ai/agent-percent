@@ -310,13 +310,35 @@ def bash_commands(transcript):
     return found
 
 
-def shapes(text):
-    """The number of phone forms (cv.py's rule and the scan's) and of email forms that are not no-reply or example."""
+# Numbers the records, messages and pull request bodies carry that are no phone (AP-54 round 2). cv.py's rule is made
+# for CV text, where any long digit run is suspect; here these are blanked before it looks. Each pattern is narrow:
+# a phone written plainly (with +, spaces, dashes, dots or brackets) matches none of them.
+ORDINARY = re.compile(
+    r"\b(?=\w*[A-Za-z_])\w*\d\w*"  # a word of letters and digits: a hash, 18T10, 45Z, 12m, v2, sha256
+    r"|(?<![\d.])\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?!\d)"  # a time or a duration: 10:23, 10:23:45, 1:23:45.678
+    r"|\d+(?:[.,]\d+)?\s?(?:%|(?:\w+\s)?(?:tokens?|bytes?|[KMG]i?B|ms|sec)\b)"  # 37 %, 2043000 recorded tokens
+    r"|\b(?:tokens?\w*|total|runs?|jobs?|pid|port)\b\W{0,3}\d+"  # labelled counts: CI run 50419283746, pid 3141592
+    r"|(?<=[A-Za-z_]/)\d+\b",  # a number after a named URL segment: .../runs/50419283746/job/14290387561, not 030/1234567
+    re.I)
+DIGIT_WORD = re.compile(r"\b\d{7,40}\b")
+
+
+def ordinary_blanked(line, commits=()):
+    """The line with the numbers that are no phone blanked: the ORDINARY forms and a short hash of digits only that is
+    the start of a known commit."""
+    line = DIGIT_WORD.sub(lambda m: " " if any(c.startswith(m[0]) for c in commits) else m[0], line)
+    return ORDINARY.sub(" ", line)
+
+
+def shapes(text, commits=()):
+    """The number of phone forms (cv.py's rule and the scan's) and of email forms that are not no-reply or example.
+    cv.py's phone rule looks at the line with ordinary record numbers blanked (`ordinary_blanked`); the plus-form rule
+    and the email rule look at the whole line."""
     total = 0
     for line in text.splitlines():
         emails = [m for m in private.ADDRESS.finditer(line)
                   if not private.NO_REPLY.fullmatch(m[0]) and not private.HARMLESS.fullmatch(m[0])]
-        total += len(emails) + int(bool(private.PHONE.search(line)) or cv.phone_form(line))
+        total += len(emails) + int(bool(private.PHONE.search(line)) or cv.phone_form(ordinary_blanked(line, commits)))
     return total
 
 
@@ -390,19 +412,20 @@ def scan(arguments):
                 seen += 1
         print(f"{group} files read: {seen}")
     commits = git(repo, "rev-list", f"{base}..HEAD").decode().split()
+    known = git(repo, "rev-list", "--all").decode().split()  # a record's short hash of digits only is no phone
     shape_count = 0
     for commit in commits:
         message = git(repo, "log", "-1", "--format=%B", commit).decode(errors="replace")
         diff = git(repo, "show", "--format=", "-p", commit).decode(errors="replace")
         hits(f"commit {commit[:7]}", message + diff)
-        shape_count += shapes(message)
+        shape_count += shapes(message, known)
     added = git(repo, "diff", f"{base}...HEAD").decode(errors="replace")
     shape_count += shapes("\n".join(line[1:] for line in added.splitlines()
-                                    if line.startswith("+") and not line.startswith("+++")))
+                                    if line.startswith("+") and not line.startswith("+++")), known)
     for number, extra in enumerate(arguments.text or [], 1):
         content = Path(extra).read_text(errors="replace")
         hits(f"text {number}", content)
-        shape_count += shapes(content)
+        shape_count += shapes(content, known)
     print(f"commits read: {len(commits)}; extra texts read: {len(arguments.text or [])}")
     changed = git(repo, "diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD").decode().split("\n")
     images = sum(name.lower().endswith(IMAGES) for name in changed if name)

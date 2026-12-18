@@ -175,3 +175,51 @@ board validated (60 tickets).
   `test_a_folder_that_is_not_a_repository_is_a_word_not_a_traceback` (`CalledProcessError`, uncaught).
 - Pass with the fix: `test_cv_live.py` and `test_readme_commands.py`, 38 tests, OK. `board.py validate`: 60 tickets,
   valid. `check_private.py files`: private list still missing, no hit.
+
+## Round 2 fix (review `change` and test `fail` on `56f06b4`)
+
+**Kind.** A shape rule too wide for the texts it scans. `shapes()` handed every line of the branch's records, messages
+and extra texts to `cv.py`'s `phone_form`, a rule written for CV text, where any run of seven or more digits through
+spaces, dots, dashes, slashes or brackets is suspect. Run records are full of such runs that are no phone: the hash on
+every `commit:` line, token counts with a percentage, CI run numbers. A branch with stage records could never print
+`hits: 0`, so the gate would have been ignored or loosened.
+
+**Why it was possible.** No test scanned a real record. The scan tests used a made-up repository with one sentence in
+it, and the scans before `5006ddd` passed only because the records with hashes did not exist yet.
+
+**Members tried** (made-up text, `RowH_ShapesInRecords.ORDINARY`). Counted as a phone by the old code: a full hash with
+a digit run, a short hash (`8304127e`), a 64-hex digest, token counts with `(37 %)`, a bare token total over a million,
+"N recorded tokens", `CI run <11 digits>`, `(run <11 digits>, ...)`, an Actions URL with run and job numbers, ISO
+date-times (`T` form and space form), durations (`1:23:45.678`, `12m 34s`, `<7 digits> ms`), byte counts (bare,
+`KiB`, grouped with spaces) and a PID. Not counted by the old code either, kept as rows: version strings
+(`3.12.10`, `v2.41.0`) and a loopback address with a port. A short hash of digits only (about one short hash in
+27) cannot be told from a phone by its shape; it is blanked only when it starts a commit the repository knows.
+Left counting on purpose: a long dotted number such as a private IP address or a four-part build number, which has
+the shape of a dotted phone and has no business in a public record anyway.
+
+**Change** (`infra/prod-server/cv_live.py`). `shapes(text, commits=())` now gives `phone_form` the line with the
+ordinary record numbers blanked (`ORDINARY`, `ordinary_blanked`): words mixing letters and digits, times and durations,
+numbers with `%` or a unit, numbers labelled `run`, `job`, `pid`, `port`, `total` or `tokens`, and numbers after a named
+URL segment. `scan` passes the repository's commit names (`git rev-list --all`) so a digits-only short hash of a known
+commit is blanked too. The plus-form rule (`check_private.PHONE`) and the email rule still read the whole line, and
+`cv.py`'s rule for CV text is unchanged.
+
+**Seen to fail against the old code** (35 tests, 15 failures, 1 error):
+`test_seen_to_fail_ordinary_record_text_is_no_shape` failed on 13 of its 15 rows, e.g. `(line='commit: 3a9e04...')`,
+`(line='the build 204518 (37 %), the checks 118034 (21 %)')`, `(line='CI run 50419283746: success')`;
+`test_seen_to_fail_the_committed_records_of_ap_54`: `{'05-compliance.md': 1, '06-review.md': 1, '07-test.md': 1,
+'08-compliance.md': 2, '09-review.md': 3, '10-test.md': 3, 'retro.md': 4} != {}`;
+`test_seen_to_fail_a_stage_record_with_a_hash_and_token_counts` (scan in a made-up repository):
+`(1, 'hits: 3') != (0, 'hits: 0')`; `test_seen_to_fail_a_short_hash_of_digits_only_when_the_commit_is_known`:
+`TypeError: shapes() takes 1 positional argument but 2 were given`.
+The guard the other way, `test_real_phone_forms_and_an_address_still_count` (13 phone forms with `+`, spaces, dashes,
+dots, a slash and brackets, and an address), passes on the old code by design; it was seen to fail on two too-wide
+masks: a first draft that blanked any number after a `/` (the row with a slash: `0 != 1`; this record quotes no
+phone form, the scan would count it), and `ORDINARY` set to every number (9 failures, every form without a plus). The first draft's time pattern also blanked `1:80` inside
+`127.0.0.1:8018` and was narrowed.
+
+**Pass with the fix.** `test_cv_live.py` 35 tests OK (the records test reads every `runs/AP-54/*.md`, this one
+included: 0 shapes); `test_readme_commands.py` 8 tests OK; `board.py validate`: 61 tickets, valid;
+`check_private.py files`: exit 0, private list missing as before, no hit. The four plus-form rows of the new test are
+split as `FAKE_PHONE` is, after the private-data check caught them whole. No subcommand ran against the live page or
+the real systemctl; the heavy slot was not held.
