@@ -18,7 +18,7 @@ enforce it are tickets AP-2, AP-3 and AP-6.
 | 3 | Architecture (only when structure, stack, hosting or data changes) | `architect` proposes, `decider` picks | options with pros and cons, an ADR | ADR accepted by the decider | todo |
 | 4 | Design (only when something is seen: site, overlay, video) | `designer` proposes, `decider` picks | prototype or mock, notes | design accepted by the decider | todo |
 | 5 | Test intent | `tester` | per DoD item: what must be proven, the kind of proof, what the build must expose | every DoD item has an intent | todo |
-| 6 | Plan | `developer` proposes, `decider` approves | implementation plan | plan approved by the decider | todo |
+| 6 | Plan | `developer` proposes, `decider` approves | implementation plan | plan approved by the decider; the plan and the decision name `.claude/skills/finish/SKILL.md` as read and check the plan against its first paragraph | todo |
 | 7 | Compliance, first look | `compliance` | what private, outside or licensed things the plan touches, where each ends up, what it can do without | `clear`; `block` loops to 6; the board tool starts no ticket without it | todo |
 | 8 | Build | `developer` | branch, focused commits, unit tests, docs, a happy-path run | checks clean, run record written | in-progress |
 | 9 | Compliance, second look | `compliance` | the finished change, its records and evidence: does anything get out that should not | `clear`; `block` loops to 8 whatever the others say | in-review |
