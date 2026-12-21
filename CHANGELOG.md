@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-21: the lab measures the way past the red door, so an attempt that got nearer to the yellow key is better; before,
+  each such attempt scored 99999 (AP-55).
 - 2026-12-21: the worker install script is public; the privacy check lets its eight general network values pass in that
   file only, and reads every file version under each of its names (AP-66).
 - 2026-12-18: the live board shows a ticket in progress or in review from its own pushed branch within minutes, and says so when it cannot (AP-61).

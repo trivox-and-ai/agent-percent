@@ -18,7 +18,8 @@ the way that a walking player still has to the next goal; less is better. `lab/l
 - with the switch groups that the way needs opened, `USED = [3, 17, 32, 34]`: `left` is the length, at most 49999;
 - with no such way, once more with every group of the level opened, plus the offset `CLOSED = 50000`: `left` is 50000 to
   99998, so a way through doors that were not opened never beats a real one. A `left` of 53341 is such a way of 3341 units;
-- `NO_WAY = 99999` means that there is no way even with every group opened.
+- `NO_WAY = 99999` means that there is no way even with every group opened. Opening every group can also cut a way, because
+  a group that is not a door is lowered: from the start to the blue key there is a way with `USED` and none with all.
 
 Lengths beyond a cap count as the cap. `python3 services/runner/ways.py groups` finds the groups on the real level, and
 `python3 services/runner/ways.py check` compares the judge with the one before AP-55; each runs in a throwaway container
