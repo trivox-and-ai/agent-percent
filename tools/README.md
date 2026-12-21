@@ -8,6 +8,11 @@ Each tool has `--help` and a `--self-test`.
   credential, a home path or a phone number. Run `python3 tools/check_private.py install` once in every clone that
   commits. It also creates the maintainer's private list, outside the repository: names, streets and other values that
   have no form to recognise. CI checks every pull request for all kinds but that list, which it never gets.
+  One exception exists: eight general network values pass in `infra/worker/install-worker.sh` and nowhere else. Only the
+  maintainer widens it, and every later change of that script is read whole by the compliance agent for personal details
+  (`docs/decisions/2026-12-21-worker-script-address-exception.md`). An installed copy from before the exception refuses
+  the script, in a commit, a merge or a push: run `install` again. `tests/seen_to_fail_private_exception.py` puts each
+  broken version of the exception into a copy and sees the tests fail (run by hand, a few minutes).
 - `devstate.py`: the development system's state for the page and the Agentic Lab (AP-25). `begin <KEY> <stage> <role>`
   before a stage agent starts and `end <KEY> <stage>` after it (a run record of that stage also ends it); `export`
   writes `services/runner/results/dev-state.json` beside it, which the page reads at `/dev-state`. It says whether

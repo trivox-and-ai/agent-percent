@@ -5,6 +5,13 @@ Finds email addresses, credentials, home directory paths, IP addresses, internat
 the maintainer's private list. A finding names the place and the kind, never the value: this output can end up in a
 public log. Nothing can be marked as allowed inside a file; a test puts its examples together when it runs.
 
+One exception exists: in the worker install script, infra/worker/install-worker.sh, eight general network values may
+stand, each as a whole word: six address ranges that every network uses and the two DNS addresses of the VPN product.
+Path and values are constants in this file, so nothing in the script can widen them; every other address and every
+other kind of finding is refused there as anywhere. Only the maintainer widens it, and
+the compliance agent reads every later change of the script whole for personal details
+(docs/decisions/2026-12-21-worker-script-address-exception.md).
+
 The private list is ~/.config/agent-percent-private/values.txt, outside every repository. Only the maintainer reads
 and writes it. CI does not have it, so CI finds every kind but that one.
 
@@ -57,6 +64,18 @@ CREDENTIALS = [re.compile(pattern) for pattern in (
     r"(?:\"[^\"\s$<{]{8,}\"|'[^'\s$<{]{8,}'|(?=[\w+/.~-]*\d)(?=[\w+/.~-]*[a-z])[\w+/.~-]{12,})",
 )]
 
+# The one exception, decided by the maintainer. Only the maintainer adds a value or a path, and every later change of
+# the script is read whole by the compliance agent (docs/decisions/2026-12-21-worker-script-address-exception.md).
+# The values are written in pieces because this file is checked like any other: written plainly they are refused here.
+EXCEPTED_PATH = "infra/worker/install-worker.sh"
+EXCEPTED = tuple(value.replace(" ", "") for value in (
+    "10. 0. 0. 0/8", "172. 16. 0. 0/12", "192. 168. 0. 0/16",  # home and office networks
+    "169. 254. 0. 0/16", "100. 64. 0. 0/10", "224. 0. 0. 0/4",  # link-local, the VPN's shared range, multicast
+    "100. 100. 100. 100", "fd7a: 115c: a1e0: :53",  # the VPN's DNS
+))
+REGULAR = ("100644", "100755")  # the modes Git gives a regular file; a symlink has another one
+CHANGE = re.compile(r":\d{6} (\d{6}) [0-9a-f]{40,64} ([0-9a-f]{40,64}) ([A-Z])")
+
 MARK = "# installed by tools/check_"
 HOOKS = {"pre-commit": "staged", "pre-merge-commit": "staged", "commit-msg": "message", "pre-push": "pre-push"}
 
@@ -106,13 +125,25 @@ def unsafe_ip(text):
                 or any(address in net for net in DOCUMENTATION))
 
 
+def exception(name, regular):
+    """The values that pass in a file: the listed ones in the one regular file, none anywhere else."""
+    return EXCEPTED if regular and name == EXCEPTED_PATH else ()
+
+
+def whole_word(text, match):
+    """The text around a finding up to white space or a comma; cut far beyond the longest listed value."""
+    before = re.split(r"[\s,]", text[max(0, match.start() - 60):match.start()])[-1]
+    after = re.split(r"[\s,]", text[match.end():match.end() + 60])[0]
+    return before + match[0] + after
+
+
 class Scan:
     def __init__(self):
         self.private = private_list()
         self.problems = []
 
-    def found(self, text, binary=False):
-        """(line, kind) of everything private in a text."""
+    def found(self, text, binary=False, allowed=()):
+        """(line, kind) of everything private in a text; an address passes when its whole word is one of `allowed`."""
         text = unicodedata.normalize("NFC", INVISIBLE.sub("", text))
         spots = [(match, "an email address") for match in ADDRESS.finditer(text)
                  if not NO_REPLY.fullmatch(match[0]) and not HARMLESS.fullmatch(match[0])]
@@ -121,13 +152,13 @@ class Scan:
         spots += [(match, "a value from the private list") for pattern in self.private for match in pattern.finditer(text)]
         if not binary:
             spots += [(match, "an IP address") for pattern in (IP4, IP6) for match in pattern.finditer(text)
-                      if unsafe_ip(match[0])]
+                      if unsafe_ip(match[0]) and whole_word(text, match) not in allowed]
             spots += [(match, "a phone number") for match in PHONE.finditer(text)]
         breaks = [match.start() for match in re.finditer("\n", text)]
         return sorted({(bisect.bisect_left(breaks, match.start()) + 1, kind) for match, kind in spots})
 
-    def text(self, place, text):
-        self.problems += [f"{place}, line {line}: {kind}" for line, kind in self.found(text)]
+    def text(self, place, text, allowed=()):
+        self.problems += [f"{place}, line {line}: {kind}" for line, kind in self.found(text, allowed=allowed)]
 
     def name(self, name, place="a file name"):
         """Check a name; returns it when it can be printed."""
@@ -135,7 +166,7 @@ class Scan:
         self.problems += [f"{place} holds {kind}" for kind in kinds]
         return f"a file ({place} is private)" if kinds else name
 
-    def content(self, name, data):
+    def content(self, name, data, allowed=()):
         place = self.name(name)
         if data.startswith((b"\xff\xfe", b"\xfe\xff")):
             self.text(place, data.decode("utf-16", errors="replace"))
@@ -145,7 +176,7 @@ class Scan:
             kinds = {kind for _, kind in self.found(pieces, binary=True)}
             self.problems += [f"{place}: {kind}" for kind in sorted(kinds)]
         else:
-            self.text(place, data.decode("utf-8", errors="replace"))
+            self.text(place, data.decode("utf-8", errors="replace"), allowed)
 
     def identity(self, place, name, address):
         """Who a commit is from: only a no-reply address passes, not even an example."""
@@ -156,11 +187,11 @@ class Scan:
     # what git holds
 
     def objects(self, wanted):
-        """Check objects of git, given as (hash, name)."""
+        """Check objects of git, given as (hash, name, mode); without a mode there is no exception."""
         wanted = list(dict.fromkeys(wanted))
-        data = git("cat-file", "--batch", data="".join(f"{sha}\n" for sha, _ in wanted).encode())
+        data = git("cat-file", "--batch", data="".join(f"{sha}\n" for sha, *_ in wanted).encode())
         start = 0
-        for sha, name in wanted:
+        for sha, name, mode in wanted:
             end = data.index(b"\n", start)
             head = data[start:end].split()
             if len(head) != 3:
@@ -168,7 +199,7 @@ class Scan:
             size = int(head[2])
             content, start = data[end + 1:end + 1 + size], end + size + 2
             if head[1] == b"blob":
-                self.content(name, content)
+                self.content(name, content, exception(name, mode in REGULAR))
             elif head[1] == b"tag":
                 self.text(f"tag {sha[:7]}", content.decode("utf-8", errors="replace"))
 
@@ -180,20 +211,24 @@ class Scan:
                 self.identity(f"{commit}, author", *who[:2])
                 self.identity(f"{commit}, committer", *who[2:])
                 self.text(f"{commit}, message", message)
+        # Every file version under every name the range gives it: rev-list has one name for each, cut at a line break.
+        added = []
+        for status, mode, sha, name in changes("log", "--format=", "--root", "--diff-merges=separate", *revisions, "--"):
+            if status == "D" or mode == "160000":
+                self.name(name)
+            else:
+                added.append((sha, name, mode))
+        self.objects(added)
+        named = {sha for sha, _, _ in added}
         listed = text_of(git("rev-list", "--objects", *revisions, "--")).splitlines()
-        self.objects((line[:40], line[41:] or "a file") for line in listed)
-        # A file that only got another name adds no object.
-        for name in set(text_of(git("log", "-z", "-m", "--format=", "--name-only", *revisions, "--")).split("\0")):
-            if name.strip():
-                self.name(name.strip("\n"))
+        self.objects((line[:40], line[41:] or "a file", "") for line in listed if line[:40] not in named)
 
     def staged(self):
         for who in ("author", "committer"):
             found = re.match(r"(.*)<(.*)>", text_of(git("var", f"GIT_{who.upper()}_IDENT")))
             self.identity(f"the {who} of this commit (git config user.email)", *(found.groups() if found else ("", "")))
-        fields = text_of(git("diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev")).split("\0")
-        changes = [(head.split(), name) for head, name in zip(fields[::2], fields[1::2])]
-        self.objects((head[3], name) for head, name in changes if head[4] != "D" and head[1] != "160000")
+        self.objects((sha, name, mode) for status, mode, sha, name in changes("diff", "--cached")
+                     if status != "D" and mode != "160000")
 
     def push(self, lines, remote):
         """What a push publishes for the first time (input of the pre-push hook)."""
@@ -212,7 +247,7 @@ class Scan:
             if path.is_symlink():
                 self.content(name, os.fsencode(os.readlink(path)))
             elif path.is_file():
-                self.content(name, path.read_bytes())
+                self.content(name, path.read_bytes(), exception(name, regular=True))
 
 
 def git(*args, data=None):
@@ -220,6 +255,15 @@ def git(*args, data=None):
     if result.returncode:
         raise Refused(f"git {'ls-files' if args[0] == '-C' else args[0]} failed, so nothing can be checked")
     return result.stdout
+
+
+def changes(command, *args):
+    """(status, mode, hash, full name) of each change that git log or git diff lists."""
+    fields = text_of(git(command, "--raw", "-z", "--no-renames", "--no-abbrev", "--no-relative", *args)).split("\0")
+    heads, names = [CHANGE.fullmatch(head) for head in fields[:-1:2]], fields[1:-1:2]
+    if fields[-1] or len(heads) != len(names) or not all(heads) or not all(names):
+        raise Refused(f"git {command} gave a list of changes that cannot be read")
+    return [(head[3], head[1], head[2], name) for head, name in zip(heads, names)]
 
 
 def text_of(data):
