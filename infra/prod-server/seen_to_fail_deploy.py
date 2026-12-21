@@ -5,6 +5,7 @@ no mutation of its own is named at the end with the reason.
 
 Run: python3 infra/prod-server/seen_to_fail_deploy.py [name ...]   (many minutes: run it detached; it changes nothing in
 the checkout). Exit 1 when a mutation is not caught."""
+import os
 import shutil
 import subprocess
 import sys
@@ -16,10 +17,13 @@ D = "infra/prod-server/deploy"
 U = "services/web/live/updating.py"
 SHOW = "services/runner/show"
 T = "test_deploy."
-MUTATION_SECONDS = 240
+MUTATION_SECONDS = 900  # the test of 1300 polls takes up to four minutes beside another build (AP-68)
 
 
 S = "TheSnapshot."
+N = "Units."
+OLD = REPO / "infra" / "prod-server" / "testdata" / "deploy-1d985de"  # AP-68: the whole script from before the fix
+SETTLE = "        settle_units(settings, state)\n        recovered ="
 
 MUTATIONS = [
     # ----- the deploy: one command, main only, only what changed
@@ -442,6 +446,106 @@ MUTATIONS = [
     ("AP-53 cond. 7: a rollback drops the names", D,
      [("    missed = missed if isinstance(missed, list) else None", '    missed = missed if isinstance(missed, list) and fields.get("results_check") else None')],
      S + "test_a_rollback_keeps_what_the_snapshot_left_out_and_no_verdict"),
+    # ----- AP-68: the units a merge adds (the cases of runs/AP-68/01-plan.md; a whole old script instead of a replacement)
+    ("AP-68 U1: 1d985de's script after the merge", D, OLD, N + "test_u1_a_merge_that_adds_a_timer_ends_with_it_on"),
+    ("AP-68 U1: every unit file of the folder counted as known", D,
+     [('TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer")\n',
+       'TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer", "devstate.timer")\n'
+       'UNIT_FILES |= {f"devstate.{k}": f"infra/prod-server/agent-percent-devstate.{k}" for k in ("service", "timer")}\n')],
+     N + "test_u1_a_merge_that_adds_a_timer_ends_with_it_on"),
+    ("AP-68 U2: 1d985de's script as the fix", D, OLD,
+     N + "test_u2_the_server_of_today_is_repaired_by_the_run_after_the_fix_arrives"),
+    ("AP-68 U3: cause 1 put back, no file installed", D,
+     [("        with contextlib.suppress(OSError):  # a file that could not be written is found again below\n"
+       "            install_units(settings, commit)\n", "")],
+     N + "test_u3_cause_1_units_the_old_list_lacked_are_installed_by_the_next_run"),
+    ("AP-68 U4, U23: cause 2 put back, nothing new ends the run before the units are looked at", D,
+     [(SETTLE, "        recovered ="),
+      ("            return OK\n        target_text = newest\n",
+       "            return OK\n        target_text = newest\n    settle_units(settings, state)\n")],
+     N + "test_u4_cause_2_a_run_with_nothing_new_repairs_a_missing_unit"),
+    ("AP-68 U5: cause 3 put back, no timer switched on", D, [("        for timer in due:\n", "        for timer in ():\n")],
+     N + "test_u5_cause_3_a_timer_that_was_never_switched_on_is_switched_on"),
+    ("AP-68 U6: the result of enable ignored", D,
+     [('                wrong.append(f"{timer} is not switched on")\n', "                on.append(timer)\n")],
+     N + "test_u6_a_timer_that_cannot_be_enabled"),
+    ("AP-68 U10: a failure told at every poll", D,
+     [('        if not any(a.get("kind") == "units-failed" and a.get("commit") == commit for a in alarms):\n',
+       "        if True:\n")],
+     N + "test_u6_a_timer_that_cannot_be_enabled"),
+    ("AP-68 U7: the result of the reload ignored", D,
+     [('            wrong.append("the manager did not reload")\n', "            pass\n")],
+     N + "test_u7_a_reload_that_fails"),
+    ("AP-68 U8: a file that could not be written counted as success", D,
+     [('            wrong.append("a unit file is missing or different")\n', "            pass\n")],
+     N + "test_u8_a_unit_folder_that_cannot_be_written"),
+    ("AP-68 U9: the error in the switch not caught", D,
+     [("    except OSError:  # some files may be written already", "    except ZeroDivisionError:  # some files may be written already")],
+     N + "test_u9_a_unit_that_cannot_be_written_during_a_deploy_of_the_show"),
+    ("AP-68 cond. 3: no reload after a caught error", D,
+     [('        say("a unit could not be written; the deploy goes on", True)\n        touched = True\n',
+       '        say("a unit could not be written; the deploy goes on", True)\n        touched = False\n')],
+     N + "test_u9_what_was_written_before_the_failure_is_reloaded_before_the_restart"),
+    ("AP-68 cond. 2: a hold hides a failed repair", D,
+     [("        return ended(state, deploy(", "        return (lambda _, code: code)(state, deploy(")],
+     N + "test_condition_2_a_failed_repair_wins_over_every_other_end_of_the_run"),
+    ("AP-68 cond. 2: an unreachable repository hides a failed repair", D,
+     [("        return ended(state, UNREACHABLE)", "        return UNREACHABLE")],
+     N + "test_condition_2_a_failed_repair_wins_over_every_other_end_of_the_run"),
+    ("AP-68 cond. 2: a refusal hides a failed repair", D,
+     [("        return ended(state, REFUSED)", "        return REFUSED")],
+     N + "test_condition_2_a_failed_repair_wins_over_every_other_end_of_the_run"),
+    ("AP-68 U22: the units looked at only when nothing is new", D,
+     [(SETTLE, "        recovered ="),
+      ("            return OK\n        target_text = newest\n",
+       "            settle_units(settings, state)\n            return OK\n        target_text = newest\n")],
+     N + "test_condition_2_a_failed_repair_wins_over_every_other_end_of_the_run"),
+    ("AP-68 U11: no quiet return", D,
+     [('        if not due and not note.get("open") and not install_units_needed(settings, commit):\n', "        if False:\n")],
+     N + "test_u11_quiet_runs_call_nothing_and_change_no_file"),
+    ("AP-68 U12: a repair restarts the show", D,
+     [('            wrong.append("the manager did not reload")\n',
+       '            wrong.append("the manager did not reload")\n        restart(settings, "show")\n')],
+     N + "test_u12_a_repair_restarts_nothing"),
+    ("AP-68 U13: the same commit by hand goes through the health check", D,
+     [(SETTLE, '        if command == "auto":\n            settle_units(settings, state)\n        recovered ='),
+      ("    if target == before:  # its", "    if target == before and not install_units_needed(settings, target):  # its")],
+     N + "test_u13_a_repair_while_the_page_is_unwell_rolls_nothing_back"),
+    ("AP-68 U14, U15: `on` ignored", D, [("if timer not in on and timer not in BY_HAND\n", "if timer not in BY_HAND\n")],
+     N + "test_u14_a_timer_turned_off_by_a_person_stays_off"),
+    ("AP-68 U16: BY_HAND empty", D, [('BY_HAND = ("deploy.timer", "monitor.timer")', "BY_HAND = ()")],
+     N + "test_u16_a_monitor_turned_off_is_not_switched_on_by_a_lost_note"),
+    ("AP-68 U19: `on` not cut to TIMERS", D, [("    on = [timer for timer in TIMERS if timer in on]\n", "")],
+     N + "test_u19_a_timer_removed_by_a_merge_and_added_again_is_switched_on_again"),
+    ("AP-68 U20: `open` written only at the end", D,
+     [('        state.write("units.json", json.dumps({"on": on, "open": True}))\n', "")],
+     N + "test_u20_a_run_killed_at_the_reload_is_finished_by_the_next"),
+    ("AP-68 U21: the type of `on` not checked", D,
+     [('    on = note.get("on") if isinstance(note.get("on"), list) else []\n', '    on = note.get("on", [])\n')],
+     N + "test_u21_a_note_of_the_wrong_shape_is_read_as_missing"),
+    ("AP-68 U21: units.json read plainly", D,
+     [('    note = state.read("units.json", {})\n    on =',
+       '    note = json.loads((state.folder / "units.json").read_text()) if (state.folder / "units.json").exists() else {}\n'
+       "    on =")],
+     "Shapes.test_a_state_file_of_another_shape_neither_stops_nor_hangs_the_deploy"),
+    ("AP-68 U21: units.json of any type of JSON", D,
+     [("        return value if isinstance(value, type(default)) else default", "        return value")],
+     "Damaged.test_damaged_or_misshapen_json_files_of_the_state_are_taken_as_empty"),
+    ("AP-68 U24: the units of a failed commit installed", D,
+     [('    if commit is None or commit in state.commits("failed"):\n        return\n', "    if commit is None:\n        return\n")],
+     N + "test_u24_the_units_of_a_failed_commit_are_not_installed"),
+    ("AP-68 U25: the public prefix in a test", D,
+     [('systemctl("enable", "--now", f"{settings.unit(name)}.{kind}", seconds', 'systemctl("enable", "--now", f"{PUBLIC_UNITS}-{name}.{kind}", seconds')],
+     N + "test_u25_a_test_names_only_its_own_units_and_writes_only_in_its_folder"),
+    ("AP-68 U26: the caught error printed", D,
+     [("    except OSError:  # some files may be written already", "    except OSError as error:  # some files may be written already"),
+      ('        say("a unit could not be written; the deploy goes on", True)\n', "        say(str(error), True)\n")],
+     N + "test_u9_a_unit_that_cannot_be_written_during_a_deploy_of_the_show"),
+    ("AP-68 U27: a timer that a restart of the server does not start", "infra/prod-server/agent-percent-board-status.timer",
+     [("WantedBy=timers.target\n", "")], N + "test_u27_every_timer_is_started_again_after_a_restart_of_the_server"),
+    ("AP-68: an install by hand not noted", D,
+     [('    state.write("units.json", json.dumps({"on": list(TIMERS), "open": bool(note.get("open"))}))\n', "")],
+     N + "test_an_install_by_hand_switches_every_timer_on_and_notes_it"),
     # ----- L5: the monitor's cost
     ("L5: a round that burns 1.5 s", "infra/monitor/monitor.py",
      [("    def measure(self, state, now, costly):\n",
@@ -478,6 +582,8 @@ NOT_MUTATED = [
      "offer safely"),
 ]
 
+# No bytecode: a cache of the unchanged file could stand in for the broken one (AP-68).
+PYTHON, ENV = [sys.executable, "-B", "-W", "ignore"], {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
 COPY = ["infra", "services", "tools", "docs/templates", ".claude/settings.json", "README.md"]
 
 
@@ -497,7 +603,7 @@ def main(argv):
     tests = sorted({t for m in chosen for t in m[3].split()})
     with tempfile.TemporaryDirectory() as folder:  # the copy, unchanged, passes every test named: a failure below is the mutation's
         copy(Path(folder))
-        done = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", *[T + t for t in tests]],
+        done = subprocess.run([*PYTHON, "-m", "unittest", *[T + t for t in tests]], env=ENV,
                               cwd=Path(folder) / "infra" / "prod-server", capture_output=True, text=True)
         print(f"unchanged copy: {len(tests)} tests, {done.stderr.strip().splitlines()[-1]}", flush=True)
         if done.returncode != 0:
@@ -510,17 +616,19 @@ def main(argv):
             copy(tree)
             file = tree / path
             text = file.read_text()
+            if isinstance(replacements, Path):
+                text, replacements = replacements.read_text(), []
             for old, new in replacements:
                 assert text.count(old) == 1, (name, old, text.count(old))
                 text = text.replace(old, new)
             file.write_text(text)
             try:  # a test that runs past the limit has caught a lost bound: CI's job limit ends it the same way
-                done = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", *[T + t for t in tests.split()]],
+                done = subprocess.run([*PYTHON, "-m", "unittest", *[T + t for t in tests.split()]], env=ENV,
                                       cwd=tree / "infra" / "prod-server", capture_output=True, text=True, timeout=MUTATION_SECONDS)
                 tail = (done.stderr.strip().splitlines() or ["(no output)"])[-1]
                 caught = done.returncode != 0
             except subprocess.TimeoutExpired:
-                tail, caught = f"ran past {MUTATION_SECONDS} s (the test alone takes under 60 s)", True
+                tail, caught = f"ran past {MUTATION_SECONDS} s (the test alone takes under 300 s)", True
             failed_to_fail += not caught
             print(f"{'FAILS' if caught else 'PASSES (not caught)'} | {name} | {tests} | {tail}", flush=True)
     print(f"{len(chosen)} mutations, {failed_to_fail} not caught")
