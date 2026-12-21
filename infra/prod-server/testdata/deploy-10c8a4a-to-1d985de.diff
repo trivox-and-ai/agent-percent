@@ -1,0 +1,76 @@
+diff --git a/infra/prod-server/deploy b/infra/prod-server/deploy
+index 1e4ffd9..d672bc0 100755
+--- a/infra/prod-server/deploy
++++ b/infra/prod-server/deploy
+@@ -5,8 +5,8 @@ itself (AP-24). It replaces show-checkout for every later step; the steps and th
+     deploy [commit|tag]   the newest main by default; a commit or a tag must be on main
+     deploy auto           the timer's call: the newest main when it is new and has not failed before
+     deploy health [commit]  the four health parts against the running show, by hand (the deployed commit by default)
+-    deploy install        the deploy's settings file and the units of the deploy, the page, the stand-in and the
+-                          monitor, from this checkout, as timers of the project's user; idempotent
++    deploy install        the deploy's settings file and the units of the deploy, the page, the stand-in, the
++                          monitor and the board status, from this checkout, as timers of the project's user; idempotent
+     deploy brief          the deploy's open alarms, for the admin session's start (nothing when there is none)
+ 
+ It acts only on the names of its settings (AGENT_PERCENT_PORT, LAB_NAME, AGENT_PERCENT_HOST from its own settings
+@@ -84,8 +84,18 @@ UNIT_FILES = {  # the units a deploy installs, from the commit it deploys
+     "deploy.timer": "infra/prod-server/agent-percent-deploy.timer",
+     "monitor.service": "infra/monitor/agent-percent-monitor.service",
+     "monitor.timer": "infra/monitor/agent-percent-monitor.timer",
++    "board-status.service": "infra/prod-server/agent-percent-board-status.service",
++    "board-status.timer": "infra/prod-server/agent-percent-board-status.timer",
++}
++TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer")
++# Unit files that sit beside the installed ones but that no deploy installs yet, each with the ticket that installs it.
++# That ticket moves its files into UNIT_FILES; a test requires every other unit file of the folders in UNIT_FILES and
++# every ticket named here to be still open (AP-61).
++NOT_YET_INSTALLED = {
++    # AP-25 built the development-state exporter; installing and proving it on the server is AP-47's (AP-25's plan).
++    "infra/prod-server/agent-percent-devstate.service": "AP-47",
++    "infra/prod-server/agent-percent-devstate.timer": "AP-47",
+ }
+-TIMERS = ("deploy.timer", "monitor.timer")
+ # What a changed path restarts; a path that is not listed restarts the show (more, never less).
+ NOTHING = ("docs/", "board/", "runs/", "tools/", ".claude/", ".github/", "admin/", "infra/monitor/", "infra/prod-server/",
+            "infra/README.md", "README.md", "STATUS.md", "CHANGELOG.md", "CLAUDE.md")
+@@ -137,6 +147,7 @@ class Settings:
+         self.deploy_env = Path(env.get("DEPLOY_ENV") or home / "deploy.env")
+         self.monitor_state = env.get("AGENT_PERCENT_MONITOR_STATE") or ""
+         self.monitor_home = env.get("AGENT_PERCENT_MONITOR_HOME") or ""
++        self.board_state = env.get("AGENT_PERCENT_BOARD_STATE") or ""  # AP-61: the board status's folder, for tests
+ 
+     @property
+     def port(self):
+@@ -153,7 +164,7 @@ class Settings:
+         home = Path.home()
+         return (self.units == PUBLIC_UNITS and CHECKOUT == home / "show" / "agent-percent"
+                 and self.show_env == home / "show.env" and self.deploy_env == home / "deploy.env"
+-                and not self.monitor_state and not self.monitor_home
++                and not self.monitor_state and not self.monitor_home and not self.board_state
+                 and "AGENT_PERCENT_DEPLOY_STATE" not in os.environ)
+ 
+ 
+@@ -556,12 +567,14 @@ def render(text, settings):
+         return text
+     text = (text.replace(LIVE_CHECKOUT, str(CHECKOUT)).replace("%h/show.env", str(settings.show_env))
+             .replace("%h/deploy.env", str(settings.deploy_env)))
+-    text = re.sub(r"(?<![\w/.-])agent-percent-(show|page|updating|deploy|monitor)\b",
++    text = re.sub(r"(?<![\w/.-])agent-percent-(show|page|updating|deploy|monitor|board-status)\b",
+                   lambda m: f"{settings.units}-{m[1]}", text)
+     extra = [f"Environment=AGENT_PERCENT_UNITS={settings.units}", f"Environment=AGENT_PERCENT_DEPLOY_STATE={settings.state}",
+              f"Environment=DEPLOY_ENV={settings.deploy_env}", f"Environment=SHOW_ENV={settings.show_env}"]
+     if settings.monitor_state:
+         extra.append(f"Environment=AGENT_PERCENT_MONITOR_STATE={settings.monitor_state}")
++    if settings.board_state:  # every unit: the board status writes the folder and the page reads it
++        extra.append(f"Environment=AGENT_PERCENT_BOARD_STATE={settings.board_state}")
+     if settings.monitor_home and "infra/monitor/monitor.py run" in text:  # the monitor's own unit only
+         extra.append(f"Environment=HOME={settings.monitor_home}")
+     for line in extra:
+@@ -1214,6 +1227,7 @@ def install(settings):
+     wanted.units, wanted.state, wanted.unit_dir = settings.units, settings.state, settings.unit_dir
+     wanted.show_env, wanted.deploy_env = settings.show_env, settings.deploy_env
+     wanted.monitor_state, wanted.monitor_home = settings.monitor_state, settings.monitor_home
++    wanted.board_state = settings.board_state
+     strict(wanted)
+     text = "".join(f"{k}={values[k]}\n" for k in SETTINGS_KEYS if k in values)
+     if any(c in text.replace("\n", "") for c in "\r\0"):

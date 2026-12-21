@@ -9,6 +9,9 @@ itself (AP-24). It replaces show-checkout for every later step; the steps and th
                           monitor and the board status, from this checkout, as timers of the project's user; idempotent
     deploy brief          the deploy's open alarms, for the admin session's start (nothing when there is none)
 
+A deploy, by the timer or by hand, first puts missing or different units in place and switches a timer it has never
+switched on, on (AP-68); it looks again after a deploy that passed. A run whose units are not in place ends with 1.
+
 It acts only on the names of its settings (AGENT_PERCENT_PORT, LAB_NAME, AGENT_PERCENT_HOST from its own settings
 file, AGENT_PERCENT_UNITS for the unit names): a clone marked `show` only on the public ones, a clone marked `test`
 only on others. It prints fixed words, a part's letter, numbers and short commits, never a host name, an address, a
@@ -45,6 +48,7 @@ LIVE_CHECKOUT = "%h/show/agent-percent"   # how the units in the repository name
 LS_REMOTE_SECONDS = 30     # one look at the public repository
 GIT_SECONDS = 60           # a fetch, an archive, a checkout
 SYSTEMCTL_SECONDS = 60     # a start or a stop of the page or the stand-in
+SETTLE_SECONDS = 20        # a reload, or a timer switched on, by settle_units (AP-68); inside SLACK
 SHOW_START_SECONDS = 900   # TimeoutStartSec of agent-percent-show.service
 SHOW_STOP_SECONDS = 120    # its stop, with room
 RESTART_SECONDS = SHOW_START_SECONDS + SHOW_STOP_SECONDS
@@ -88,6 +92,9 @@ UNIT_FILES = {  # the units a deploy installs, from the commit it deploys
     "board-status.timer": "infra/prod-server/agent-percent-board-status.timer",
 }
 TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer")
+# Switched on by `deploy install` before units.json existed: the automatic path never switches these on, so that a lost
+# units.json does not bring back a monitor that a person turned off (AP-68).
+BY_HAND = ("deploy.timer", "monitor.timer")
 # Unit files that sit beside the installed ones but that no deploy installs yet, each with the ticket that installs it.
 # That ticket moves its files into UNIT_FILES; a test requires every other unit file of the folders in UNIT_FILES and
 # every ticket named here to be still open (AP-61).
@@ -100,7 +107,8 @@ NOT_YET_INSTALLED = {
 NOTHING = ("docs/", "board/", "runs/", "tools/", ".claude/", ".github/", "admin/", "infra/monitor/", "infra/prod-server/",
            "infra/README.md", "README.md", "STATUS.md", "CHANGELOG.md", "CLAUDE.md")
 GROUPS = ("nothing", "page", "show")
-RESULTS_WORDS = ("deployed", "held", "build-failed", "rolled-back", "rollback-failed", "failed-no-target", "recovered")
+RESULTS_WORDS = ("deployed", "held", "build-failed", "rolled-back", "rollback-failed", "failed-no-target", "recovered",
+                 "units-installed", "units-failed")
 SETTINGS_KEYS = ("AGENT_PERCENT_HOST", "LAB_NAME", "AGENT_PERCENT_PORT")
 
 
@@ -240,6 +248,7 @@ class State:
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock_fd = None
         self.damaged = False
+        self.unsettled = False  # the last look at the units found them not in place (settle_units)
 
     def mend(self, name):
         """A file of the state that is not a regular file is set aside, with an alarm; the path it was is then free."""
@@ -444,6 +453,7 @@ ALARM_WORDS = {
     "state-damaged": "a file of the deploy's state was damaged: a list (the good or the failed commits) was written "
                      "again with what could be read, a file of another shape was set aside as <name>.damaged; a "
                      "failed commit it named may be tried once more",
+    "units-failed": "the units of {commit} are not all in place, or a timer is not switched on; every poll tries again",
 }
 
 
@@ -600,6 +610,74 @@ def install_units(settings, commit):
         write(target, new)
         touched = True
     return touched
+
+
+def install_units_needed(settings, commit):
+    for role, path in UNIT_FILES.items():
+        text = git("show", f"{commit}:{path}", check=False)
+        name, kind = role.split(".")
+        target = settings.unit_dir / f"{settings.unit(name)}.{kind}"
+        if text and (not target.is_file() or read_bytes(target) != render(text, settings).encode()):
+            return True
+    return False
+
+
+def settle_units(settings, state):
+    """The units of the checked-out commit in place, and each new timer switched on once (AP-68). A merge that adds a unit
+    is taken by the script before it, whose lists lack the unit, so every run looks again; nothing is restarted here and
+    no commit is judged. units.json holds `on`, the timers switched on once: systemd answers `disabled` for a timer never
+    enabled and for one a person turned off, and only the first is switched on. `open` is work begun and not finished."""
+    state.unsettled = False
+    commit = head()
+    if commit is None or commit in state.commits("failed"):
+        return
+    note = state.read("units.json", {})
+    on = note.get("on") if isinstance(note.get("on"), list) else []
+    on = [timer for timer in TIMERS if timer in on]
+    wrong = []
+    try:
+        due = [timer for timer in TIMERS if timer not in on and timer not in BY_HAND
+               and git("show", f"{commit}:{UNIT_FILES[timer]}", check=False)]
+        if not due and not note.get("open") and not install_units_needed(settings, commit):
+            if on != note.get("on", []):
+                state.write("units.json", json.dumps({"on": on, "open": False}))
+            return
+        state.write("units.json", json.dumps({"on": on, "open": True}))
+        with contextlib.suppress(OSError):  # a file that could not be written is found again below
+            install_units(settings, commit)
+        if not systemctl("daemon-reload", seconds=SETTLE_SECONDS):
+            wrong.append("the manager did not reload")
+        for timer in due:
+            name, kind = timer.split(".")
+            if systemctl("enable", "--now", f"{settings.unit(name)}.{kind}", seconds=SETTLE_SECONDS):
+                on.append(timer)
+            else:
+                wrong.append(f"{timer} is not switched on")
+        if install_units_needed(settings, commit):
+            wrong.append("a unit file is missing or different")
+        state.write("units.json", json.dumps({"on": on, "open": bool(wrong)}))
+    except OSError:
+        wrong.append("a file could not be read or written")
+    state.unsettled = bool(wrong)
+    fields = {"started": now_iso(), "before": commit, "target": commit, "after": commit, "group": "nothing"}
+    alarms = [a for a in state.read("alarms.json", []) if isinstance(a, dict)]
+    if not wrong:
+        say(f"the units of {short(commit)} are in place" + "".join(f"; {timer} switched on" for timer in due))
+        kept = [a for a in alarms if a.get("kind") != "units-failed"]
+        if kept != alarms:
+            state.write("alarms.json", json.dumps(kept))
+        record(state, fields | {"result": "units-installed"})
+        return
+    say(f"the units of {short(commit)} are not all in place ({'; '.join(wrong)}); the next poll tries again", True)
+    with contextlib.suppress(OSError):  # a full disk must not stop the deploy of a merge
+        if not any(a.get("kind") == "units-failed" and a.get("commit") == commit for a in alarms):
+            alarm(state, "warning", "units-failed", commit)
+            record(state, fields | {"result": "units-failed"})
+
+
+def ended(state, code):
+    """The exit code of a run: a failed repair of the units wins, so that no other end hides it."""
+    return FAILED if state is not None and state.unsettled else code
 
 
 # ----- docker
@@ -1009,7 +1087,12 @@ def stand_in_failed(settings, before, target):
 
 
 def switch(settings, commit, group, units_changed):
-    if install_units(settings, commit) or units_changed:
+    try:
+        touched = install_units(settings, commit)
+    except OSError:  # some files may be written already, so the manager reloads; settle_units tells and tries again
+        say("a unit could not be written; the deploy goes on", True)
+        touched = True
+    if touched or units_changed:
         systemctl("daemon-reload")
     git("checkout", "--quiet", "--detach", commit)
     return restart(settings, group)
@@ -1037,7 +1120,7 @@ def deploy(settings, state, target_text, auto=False):
     fetch()
     target = resolve(target_text)
     before = head()
-    if target == before and not install_units_needed(settings, target):
+    if target == before:  # its units were looked at already, at the start of the run
         say(f"already at {short(target)} on main; nothing to do")
         return OK
     fields = {"started": now_iso(), "before": before, "target": target, "ticket": ticket_of(target)}
@@ -1076,16 +1159,6 @@ def deploy(settings, state, target_text, auto=False):
         finally:
             remove_tree(build_folder)
     return switch_and_check(settings, state, fields, before, target, group, units, lab)
-
-
-def install_units_needed(settings, commit):
-    for role, path in UNIT_FILES.items():
-        text = git("show", f"{commit}:{path}", check=False)
-        name, kind = role.split(".")
-        target = settings.unit_dir / f"{settings.unit(name)}.{kind}"
-        if text and (not target.is_file() or read_bytes(target) != render(text, settings).encode()):
-            return True
-    return False
 
 
 def switch_and_check(settings, state, fields, before, target, group, units, lab):
@@ -1135,6 +1208,8 @@ def switch_and_check(settings, state, fields, before, target, group, units, lab)
             state.write("alarms.json", json.dumps(kept[-1:] if state.damaged else []))
         record(state, fields)
         say(f"{fields['result']}: {short(fields.get('before'))} -> {short(fields.get('after'))}")
+        if outcome == OK:
+            settle_units(settings, state)
         return outcome
     finally:
         if probe and probe.is_alive():
@@ -1221,7 +1296,7 @@ def settings_from(path):
     return found
 
 
-def install(settings):
+def install(settings, state):
     values = settings_from(settings.show_env)
     wanted = Settings({**os.environ, **{k: values.get(k, "") for k in SETTINGS_KEYS}})
     wanted.units, wanted.state, wanted.unit_dir = settings.units, settings.state, settings.unit_dir
@@ -1258,6 +1333,8 @@ def install(settings):
         if not systemctl("enable", "--now", f"{wanted.unit(name)}.{kind}"):
             say(f"the timer {wanted.unit(name)}.{kind} could not be enabled", True)
             return FAILED
+    note = state.read("units.json", {})
+    state.write("units.json", json.dumps({"on": list(TIMERS), "open": bool(note.get("open"))}))
     linger = run(["loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value"], 20, check=False)[1].strip()
     say(f"timers enabled; Linger={linger if linger in ('yes', 'no') else 'unknown'}")
     return OK
@@ -1289,23 +1366,25 @@ def main(argv=None):
         remove_tree(state.folder / "snapshot")
         remove_tree(state.folder / "build")
         if command == "install":
-            return install(settings)
+            return install(settings, state)
         check_checkout(settings)
         if command == "health":
             commit = resolve(argv[1]) if len(argv) > 1 else head()
             parts = health(settings, commit, "show", True)
             say("health: " + " ".join(f"{p} {v}" for p, v in parts.items()))
             return OK if passed(parts) else FAILED
+        settle_units(settings, state)
         recovered = recover(settings, state)
         if recovered is not None and command == "auto":
-            return recovered
-        return deploy(settings, state, argv[0] if command not in ("", "auto") else "origin/main", auto=command == "auto")
+            return ended(state, recovered)
+        return ended(state, deploy(settings, state, argv[0] if command not in ("", "auto") else "origin/main",
+                                   auto=command == "auto"))
     except Refused as refusal:
         say(f"refused: {refusal}", True)
-        return REFUSED
+        return ended(state, REFUSED)
     except Unreachable as error:
         say(f"unreachable: {error}; nothing was changed", True)
-        return UNREACHABLE
+        return ended(state, UNREACHABLE)
     except Exception as error:  # a trace could show a path, a name or a body
         say(f"the deploy failed ({type(error).__name__})", True)
         return FAILED

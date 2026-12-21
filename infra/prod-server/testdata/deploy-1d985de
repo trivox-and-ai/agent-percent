@@ -1,0 +1,1318 @@
+#!/usr/bin/env python3
+"""Brings the show's own checkout to a commit of main, restarts only what changed, checks its health and rolls back by
+itself (AP-24). It replaces show-checkout for every later step; the steps and the limits are in README.md beside it.
+
+    deploy [commit|tag]   the newest main by default; a commit or a tag must be on main
+    deploy auto           the timer's call: the newest main when it is new and has not failed before
+    deploy health [commit]  the four health parts against the running show, by hand (the deployed commit by default)
+    deploy install        the deploy's settings file and the units of the deploy, the page, the stand-in, the
+                          monitor and the board status, from this checkout, as timers of the project's user; idempotent
+    deploy brief          the deploy's open alarms, for the admin session's start (nothing when there is none)
+
+It acts only on the names of its settings (AGENT_PERCENT_PORT, LAB_NAME, AGENT_PERCENT_HOST from its own settings
+file, AGENT_PERCENT_UNITS for the unit names): a clone marked `show` only on the public ones, a clone marked `test`
+only on others. It prints fixed words, a part's letter, numbers and short commits, never a host name, an address, a
+response body or a raw error. Exit: 0 done or nothing to do, 1 failed (rolled back or not), 2 refused, 3 held by the
+disk, 4 another deploy is running, 5 the public repository did not answer.
+"""
+import contextlib
+import errno
+import fcntl
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import tomllib
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from stat import S_ISDIR, S_ISREG
+
+HERE = Path(__file__).resolve().parent
+CHECKOUT = HERE.parents[1]
+RESULTS = CHECKOUT / "services" / "runner" / "results"
+MONITOR = CHECKOUT / "infra" / "monitor" / "monitor.py"   # the running checkout's resource monitor (AP-40)
+PUBLIC_PORT, PUBLIC_LAB, PUBLIC_UNITS = 8018, "agent-percent-lab", "agent-percent"
+LIVE_CHECKOUT = "%h/show/agent-percent"   # how the units in the repository name the show's checkout
+
+# The limits (README.md, "The limits"). Starting values of the plan; a change names its reason in a run record.
+LS_REMOTE_SECONDS = 30     # one look at the public repository
+GIT_SECONDS = 60           # a fetch, an archive, a checkout
+SYSTEMCTL_SECONDS = 60     # a start or a stop of the page or the stand-in
+SHOW_START_SECONDS = 900   # TimeoutStartSec of agent-percent-show.service
+SHOW_STOP_SECONDS = 120    # its stop, with room
+RESTART_SECONDS = SHOW_START_SECONDS + SHOW_STOP_SECONDS
+BUILD_SECONDS = 600
+IDEA_LIMIT = 600           # how long a running idea is waited for
+HEALTH_SECONDS = 120       # the health check, from the moment the show's unit is active
+HEALTH_EVERY = 5
+PROBE_HTTP = 3
+PROBE_DOCKER = 10
+STORY_CAP = 2 * 2 ** 20
+PICTURE_CAP = 4 * 2 ** 20
+PAGE_CAP = 2 * 2 ** 20
+DIFF_CAP = 2 ** 20         # bytes of `git diff --name-only`; more counts as a change of everything
+IDEAS_TAIL = 64 * 1024
+SNAPSHOT_COPY = 8 * 2 ** 20  # files up to this are copied for results-check, larger ones linked
+LIST_CAP = 200             # failed and good commits
+RECORDS_BYTES = 2 ** 20    # deploys.jsonl, two old copies
+SHOWN_RECORDS = 50         # results/deploys.json, served at /deploys
+HEADROOM = 1.5             # free space must exceed the monitor's critical level plus this many lab images
+SLACK = 300                # every other step together (git, docker inspect, the checks of AP-43, a stop of the page)
+# The longest a deploy may run: one fetch and one build, the idea's wait, and two restarts with their health checks
+# and the page's start (the deploy's own and a rollback's). agent-percent-deploy.service's TimeoutStartSec is not less.
+WORST_CASE = (GIT_SECONDS + BUILD_SECONDS + IDEA_LIMIT
+              + 2 * (RESTART_SECONDS + HEALTH_SECONDS + 3 * SYSTEMCTL_SECONDS) + SLACK)
+
+OK, FAILED, REFUSED, HELD, BUSY, UNREACHABLE = 0, 1, 2, 3, 4, 5
+COMMIT = re.compile(r"[0-9a-f]{40}")
+TICKET = re.compile(r"\bAP-[0-9]{1,6}\b")
+TARGET = re.compile(r"[0-9a-f]{7,40}|origin/main|[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+UNITS_FORM = re.compile(r"agent-percent(-[a-z0-9]+){0,4}")
+UNIT_FILES = {  # the units a deploy installs, from the commit it deploys
+    "show.service": "infra/prod-server/agent-percent-show.service",
+    "page.socket": "infra/prod-server/agent-percent-page.socket",
+    "page.service": "infra/prod-server/agent-percent-page.service",
+    "updating.service": "infra/prod-server/agent-percent-updating.service",
+    "deploy.service": "infra/prod-server/agent-percent-deploy.service",
+    "deploy.timer": "infra/prod-server/agent-percent-deploy.timer",
+    "monitor.service": "infra/monitor/agent-percent-monitor.service",
+    "monitor.timer": "infra/monitor/agent-percent-monitor.timer",
+    "board-status.service": "infra/prod-server/agent-percent-board-status.service",
+    "board-status.timer": "infra/prod-server/agent-percent-board-status.timer",
+}
+TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer")
+# Unit files that sit beside the installed ones but that no deploy installs yet, each with the ticket that installs it.
+# That ticket moves its files into UNIT_FILES; a test requires every other unit file of the folders in UNIT_FILES and
+# every ticket named here to be still open (AP-61).
+NOT_YET_INSTALLED = {
+    # AP-25 built the development-state exporter; installing and proving it on the server is AP-47's (AP-25's plan).
+    "infra/prod-server/agent-percent-devstate.service": "AP-47",
+    "infra/prod-server/agent-percent-devstate.timer": "AP-47",
+}
+# What a changed path restarts; a path that is not listed restarts the show (more, never less).
+NOTHING = ("docs/", "board/", "runs/", "tools/", ".claude/", ".github/", "admin/", "infra/monitor/", "infra/prod-server/",
+           "infra/README.md", "README.md", "STATUS.md", "CHANGELOG.md", "CLAUDE.md")
+GROUPS = ("nothing", "page", "show")
+RESULTS_WORDS = ("deployed", "held", "build-failed", "rolled-back", "rollback-failed", "failed-no-target", "recovered")
+SETTINGS_KEYS = ("AGENT_PERCENT_HOST", "LAB_NAME", "AGENT_PERCENT_PORT")
+
+
+class Refused(Exception):
+    """A refusal in fixed words; nothing was changed."""
+
+
+class Unreachable(Exception):
+    pass
+
+
+def say(words, error=False):
+    print(words, file=sys.stderr if error else sys.stdout, flush=True)
+
+
+def home_relative(path):
+    text, home = str(path), str(Path.home())
+    return "~" + text[len(home):] if text == home or text.startswith(home + "/") else text
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def short(commit):
+    return commit[:7] if isinstance(commit, str) and COMMIT.fullmatch(commit) else "none"
+
+
+# ----- settings
+
+
+class Settings:
+    def __init__(self, env=None):
+        env = os.environ if env is None else env
+        home = Path.home()
+        self.port_text = env.get("AGENT_PERCENT_PORT") or str(PUBLIC_PORT)
+        self.lab = env.get("LAB_NAME") or PUBLIC_LAB
+        self.hosts = [h.strip() for h in (env.get("AGENT_PERCENT_HOST") or "").split(",") if h.strip()]
+        self.units = env.get("AGENT_PERCENT_UNITS") or PUBLIC_UNITS
+        state_home = Path(env.get("XDG_STATE_HOME") or home / ".local" / "state")
+        self.state = Path(env.get("AGENT_PERCENT_DEPLOY_STATE") or state_home / "agent-percent-deploy")
+        self.unit_dir = Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "systemd" / "user"
+        self.show_env = Path(env.get("SHOW_ENV") or home / "show.env")
+        self.deploy_env = Path(env.get("DEPLOY_ENV") or home / "deploy.env")
+        self.monitor_state = env.get("AGENT_PERCENT_MONITOR_STATE") or ""
+        self.monitor_home = env.get("AGENT_PERCENT_MONITOR_HOME") or ""
+        self.board_state = env.get("AGENT_PERCENT_BOARD_STATE") or ""  # AP-61: the board status's folder, for tests
+
+    @property
+    def port(self):
+        return int(self.port_text)
+
+    @property
+    def host(self):
+        return self.hosts[0] if self.hosts else "127.0.0.1"
+
+    def unit(self, role):
+        return f"{self.units}-{role}"
+
+    def live_paths(self):
+        home = Path.home()
+        return (self.units == PUBLIC_UNITS and CHECKOUT == home / "show" / "agent-percent"
+                and self.show_env == home / "show.env" and self.deploy_env == home / "deploy.env"
+                and not self.monitor_state and not self.monitor_home and not self.board_state
+                and "AGENT_PERCENT_DEPLOY_STATE" not in os.environ)
+
+
+def strict(settings):
+    """The names in their one form (services/runner/guard's), and the mark of the clone coupled to them."""
+    text = settings.port_text
+    if not (text.isascii() and text.isdigit() and not text.startswith("0") and int(text) <= 65535):
+        raise Refused("AGENT_PERCENT_PORT must be a plain port number such as 8028")
+    if not (settings.lab == PUBLIC_LAB or re.fullmatch(r"agent-percent-lab-[a-z0-9][a-z0-9-]{0,45}", settings.lab)):
+        raise Refused("LAB_NAME must be agent-percent-lab-<lowercase letters, digits and dashes>")
+    if not UNITS_FORM.fullmatch(settings.units):
+        raise Refused("AGENT_PERCENT_UNITS must be agent-percent-<lowercase letters and digits>")
+    mark = git("config", "--local", "--get", "agent-percent.checkout", check=False).strip()
+    public = [settings.port == PUBLIC_PORT, settings.lab == PUBLIC_LAB, settings.units == PUBLIC_UNITS]
+    if mark == "show" and not all(public):
+        raise Refused("the show's own checkout acts only on the public port, lab and units")
+    if mark == "test" and any(public):
+        raise Refused("a test checkout acts only on a port, a lab and units that are not the public ones")
+    if mark not in ("show", "test"):
+        raise Refused("this checkout is not marked as the show's (agent-percent.checkout=show) or as a test's")
+    return mark
+
+
+# ----- processes
+
+
+def git_env():
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return env | {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
+                  "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false", "LC_ALL": "C"}
+
+
+def run(args, seconds, env=None, check=True, data=False):
+    """A child with its own time limit; its output is returned, never printed. A timeout is a failure."""
+    try:
+        done = subprocess.run(args, capture_output=True, timeout=seconds, env=env, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        if check:
+            raise RuntimeError("timeout")
+        return 124, b"" if data else ""
+    except OSError:
+        if check:
+            raise RuntimeError("not found")
+        return 127, b"" if data else ""
+    if check and done.returncode != 0:
+        raise RuntimeError("failed")
+    out = done.stdout if data else done.stdout.decode("utf-8", "replace")
+    return out if check else (done.returncode, out)
+
+
+def git(*args, check=True, seconds=None, network=False, data=False):
+    seconds = GIT_SECONDS if seconds is None else seconds
+    prefix = ["git", "-C", str(CHECKOUT)] + (["-c", "credential.helper=", "-c", "core.askPass=/bin/false"] if network else [])
+    result = run([*prefix, *args], seconds, env=git_env(), check=check, data=data)
+    return result if check else result[1] if result[0] == 0 else ("" if not data else b"")
+
+
+def systemctl(*args, seconds=None):
+    code, _ = run(["systemctl", "--user", *args], SYSTEMCTL_SECONDS if seconds is None else seconds, check=False)
+    return code == 0
+
+
+def docker(*args, seconds=None):
+    return run(["docker", *args], PROBE_DOCKER if seconds is None else seconds, check=False)
+
+
+# ----- the state folder
+
+
+class State:
+    def __init__(self, settings):
+        self.folder = settings.state
+        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.lock_fd = None
+        self.damaged = False
+
+    def mend(self, name):
+        """A file of the state that is not a regular file is set aside, with an alarm; the path it was is then free."""
+        path = self.folder / name
+        if set_aside(path):
+            self.damaged = True
+            alarm(self, "warning", "state-damaged")
+        return path
+
+    def write(self, name, text):
+        write(self.mend(name), text)
+
+    def lock(self):
+        """The deploy's lock; the kernel lets it go when the holder dies. Its descriptor is never inherited."""
+        fd = os.open(self.mend("lock"), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self.lock_fd = fd
+        return True
+
+    def commits(self, name):
+        """The commits of a list. Any bytes are read (a crash, a full disk or a person may have damaged the file): what
+        is not a commit is dropped, the list is written again clean, and an alarm says so once."""
+        data = read_bytes(self.mend(name), LIST_CAP * 50)
+        if data is None:
+            return []
+        words = data.decode("ascii", "replace").split()
+        found = [word for word in words if COMMIT.fullmatch(word)]
+        if len(found) != len(words) or (data and not data.endswith(b"\n")):
+            with contextlib.suppress(OSError):
+                self.write(name, "".join(c + "\n" for c in found))
+                alarm(self, "warning", "state-damaged")
+            self.damaged = True
+        return found
+
+    def add(self, name, commit, keep=None):
+        found = [c for c in self.commits(name) if c != commit] + [commit]
+        while len(found) > LIST_CAP:  # the newest are kept; one that must stay (main's head) is never dropped
+            drop = next((c for c in found if c != keep), None)
+            found.remove(drop)
+        self.write(name, "".join(c + "\n" for c in found))
+
+    def read(self, name, default):
+        """A JSON file of the state, or the default when it is missing, damaged (any bytes) or of another shape."""
+        try:
+            value = json.loads(read_bytes(self.mend(name), 2 ** 20))
+        except (TypeError, ValueError, RecursionError):
+            return default
+        return value if isinstance(value, type(default)) else default
+
+
+def open_regular(path):
+    """A regular file opened for reading, or None when it is missing, unreadable or of another shape: a folder, a pipe
+    (never waited on: it is opened without blocking and then left alone), a device or a link to nowhere."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if S_ISREG(os.fstat(fd).st_mode):
+            return os.fdopen(fd, "rb")
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def read_bytes(path, cap=-1):
+    """A file as bytes (at most `cap`), or None when it cannot be read or is not a regular file: a comparison then
+    finds it different and writes it again."""
+    file = open_regular(path)
+    if file is None:
+        return None
+    try:
+        with file:
+            return file.read(cap)
+    except OSError:
+        return None
+
+
+def set_aside(path):
+    """A path the deploy writes that is not a regular file (a folder, a pipe, a link) is moved aside to <name>.damaged,
+    never emptied and never written through; True when it was."""
+    try:
+        if S_ISREG(os.lstat(path).st_mode):
+            return False
+    except OSError:
+        return False
+    aside = path.with_name(path.name + ".damaged")
+    remove_tree(aside)
+    try:
+        path.rename(aside)
+    except OSError:
+        remove_tree(path)
+    return True
+
+
+def write(path, text, mode=None):
+    """A reader sees the old file or the new one, never a part. What stands in the way is set aside first."""
+    new = path.with_name(path.name + ".new")
+    set_aside(new)
+    set_aside(path)
+    new.write_text(text)
+    if mode is not None:
+        new.chmod(mode)
+    new.replace(path)
+
+
+def remove_tree(path):
+    shutil.rmtree(path, ignore_errors=True)
+    if path.exists() or path.is_symlink():
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def private_folder(path):
+    remove_tree(path)
+    path.mkdir(mode=0o700)
+    path.chmod(0o700)
+    return path
+
+
+# ----- records, alarms
+
+
+def record(state, fields):
+    """One public record from fixed fields only: times, 40-hex commits, a ticket key, closed words, numbers."""
+    def commit(value):
+        return value if isinstance(value, str) and COMMIT.fullmatch(value) else None
+
+    def word(value, allowed):
+        return value if value in allowed else None
+
+    def number(value):
+        return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 10 ** 9 else None
+
+    missed = fields.get("not_copied")
+    missed = missed if isinstance(missed, list) else None
+    parts = fields.get("health") or {}
+    back = fields.get("rollback")
+    clean = {
+        "started": fields.get("started") if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", str(fields.get("started"))) else None,
+        "ended": now_iso(),
+        "before": commit(fields.get("before")), "target": commit(fields.get("target")), "after": commit(fields.get("after")),
+        "ticket": fields.get("ticket") if TICKET.fullmatch(str(fields.get("ticket"))) else None,
+        "result": word(fields.get("result"), RESULTS_WORDS),
+        "group": word(fields.get("group"), GROUPS),
+        "restarted": [r for r in fields.get("restarted", []) if r in ("page", "show")],
+        "updating_seconds": number(fields.get("updating_seconds")),
+        "idea": word(fields.get("idea"), ("none", "ended", "cut")),
+        "health": {p: word(parts.get(p), ("pass", "fail", "skip")) for p in "abcd"} if parts else None,
+        "rollback": {"to": commit(back.get("to")),
+                     "health": {p: word((back.get("health") or {}).get(p), ("pass", "fail", "skip")) for p in "abcd"}}
+        if isinstance(back, dict) else None,
+        "checks": {"public_check": number(fields.get("public_check")), "downtime_seconds": number(fields.get("downtime")),
+                   "results_check": word(fields.get("results_check"), ("ok", "failed", "not-run")),
+                   "not_copied_count": len(missed) if missed is not None else None,
+                   "not_copied": [named(m) for m in missed[:NAMES_SHOWN]] if missed is not None else None},
+        "image_mb": number(fields.get("image_mb")),
+        "free_mb": number(fields.get("free_mb")),
+    }
+    line = json.dumps(clean, sort_keys=True)
+    log = state.mend("deploys.jsonl")
+    if log.exists() and log.stat().st_size + len(line) > RECORDS_BYTES:
+        for older, newer in (("deploys.jsonl.2", "deploys.jsonl.1"), ("deploys.jsonl.1", "deploys.jsonl")):
+            state.mend(older)
+            if state.mend(newer).exists():
+                (state.folder / newer).replace(state.folder / older)
+    with open(os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600), "a") as out:
+        out.write(line + "\n")
+    recent = [r for r in state.read("recent.json", []) if isinstance(r, dict)][-(SHOWN_RECORDS - 1):] + [clean]
+    state.write("recent.json", json.dumps(recent))
+    try:
+        RESULTS.mkdir(parents=True, exist_ok=True)
+        write(RESULTS / "deploys.json", json.dumps(recent))
+    except OSError:
+        pass
+    return clean
+
+
+def alarm(state, level, kind, commit=None, ticket=None, to=None, settings_hint=False):
+    alarms = [a for a in state.read("alarms.json", []) if isinstance(a, dict)][-19:]
+    alarms.append({"level": level, "kind": kind, "at": now_iso(), "commit": commit if commit and COMMIT.fullmatch(commit) else None,
+                   "ticket": ticket if ticket and TICKET.fullmatch(ticket) else None,
+                   "to": to if to and COMMIT.fullmatch(to) else None, "settings": bool(settings_hint)})
+    state.write("alarms.json", json.dumps(alarms))
+
+
+ALARM_WORDS = {
+    "rolled-back": "the deploy of {commit}{ticket} failed its health check and was rolled back to {to}; it is not tried "
+                   "again by itself, a newer merge deploys normally (reopen the ticket)",
+    "rollback-failed": "the deploy of {commit}{ticket} failed its health check and the rollback to {to} failed too: the "
+                       "page says that the update failed, and nothing more is tried",
+    "failed-no-target": "the deploy of {commit}{ticket} failed its health check and there is no commit to roll back to: "
+                        "the page says that the update failed, and nothing more is tried",
+    "half-way": "an earlier deploy stopped half-way (to {commit}); it was finished or rolled back",
+    "state-damaged": "a file of the deploy's state was damaged: a list (the good or the failed commits) was written "
+                     "again with what could be read, a file of another shape was set aside as <name>.damaged; a "
+                     "failed commit it named may be tried once more",
+}
+
+
+def brief(state):
+    alarms = [a for a in state.read("alarms.json", []) if isinstance(a, dict) and a.get("kind") in ALARM_WORDS]
+    if not alarms:
+        return ""
+    lines = [f"Deploy: {len(alarms)} open alarm(s)."]
+    for a in alarms:
+        text = ALARM_WORDS[a["kind"]].format(commit=short(a.get("commit")), to=short(a.get("to")),
+                                             ticket=f" ({a['ticket']})" if a.get("ticket") and TICKET.fullmatch(a["ticket"]) else "")
+        hint = " The health part (a) failed on both: the settings may have changed (run `deploy install` again)." \
+            if a.get("settings") else ""
+        lines.append(f"- {a.get('level') if a.get('level') in ('warning', 'critical') else 'warning'}: {text}.{hint}")
+    return "\n".join(lines) + "\n"
+
+
+# ----- the checkout
+
+
+def check_checkout(settings):
+    mark = strict(settings)
+    url = git("config", "--get", "remote.origin.url", check=False).strip()
+    if not url or "@" in url:
+        raise Refused("the repository address carries a name or a credential, or there is none; the clone reads the "
+                      "public repository with none")
+    own = git("rev-parse", "--path-format=absolute", "--git-dir", check=False).strip()
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", check=False).strip()
+    if not own or own != common:
+        raise Refused(f"{home_relative(CHECKOUT)} is a worktree, not the clone's own folder")
+    if git("status", "--porcelain", check=False).strip():
+        raise Refused(f"the checkout has local changes, and nothing was changed: git -C {home_relative(CHECKOUT)} status")
+    guard = CHECKOUT / "services" / "runner" / "guard"
+    if guard.is_file():  # the strict forms of the show's own guard, called, not copied
+        env = {**os.environ, "AGENT_PERCENT_PORT": settings.port_text, "LAB_NAME": settings.lab}
+        code, _ = run(["sh", str(guard), "start"], 30, env=env, check=False)
+        if code != 0 and mark == "test":
+            raise Refused("services/runner/guard refuses these names")
+    return mark
+
+
+def ls_remote():
+    """The commit main's head names in the public repository: exactly one line of 40 hex and the ref, or Unreachable."""
+    try:
+        out = git("ls-remote", "--quiet", "origin", "refs/heads/main", seconds=LS_REMOTE_SECONDS, network=True)
+    except RuntimeError:
+        raise Unreachable("the public repository did not answer")
+    lines = out[:4096].splitlines()
+    if len(lines) != 1 or not re.fullmatch(r"[0-9a-f]{40}\trefs/heads/main", lines[0]):
+        raise Unreachable("the answer of the public repository is not one commit of main")
+    return lines[0][:40]
+
+
+def fetch():
+    try:
+        git("fetch", "--quiet", "--no-recurse-submodules", "--tags", "origin",
+            "+refs/heads/main:refs/remotes/origin/main", network=True)
+    except RuntimeError:
+        raise Unreachable("the public repository did not answer")
+
+
+def resolve(target):
+    if not TARGET.fullmatch(target) or ".." in target or target.endswith(".lock"):
+        raise Refused("a target is a commit, origin/main or a tag name")
+    commit = git("rev-parse", "--verify", "--quiet", "--end-of-options", f"{target}^{{commit}}", check=False).strip()
+    if not COMMIT.fullmatch(commit):
+        raise Refused("no such commit or tag")
+    if subprocess.run(["git", "-C", str(CHECKOUT), "merge-base", "--is-ancestor", commit, "origin/main"],
+                      env=git_env(), capture_output=True, timeout=GIT_SECONDS).returncode != 0:
+        raise Refused(f"{short(commit)} is not a commit of main, and nothing was changed")
+    return commit
+
+
+def head():
+    out = git("rev-parse", "HEAD", check=False).strip()
+    return out if COMMIT.fullmatch(out) else None
+
+
+def ticket_of(commit):
+    subject = git("log", "-1", "--format=%s", commit, check=False)[:300]
+    found = TICKET.search(subject)
+    return found[0] if found else None
+
+
+def changed(before, target):
+    """(group, lab changed, units changed) from the paths that differ; a list too long to read counts as everything."""
+    try:  # read up to the cap, then the child is ended: a change of any size neither stalls nor fills memory
+        with subprocess.Popen(["git", "-C", str(CHECKOUT), "diff", "--no-renames", "--name-only", "-z", before, target],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git_env()) as proc:
+            data = proc.stdout.read(DIFF_CAP + 1)
+            proc.kill()
+            proc.wait(timeout=GIT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return "show", True, True
+    if len(data) > DIFF_CAP:
+        return "show", True, True
+    names = [n.decode("utf-8", "replace") for n in data.split(b"\0") if n]
+    show = page = lab = units = False
+    for name in names:
+        if name.startswith(("infra/prod-server/", "infra/monitor/")) and name.endswith((".service", ".timer")):
+            units = True
+            show = show or name.startswith("infra/prod-server/")
+        elif name.startswith("services/runner/"):
+            show = True
+            lab = lab or name.startswith("services/runner/lab/")
+        elif name.startswith("services/web/"):
+            page = True
+        elif name.startswith(NOTHING) or (("/" not in name) and name.endswith(".md")):
+            pass
+        else:
+            show = True
+    return ("show" if show else "page" if page else "nothing"), lab, units
+
+
+# ----- units
+
+
+def render(text, settings):
+    text = text.replace("@CHECKOUT@", str(CHECKOUT)).replace("@PORT@", settings.port_text)
+    if settings.live_paths():
+        return text
+    text = (text.replace(LIVE_CHECKOUT, str(CHECKOUT)).replace("%h/show.env", str(settings.show_env))
+            .replace("%h/deploy.env", str(settings.deploy_env)))
+    text = re.sub(r"(?<![\w/.-])agent-percent-(show|page|updating|deploy|monitor|board-status)\b",
+                  lambda m: f"{settings.units}-{m[1]}", text)
+    extra = [f"Environment=AGENT_PERCENT_UNITS={settings.units}", f"Environment=AGENT_PERCENT_DEPLOY_STATE={settings.state}",
+             f"Environment=DEPLOY_ENV={settings.deploy_env}", f"Environment=SHOW_ENV={settings.show_env}"]
+    if settings.monitor_state:
+        extra.append(f"Environment=AGENT_PERCENT_MONITOR_STATE={settings.monitor_state}")
+    if settings.board_state:  # every unit: the board status writes the folder and the page reads it
+        extra.append(f"Environment=AGENT_PERCENT_BOARD_STATE={settings.board_state}")
+    if settings.monitor_home and "infra/monitor/monitor.py run" in text:  # the monitor's own unit only
+        extra.append(f"Environment=HOME={settings.monitor_home}")
+    for line in extra:
+        if any(c in line for c in "\n\r\"'\\ ") or "%" in line:
+            raise Refused("a test path holds a character a unit file cannot carry")
+    return text.replace("[Service]\n", "[Service]\n" + "".join(line + "\n" for line in extra), 1)
+
+
+def install_units(settings, commit):
+    """The units of a commit, rendered, into the user's unit folder; a unit the commit lacks stays as it is.
+    Returns whether any file changed (then the caller reloads before any restart)."""
+    settings.unit_dir.mkdir(parents=True, exist_ok=True)
+    touched = False
+    for role, path in UNIT_FILES.items():
+        text = git("show", f"{commit}:{path}", check=False)
+        if not text:
+            continue
+        name, kind = role.split(".")
+        target = settings.unit_dir / f"{settings.unit(name)}.{kind}"
+        new = render(text, settings)
+        if target.is_file() and read_bytes(target) == new.encode():
+            continue
+        write(target, new)
+        touched = True
+    return touched
+
+
+# ----- docker
+
+
+def image(settings):
+    """(id, labels, size) of the image the lab's tag names, or None."""
+    code, out = docker("image", "inspect", "--format", "{{json .Id}} {{json .Size}} {{json .Config.Labels}}", settings.lab)
+    if code != 0:
+        return None
+    try:
+        ident, size, labels = out.strip().split(" ", 2)
+        return json.loads(ident), json.loads(labels) or {}, int(json.loads(size))
+    except ValueError:
+        return None
+
+
+def tree_of(commit):
+    out = git("rev-parse", "--verify", "--quiet", f"{commit}:services/runner/lab", check=False).strip()
+    return out if COMMIT.fullmatch(out) else "none"
+
+
+def critical_free_gb():
+    try:
+        config = tomllib.loads(read_bytes(CHECKOUT / "infra" / "monitor" / "thresholds.toml").decode())
+        return float(config["filesystems"]["main"].get("critical_free_gb", 3))
+    except (AttributeError, ValueError, KeyError, TypeError):
+        return 3.0
+
+
+def held(settings):
+    """None when a build may run, else the reason in plain words. Any answer of the monitor but 0 is a hold."""
+    if not MONITOR.is_file():
+        return "the resource monitor is not in this checkout, so no image is built"
+    code, _ = run([sys.executable, str(MONITOR), "allows-build"], 60, check=False)
+    if code != 0:
+        return "the disk is nearly full: the resource monitor holds image builds and pulls"
+    present = image(settings)
+    size = present[2] if present else 10 ** 9
+    stat = os.statvfs(Path.home())
+    free = stat.f_bavail * stat.f_frsize
+    if free < critical_free_gb() * 10 ** 9 + HEADROOM * size:
+        return "the disk has too little room for a build of the lab beside the image it has"
+    return None
+
+
+def build(settings, commit, folder):
+    archive = folder / "lab.tar"
+    with open(archive, "wb") as out:
+        done = subprocess.run(["git", "-C", str(CHECKOUT), "archive", f"{commit}:services/runner/lab"], stdout=out,
+                              stderr=subprocess.DEVNULL, env=git_env(), timeout=GIT_SECONDS)
+    if done.returncode != 0:
+        return False
+    lab = folder / "lab"
+    lab.mkdir()
+    with tarfile.open(archive) as tar:
+        tar.extractall(lab, filter="data")
+    if image(settings):
+        docker("tag", settings.lab, f"{settings.lab}:previous")
+    code, _ = run(["nice", "-n", "10", "docker", "build", "--quiet", "--pull=false", "--tag", settings.lab,
+                   "--label", "agent-percent.project=1", "--label", f"agent-percent.lab-tree={tree_of(commit)}", str(lab)],
+                  BUILD_SECONDS, check=False)
+    return code == 0
+
+
+# ----- the results and the running idea
+
+
+SKIPPED_TOP_FILES = {"level.json", "live.jpg", "live.new", "watched", "beat.json"}  # the same three as results-check's
+SKIPPED_TOP_FOLDERS = {"in"}
+SKIPPED_SUFFIXES = (".pid", ".log")
+GONE = (errno.ENOENT, errno.ENOTDIR)  # an entry that went between the listing and the copy: not a loss
+NAMES_SHOWN, NAME_CUT = 20, 200
+
+
+def skipped(name, folder):
+    """Same meaning as results-check's: what a running show rewrites at the top, and handles of live processes at any
+    depth. `name` is a PurePosixPath under the results folder."""
+    if len(name.parts) == 1 and (name.name in SKIPPED_TOP_FILES or (folder and name.name in SKIPPED_TOP_FOLDERS)):
+        return True
+    return not folder and name.name.endswith(SKIPPED_SUFFIXES)
+
+
+def named(relative):
+    """A path under the results folder as the record may show it: undecodable bytes and control characters escaped,
+    cut. The only way a name enters the record."""
+    text = os.fsencode(str(relative)).decode("utf-8", "backslashreplace")
+    return "".join(f"\\x{ord(c):02x}" if ord(c) < 32 or ord(c) == 127 else c for c in text)[:NAME_CUT]
+
+
+def copy_open(source, target):
+    """Copy an opened regular file; the caller removes a partial target."""
+    with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600), "wb") as out:
+        shutil.copyfileobj(source, out)
+
+
+def snapshot(folder):
+    """A copy of the results for results-check: small files copied, large ones linked. Returns what it did not copy, as
+    paths under the results folder: every entry is copied, skipped as results-check skips it, or named. A file is
+    opened without following a link or waiting, and checked to be a regular file, before it is copied or linked. An
+    entry that vanished meanwhile is not a loss."""
+    missed = []
+    if not RESULTS.is_dir():
+        return missed
+    top = PurePosixPath(".")
+    pending = [top]
+    while pending:
+        relative = pending.pop()
+        try:
+            with os.scandir(RESULTS if relative == top else RESULTS / relative) as entries:
+                listed = sorted(entries, key=lambda e: os.fsencode(e.name))
+        except OSError as error:
+            if error.errno not in GONE:
+                missed.append(relative)
+            continue
+        for entry in listed:
+            name = PurePosixPath(entry.name) if relative == top else relative / entry.name
+            try:
+                mode = entry.stat(follow_symlinks=False).st_mode
+            except OSError as error:
+                if error.errno not in GONE:
+                    missed.append(name)
+                continue
+            is_folder = S_ISDIR(mode)
+            if skipped(name, is_folder):
+                continue
+            if is_folder:
+                pending.append(name)
+            elif not S_ISREG(mode) or not copy_entry(folder, name):  # a link, a pipe, a socket: named, never opened
+                missed.append(name)
+    return missed
+
+
+def copy_entry(folder, name):
+    """True when `name` is in the snapshot or went meanwhile; False when it could not be copied."""
+    path, target = RESULTS / name, folder / name
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as error:
+        return error.errno in GONE
+    try:
+        with os.fdopen(fd, "rb") as source:
+            status = os.fstat(source.fileno())
+            if not S_ISREG(status.st_mode):
+                return False
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if status.st_size <= SNAPSHOT_COPY:
+                copy_open(source, target)
+            else:
+                os.link(path, target)
+        return True
+    except OSError as error:
+        target.unlink(missing_ok=True)
+        return error.errno in GONE
+
+
+def idea_open():
+    """Whether the last idea of ideas.jsonl is open; only its last 64 KB are read, a broken last line is no idea."""
+    notes = open_regular(RESULTS / "ideas.jsonl")
+    if notes is None:
+        return False
+    try:
+        with notes:
+            size = notes.seek(0, 2)
+            notes.seek(max(0, size - IDEAS_TAIL))
+            tail = notes.read()
+    except OSError:
+        return False
+    lines = [line for line in tail.split(b"\n") if line.strip()]
+    if not lines:
+        return False
+    try:
+        last = json.loads(lines[-1])
+    except ValueError:
+        return False
+    return isinstance(last, dict) and last.get("end") == "open"
+
+
+def agent_alive():
+    try:
+        number = (read_bytes(RESULTS / "agent.pid", 20) or b"").strip()
+        return number.isdigit() and b"agent/agent.py" in Path(f"/proc/{int(number)}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
+
+
+def wait_for_idea():
+    """'none', 'ended' (waited for) or 'cut' (past IDEA_LIMIT, the stop goes ahead and ends it)."""
+    if not (idea_open() and agent_alive()):
+        return "none"
+    deadline = time.monotonic() + IDEA_LIMIT
+    while idea_open() and agent_alive():
+        if time.monotonic() >= deadline:
+            return "cut"
+        time.sleep(1)
+    return "ended"
+
+
+def write_marker(before, target, failed=False):
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    write(RESULTS / "updating", json.dumps({"since": now_iso(), "from": before, "to": target, "failed": failed}))
+
+
+def remove_marker():
+    set_aside(RESULTS / "updating")
+    (RESULTS / "updating").unlink(missing_ok=True)
+
+
+def read_marker():
+    try:
+        data = json.loads(read_bytes(RESULTS / "updating", 4096))
+    except (TypeError, ValueError, RecursionError):
+        return {} if os.path.lexists(RESULTS / "updating") else None
+    return data if isinstance(data, dict) else {}
+
+
+# ----- the page, probed on the loopback address
+
+
+def get(settings, path, cap, host=None, until=None, seconds=None):
+    """(status, headers, body, whole) of one request, bounded by `seconds` in all and by `cap` bytes. With `until`,
+    whole means that `until` found what it looks for; else that the server ended the answer."""
+    seconds = PROBE_HTTP if seconds is None else seconds
+    deadline = time.monotonic() + seconds
+    data, whole = b"", False
+    try:
+        with socket.create_connection(("127.0.0.1", settings.port), timeout=seconds) as sock:
+            sock.sendall(f"GET {path} HTTP/1.0\r\nHost: {host or settings.host}\r\nConnection: close\r\n\r\n".encode())
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                sock.settimeout(left)
+                chunk = sock.recv(65536)
+                if not chunk:
+                    whole = until is None
+                    break
+                data += chunk
+                if len(data) > cap + 65536:
+                    break
+                if until and until(data):
+                    whole = True
+                    break
+    except OSError:
+        return 0, {}, b"", False
+    head, _, body = data.partition(b"\r\n\r\n")
+    lines = head.split(b"\r\n")
+    match = re.match(rb"HTTP/1\.[01] (\d{3})", lines[0] if lines else b"")
+    headers = {}
+    for line in lines[1:]:
+        key, _, value = line.partition(b":")
+        headers[key.strip().lower().decode("latin-1")] = value.strip().decode("latin-1")
+    return (int(match[1]) if match else 0), headers, body, whole and len(body) <= cap
+
+
+def jpeg_in(data):
+    """Whether a multipart answer holds one whole JPEG part."""
+    at = data.find(b"Content-Type: image/jpeg")
+    if at < 0:
+        return False
+    length = re.search(rb"Content-Length: (\d{1,9})\r\n\r\n", data[at:at + 200])
+    if not length:
+        return False
+    start = at + length.end()
+    size = int(length[1])
+    return size <= PICTURE_CAP and len(data) >= start + size and data[start:start + 2] == b"\xff\xd8"
+
+
+def health(settings, commit, group, started_too, wait_unit=True):
+    """{part: pass|fail|skip}, tried every HEALTH_EVERY seconds until all pass or HEALTH_SECONDS have gone by."""
+    if wait_unit and group == "show":
+        deadline = time.monotonic() + RESTART_SECONDS
+        while time.monotonic() < deadline:
+            state = run(["systemctl", "--user", "is-active", f"{settings.unit('show')}.service"], 20, check=False)[1].strip()
+            if state != "activating":
+                break
+            time.sleep(2)
+    tree = tree_of(commit)
+    deadline = time.monotonic() + HEALTH_SECONDS
+    while True:
+        parts = {"a": part_a(settings), "b": part_b(settings),
+                 "c": part_c(settings, tree) if group == "show" else "skip",
+                 "d": part_d(settings, commit, started_too)}
+        if all(v != "fail" for v in parts.values()) or time.monotonic() + HEALTH_EVERY >= deadline:
+            return parts
+        time.sleep(HEALTH_EVERY)
+
+
+def part_a(settings):
+    status, headers, _, whole = get(settings, "/", PAGE_CAP)
+    return "pass" if status == 200 and whole and headers.get("x-agent-percent") == "page" else "fail"
+
+
+def part_b(settings):
+    status, headers, body, whole = get(settings, "/story?after=0", STORY_CAP)
+    try:
+        story = json.loads(body) if status == 200 and whole and headers.get("x-agent-percent") == "page" else None
+    except ValueError:
+        story = None
+    if not (isinstance(story, dict) and isinstance(story.get("events"), list)):
+        return "fail"
+    status, _, _, whole = get(settings, "/picture", PICTURE_CAP, until=jpeg_in)
+    return "pass" if status == 200 and whole else "fail"
+
+
+def part_c(settings, tree):
+    code, out = docker("container", "inspect", "--format", "{{json .Image}} {{json .State.Running}}", settings.lab)
+    present = image(settings)
+    if code != 0 or not present:
+        return "fail"
+    try:
+        ident, running = (json.loads(x) for x in out.strip().split(" ", 1))
+    except ValueError:
+        return "fail"
+    return "pass" if running is True and ident == present[0] and present[1].get("agent-percent.lab-tree") == tree else "fail"
+
+
+def part_d(settings, commit, started_too):
+    status, _, body, whole = get(settings, "/version", 4096)
+    try:
+        version = json.loads(body) if status == 200 and whole else None
+    except ValueError:
+        version = None
+    if not isinstance(version, dict) or version.get("head") != commit:
+        return "fail"
+    return "pass" if not started_too or version.get("started") == commit else "fail"
+
+
+def passed(parts):
+    return bool(parts) and all(v != "fail" for v in parts.values())
+
+
+class Probe(threading.Thread):
+    """One sample of the page a second into a log of `HH:MM:SS code` for AP-43's downtime; the stand-in counts as 503."""
+
+    def __init__(self, settings, path):
+        super().__init__(daemon=True)
+        self.settings, self.path, self.stop, self.updating = settings, path, threading.Event(), 0
+
+    def run(self):
+        with open(self.path, "w") as log:
+            while not self.stop.is_set():
+                began = time.monotonic()
+                status, headers, _, whole = get(self.settings, "/", PAGE_CAP, host="127.0.0.1", seconds=1)
+                if status == 200 and headers.get("x-agent-percent") == "updating":
+                    status = 503
+                    self.updating += 1
+                log.write(f"{time.strftime('%H:%M:%S')} {status if whole and status else 0:03d}\n")
+                log.flush()
+                self.stop.wait(max(0.0, 1 - (time.monotonic() - began)))
+
+    def end(self):
+        self.stop.set()
+        self.join(timeout=5)
+
+
+# ----- restarts
+
+
+def retire_old_page(settings):
+    """The page that `show start` started itself before the page had a unit of its own (the cutover) holds the port;
+    it is stopped just before the stand-in takes the port, so that the show's restart has the stand-in in front of it.
+    Only a process whose command line is the page's is signalled; nothing is started here. Returns once the port is
+    free or the process gone, within 5 s."""
+    try:
+        number = int((read_bytes(RESULTS / "page.pid", 20) or b"").strip())
+        if b"live/serve.py" not in Path(f"/proc/{number}/cmdline").read_bytes():
+            return
+        os.kill(number, signal.SIGTERM)
+    except (OSError, ValueError):
+        return
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(number, 0)
+        except OSError:
+            return
+        try:
+            socket.create_connection(("127.0.0.1", settings.port), timeout=0.2).close()
+        except ConnectionRefusedError:
+            return
+        except OSError:
+            pass
+        time.sleep(0.01)
+
+
+def restart(settings, group):
+    """Restarts what the group needs, through units only: nothing long-lived is left in the deploy's own cgroup."""
+    page, updating, show = (f"{settings.unit(r)}.service" for r in ("page", "updating", "show"))
+    if group == "show":
+        systemctl("stop", page)
+        retire_old_page(settings)
+        systemctl("start", updating)
+        ok = systemctl("restart", show, seconds=RESTART_SECONDS)
+        ok = systemctl("start", page) and ok
+        return ["page", "show"], ok
+    if group == "page":
+        systemctl("start", updating)
+        return ["page"], systemctl("restart", page)
+    return [], True
+
+
+def stand_in_failed(settings, before, target):
+    write_marker(before, target, failed=True)
+    systemctl("stop", f"{settings.unit('page')}.service")
+    systemctl("start", f"{settings.unit('updating')}.service")
+
+
+def switch(settings, commit, group, units_changed):
+    if install_units(settings, commit) or units_changed:
+        systemctl("daemon-reload")
+    git("checkout", "--quiet", "--detach", commit)
+    return restart(settings, group)
+
+
+def tool(name, *args, env=None):
+    """(exit code, first line) of one of AP-43's checks; the line is read only for its number."""
+    path = HERE / name
+    if not path.is_file():
+        return None, ""
+    code, out = run([str(path), *args], 60, env=env, check=False)
+    return code, (out.splitlines() or [""])[0][:200]
+
+
+# ----- one deploy
+
+
+def deploy(settings, state, target_text, auto=False):
+    if auto:
+        newest = ls_remote()
+        state.write("last-poll", now_iso() + "\n")
+        if newest == head() or newest in state.commits("failed"):
+            return OK
+        target_text = newest
+    fetch()
+    target = resolve(target_text)
+    before = head()
+    if target == before and not install_units_needed(settings, target):
+        say(f"already at {short(target)} on main; nothing to do")
+        return OK
+    fields = {"started": now_iso(), "before": before, "target": target, "ticket": ticket_of(target)}
+    group, lab, units = changed(before, target) if before else ("show", True, True)
+    if group == "page" and not systemctl("is-active", "--quiet", f"{settings.unit('page')}.service"):
+        group = "show"  # the page still runs inside the show (the cutover): only a restart of the show moves it out
+    fields["group"] = group
+    if lab:
+        reason = held(settings)
+        if reason:
+            say(f"held: {reason}. No image is built or pulled, and nothing was changed.")
+            if state.read("held.json", {}).get("target") != target:
+                record(state, fields | {"result": "held", "after": before})
+                state.write("held.json", json.dumps({"target": target}))
+            return HELD
+    state.mend("held.json").unlink(missing_ok=True)
+    present = image(settings)
+    fields["image_mb"] = present[2] // 10 ** 6 if present else None
+    stat = os.statvfs(Path.home())
+    fields["free_mb"] = stat.f_bavail * stat.f_frsize // 10 ** 6
+    if not state.commits("good") and before:
+        first = health(settings, before, "nothing", False, wait_unit=False)
+        if passed(first):
+            state.add("good", before)
+        else:
+            say("the running commit does not pass its health check: this deploy has no commit to roll back to")
+    if lab:
+        build_folder = private_folder(state.folder / "build")
+        try:
+            say(f"building the lab for {short(target)}")
+            if not build(settings, target, build_folder):
+                state.add("failed", target, keep=target)
+                say(f"the lab's image of {short(target)} did not build; nothing was switched")
+                record(state, fields | {"result": "build-failed", "after": before})
+                return FAILED
+        finally:
+            remove_tree(build_folder)
+    return switch_and_check(settings, state, fields, before, target, group, units, lab)
+
+
+def install_units_needed(settings, commit):
+    for role, path in UNIT_FILES.items():
+        text = git("show", f"{commit}:{path}", check=False)
+        name, kind = role.split(".")
+        target = settings.unit_dir / f"{settings.unit(name)}.{kind}"
+        if text and (not target.is_file() or read_bytes(target) != render(text, settings).encode()):
+            return True
+    return False
+
+
+def switch_and_check(settings, state, fields, before, target, group, units, lab):
+    folder = private_folder(state.folder / "snapshot")
+    probe = None
+    try:
+        if group != "nothing":
+            fields["not_copied"] = snapshot(folder)
+            if fields["not_copied"]:
+                say(f"the snapshot left out {len(fields['not_copied'])} of the results: the record names them")
+            write_marker(before, target)
+            probe = Probe(settings, state.mend("probe.log"))
+            probe.start()
+        if group == "show":
+            fields["idea"] = wait_for_idea()
+            say(f"the idea under way: {fields['idea']}")
+        say(f"switching to {short(target)}: restarting {group}")
+        fields["restarted"], _ = switch(settings, target, group, units)
+        parts = health(settings, target, group, group != "nothing")
+        fields["health"] = parts
+        say("health: " + " ".join(f"{p} {v}" for p, v in parts.items()))
+        if passed(parts):
+            state.add("good", target)
+            fields["result"], fields["after"] = "deployed", target
+            outcome = OK
+        else:
+            state.add("failed", target, keep=target)
+            outcome = rollback(settings, state, fields, before, target, group, lab, parts)
+        if probe:
+            probe.end()
+            fields["updating_seconds"] = probe.updating
+            code, line = tool("downtime", str(state.folder / "probe.log"))
+            number = re.match(r"(\d+) seconds", line)
+            fields["downtime"] = int(number[1]) if code == 0 and number else None
+        if outcome == OK:
+            if group != "nothing":
+                code, _ = tool("results-check", str(folder), str(RESULTS))
+                # a comparison of less than the results is never ok; a loss found is still failed
+                fields["results_check"] = ("ok" if not fields.get("not_copied") else "not-run") if code == 0 \
+                    else "failed" if code == 1 else "not-run"
+            code, line = tool("public-check", env={**os.environ, "SHOW_ENV": str(settings.deploy_env)})
+            fields["public_check"] = int(line) if code == 0 and re.fullmatch(r"\d{3}", line) else None
+            remove_marker()
+            docker("image", "prune", "--force", "--filter", "label=agent-percent.project=1", seconds=120)
+            # a deploy that passed clears the alarms, except a damaged list found in this run, which waits for a session
+            kept = [a for a in state.read("alarms.json", []) if isinstance(a, dict) and a.get("kind") == "state-damaged"]
+            state.write("alarms.json", json.dumps(kept[-1:] if state.damaged else []))
+        record(state, fields)
+        say(f"{fields['result']}: {short(fields.get('before'))} -> {short(fields.get('after'))}")
+        return outcome
+    finally:
+        if probe and probe.is_alive():
+            probe.end()
+        remove_tree(folder)
+
+
+def last_good(state, besides):
+    for commit in reversed(state.commits("good")):
+        if commit != besides and run(["git", "-C", str(CHECKOUT), "cat-file", "-e", f"{commit}^{{commit}}"], 20,
+                                     env=git_env(), check=False)[0] == 0:
+            return commit
+    return None
+
+
+def rollback(settings, state, fields, before, target, group, lab, parts):
+    good = last_good(state, target)
+    if not good:
+        stand_in_failed(settings, before, target)
+        fields["result"], fields["after"] = "failed-no-target", target
+        alarm(state, "critical", "failed-no-target", target, fields.get("ticket"))
+        say("the health check failed and there is no commit to roll back to: the page says that the update failed", True)
+        return FAILED
+    say(f"the health check failed: rolling back to {short(good)}", True)
+    if lab and image_named(f"{settings.lab}:previous"):
+        docker("tag", f"{settings.lab}:previous", settings.lab)
+    switch(settings, good, group, changed(good, target)[2])
+    again = health(settings, good, group, group != "nothing")
+    fields["rollback"] = {"to": good, "health": again}
+    both_a = parts.get("a") == "fail" and again.get("a") == "fail"
+    if passed(again):
+        fields["result"], fields["after"] = "rolled-back", good
+        alarm(state, "warning", "rolled-back", target, fields.get("ticket"), good, both_a)
+        remove_marker()
+        return FAILED
+    stand_in_failed(settings, before, target)
+    fields["result"], fields["after"] = "rollback-failed", good
+    alarm(state, "critical", "rollback-failed", target, fields.get("ticket"), good, both_a)
+    say("the rollback failed too: the page says that the update failed, and nothing more is tried", True)
+    return FAILED
+
+
+def image_named(name):
+    return docker("image", "inspect", "--format", "{{.Id}}", name)[0] == 0
+
+
+def recover(settings, state):
+    """A marker that a dead deploy left (this run holds the lock, so its writer is gone): finish or roll back."""
+    marker = read_marker()
+    if marker is None or marker.get("failed") is True:
+        return None
+    current = head()
+    alarm(state, "warning", "half-way", current)
+    say("an earlier deploy stopped half-way: finishing it", True)
+    fields = {"started": now_iso(), "before": marker.get("from"), "target": current, "ticket": ticket_of(current) if current else None,
+              "group": "show"}
+    restart(settings, "show")
+    parts = health(settings, current, "show", True)
+    fields["health"] = parts
+    if passed(parts) and current not in state.commits("failed"):
+        state.add("good", current)
+        remove_marker()
+        record(state, fields | {"result": "recovered", "after": current, "restarted": ["page", "show"]})
+        return OK
+    state.add("failed", current, keep=current)
+    outcome = rollback(settings, state, fields, marker.get("from"), current, "show", False, parts)
+    record(state, fields)
+    return outcome
+
+
+# ----- install
+
+
+def settings_from(path):
+    """The three values the deploy needs, read from the show's settings file; never run, printed or exported."""
+    found = {}
+    data = read_bytes(path)
+    if data is None:
+        raise Refused(f"the show's settings file is missing: {home_relative(path)}")
+    for line in data.decode(errors="replace").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() in SETTINGS_KEYS:
+            found[key.strip()] = value.strip().strip("'\"")
+    return found
+
+
+def install(settings):
+    values = settings_from(settings.show_env)
+    wanted = Settings({**os.environ, **{k: values.get(k, "") for k in SETTINGS_KEYS}})
+    wanted.units, wanted.state, wanted.unit_dir = settings.units, settings.state, settings.unit_dir
+    wanted.show_env, wanted.deploy_env = settings.show_env, settings.deploy_env
+    wanted.monitor_state, wanted.monitor_home = settings.monitor_state, settings.monitor_home
+    wanted.board_state = settings.board_state
+    strict(wanted)
+    text = "".join(f"{k}={values[k]}\n" for k in SETTINGS_KEYS if k in values)
+    if any(c in text.replace("\n", "") for c in "\r\0"):
+        raise Refused("the show's settings hold a value a settings file cannot carry")
+    old = read_bytes(settings.deploy_env) if settings.deploy_env.is_file() and not settings.deploy_env.is_symlink() \
+        else None
+    if old != text.encode():
+        set_aside(settings.deploy_env)
+        set_aside(settings.deploy_env.with_name(settings.deploy_env.name + ".new"))
+        fd = os.open(settings.deploy_env.with_name(settings.deploy_env.name + ".new"),
+                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as out:
+            out.write(text)
+        settings.deploy_env.with_name(settings.deploy_env.name + ".new").replace(settings.deploy_env)
+        say(f"the deploy's settings are written: {len(values)} of 3 values, mode 600")
+    else:
+        say("the deploy's settings are unchanged")
+    settings.deploy_env.chmod(0o600)
+    commit = head()
+    if install_units(wanted, commit):
+        systemctl("daemon-reload")
+        say("units installed: " + " ".join(f"{wanted.unit(r.split('.')[0])}.{r.split('.')[1]}" for r in UNIT_FILES))
+    else:
+        say("units unchanged")
+    for timer in TIMERS:
+        name, kind = timer.split(".")
+        if not systemctl("enable", "--now", f"{wanted.unit(name)}.{kind}"):
+            say(f"the timer {wanted.unit(name)}.{kind} could not be enabled", True)
+            return FAILED
+    linger = run(["loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value"], 20, check=False)[1].strip()
+    say(f"timers enabled; Linger={linger if linger in ('yes', 'no') else 'unknown'}")
+    return OK
+
+
+# ----- the command
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    command = argv[0] if argv else ""
+    settings = Settings()
+    if command == "brief":
+        try:
+            if settings.state.is_dir():
+                print(brief(State(settings)), end="")
+        except Exception:
+            pass
+        return OK
+    if command not in ("", "auto", "health", "install") and not TARGET.fullmatch(command):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return REFUSED
+    state = None
+    try:
+        state = State(settings)
+        if not state.lock():
+            say("busy: another deploy is running; this run ends and the next poll looks again")
+            return BUSY
+        remove_tree(state.folder / "snapshot")
+        remove_tree(state.folder / "build")
+        if command == "install":
+            return install(settings)
+        check_checkout(settings)
+        if command == "health":
+            commit = resolve(argv[1]) if len(argv) > 1 else head()
+            parts = health(settings, commit, "show", True)
+            say("health: " + " ".join(f"{p} {v}" for p, v in parts.items()))
+            return OK if passed(parts) else FAILED
+        recovered = recover(settings, state)
+        if recovered is not None and command == "auto":
+            return recovered
+        return deploy(settings, state, argv[0] if command not in ("", "auto") else "origin/main", auto=command == "auto")
+    except Refused as refusal:
+        say(f"refused: {refusal}", True)
+        return REFUSED
+    except Unreachable as error:
+        say(f"unreachable: {error}; nothing was changed", True)
+        return UNREACHABLE
+    except Exception as error:  # a trace could show a path, a name or a body
+        say(f"the deploy failed ({type(error).__name__})", True)
+        return FAILED
+    finally:
+        if state is not None and state.lock_fd is not None:
+            os.close(state.lock_fd)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
