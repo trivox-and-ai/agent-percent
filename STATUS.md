@@ -78,9 +78,8 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
-- [ ] The worker install script is in `infra/worker/` with AP-66, by the maintainer's answer of 2026-12-21
-      (`docs/decisions/2026-12-21-worker-script-address-exception.md`). After the merge the coordinator updates the installed
-      check: `python3 tools/check_private.py install` in the main checkout. Until then its old copy refuses the script.
+- [ ] Whether compliance may look before the first push when a change publishes something under a privacy exception:
+      `admin/requests/2026-12-21-compliance-before-the-first-push.md`, the maintainer's.
 - [ ] Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's. The first
       worker is registered on the server (`admin/requests/2026-12-18-first-worker.md`, answered).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).

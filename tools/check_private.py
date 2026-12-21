@@ -16,7 +16,8 @@ The private list is ~/.config/agent-percent-private/values.txt, outside every re
 and writes it. CI does not have it, so CI finds every kind but that one.
 
 What it does not find: a private fact that has no such form and is not on the list, text inside a picture, an archive
-or an encoding like base64, a value that is split over two lines, and anything in what a script sends by itself. The compliance agent looks for those.
+or an encoding like base64, an IP address or a phone number in a file that holds a NUL byte, an IPv6 address written with
+only two colons, a value that is split over two lines, and anything in what a script sends by itself. The compliance agent looks for those.
 """
 import argparse
 import bisect
