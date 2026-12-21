@@ -54,7 +54,8 @@ CARRIED = [
     "infra/prod-server/agent-percent-updating.service",
     "infra/prod-server/agent-percent-deploy.service", "infra/prod-server/agent-percent-deploy.timer",
     "infra/monitor/agent-percent-monitor.service", "infra/monitor/agent-percent-monitor.timer",
-    "infra/monitor/monitor.py", "infra/monitor/thresholds.toml", "services/runner/guard",
+    "infra/prod-server/agent-percent-board-status.service", "infra/prod-server/agent-percent-board-status.timer",
+    "infra/prod-server/board-status", "infra/monitor/monitor.py", "infra/monitor/thresholds.toml", "services/runner/guard",
     "services/runner/lab/Dockerfile", "services/web/live/serve.py", "services/web/live/updating.py",
 ]
 
@@ -324,7 +325,8 @@ class World:
             "AGENT_PERCENT_HOST": SECRET_HOST, "AGENT_PERCENT_DEPLOY_STATE": str(self.state),
             "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_STATE_HOME": str(self.home / ".state"),
             "SHOW_ENV": str(self.show_env), "DEPLOY_ENV": str(self.home / "deploy.env"),
-            "AGENT_PERCENT_MONITOR_STATE": str(self.home / "monitor-state"), **(extra_env or {})}
+            "AGENT_PERCENT_MONITOR_STATE": str(self.home / "monitor-state"),
+            "AGENT_PERCENT_BOARD_STATE": str(self.home / "board-state"), **(extra_env or {})}
         (self.fake / "mode").write_text("page")
         (self.fake / "started").write_text(self.head())
         if page:
@@ -869,12 +871,12 @@ class Install(unittest.TestCase):
         names = sorted(p.name for p in units.iterdir())
         self.assertEqual(names, sorted(f"{TEST_UNITS}-{n}" for n in (
             "show.service", "page.socket", "page.service", "updating.service", "deploy.service", "deploy.timer", "monitor.service",
-            "monitor.timer")))
+            "monitor.timer", "board-status.service", "board-status.timer")))
         texts = {p.name: p.read_text() for p in units.iterdir()}
         for name, text in texts.items():
             self.assertNotIn("@CHECKOUT@", text, name)
             self.assertNotIn("%h/show/agent-percent", text, name)
-            self.assertNotRegex(text, r"(?<![\w/.-])agent-percent-(show|page|updating|deploy|monitor)\b", name)
+            self.assertNotRegex(text, r"(?<![\w/.-])agent-percent-(show|page|updating|deploy|monitor|board-status)\b", name)
         self.assertIn(f"{world.checkout}/infra/monitor/monitor.py run", texts[f"{TEST_UNITS}-monitor.service"])
         self.assertIn(f"Environment=AGENT_PERCENT_MONITOR_STATE={world.home / 'monitor-state'}",
                       texts[f"{TEST_UNITS}-monitor.service"])
@@ -886,6 +888,7 @@ class Install(unittest.TestCase):
         calls = [c for c in world.calls("systemctl")]
         self.assertIn(["enable", "--now", f"{TEST_UNITS}-deploy.timer"], calls)
         self.assertIn(["enable", "--now", f"{TEST_UNITS}-monitor.timer"], calls)
+        self.assertIn(["enable", "--now", f"{TEST_UNITS}-board-status.timer"], calls)
         self.assertIn(["daemon-reload"], calls)
         before = {p.name: p.read_text() for p in units.iterdir()} | {"env": settings.read_text()}
         reloads = calls.count(["daemon-reload"])
@@ -895,6 +898,43 @@ class Install(unittest.TestCase):
         self.assertEqual(world.calls("systemctl").count(["daemon-reload"]), reloads)
         self.assertIn("unchanged", second)
         scan(self, {"first": first, "second": second})
+
+    def test_a_test_install_never_names_the_live_board_state_or_a_live_unit(self):
+        """AP-61, condition 5: the board status's folder of a test install is the test's own, in every unit."""
+        world = World(self, page=False)
+        self.install(world)
+        units = world.home / ".config" / "systemd" / "user"
+        texts = {p.name: p.read_text() for p in units.iterdir()}
+        live = [str(Path.home() / ".local" / "state" / "agent-percent-board"),
+                str(world.home / ".state" / "agent-percent-board")]
+        for name, text in texts.items():
+            for folder in live:
+                self.assertNotIn(folder, text, name)
+            self.assertNotRegex(text, r"(?<![\w/.-])agent-percent-(show|page|updating|deploy|monitor|board-status)\b", name)
+            if "[Service]" in text:
+                self.assertIn(f"Environment=AGENT_PERCENT_BOARD_STATE={world.home / 'board-state'}\n", text, name)
+        self.assertIn(f"{world.checkout}/infra/prod-server/board-status", texts[f"{TEST_UNITS}-board-status.service"])
+        module = world.load()
+        with mock.patch.object(module, "CHECKOUT", Path.home() / "show" / "agent-percent"):
+            env = {"HOME": str(Path.home())}
+            self.assertTrue(module.Settings(env).live_paths())
+            self.assertFalse(module.Settings({**env, "AGENT_PERCENT_BOARD_STATE": str(world.home / "b")}).live_paths())
+
+    def test_the_board_status_timer_and_its_run_are_inside_the_bound(self):
+        """AP-61, check B (i): from a pushed move to the page's answer, at most 15 minutes, read from the units."""
+        timer = (HERE / "agent-percent-board-status.timer").read_text()
+        service = (HERE / "agent-percent-board-status.service").read_text()
+        source = (HERE / "board-status").read_text()
+        page = (REPO / "services" / "web" / "live" / "board.py").read_text()
+        every = (int(re.search(r"^OnUnitActiveSec=(\d+)min$", timer, re.M)[1]) * 60
+                 + int(re.search(r"^AccuracySec=(\d+)s$", timer, re.M)[1]))
+        deadline = int(re.search(r"^DEADLINE = (\d+)", source, re.M)[1])
+        stale = int(re.search(r"^STATUS_STALE = (\d+) \* 60", (REPO / "tools" / "board.py").read_text(), re.M)[1]) * 60
+        cache = int(re.search(r"^CACHE = (\d+)", page, re.M)[1])
+        self.assertLessEqual(every + deadline + cache, 900, "a move or a closure is shown within 15 minutes")
+        self.assertLessEqual(stale + cache, 900, "a dead timer's file is dropped within 15 minutes")
+        self.assertGreater(int(re.search(r"^TimeoutStartSec=(\d+)$", service, re.M)[1]), deadline)
+        self.assertIn("OnActiveSec=", timer)  # the first run after enabling; OnBootSec alone would never fire
 
     def test_a_changed_value_of_the_shows_settings_is_written_again(self):
         world = World(self, page=False)
@@ -930,6 +970,24 @@ class Install(unittest.TestCase):
         code, text = world.deploy("install")
         self.assertEqual(code, 0, text)
         self.assertEqual(modes, [0o600])
+
+    def test_every_unit_file_of_the_folders_is_installed_and_every_timer_enabled(self):
+        """AP-61: a unit added beside the others but not to UNIT_FILES would never be installed."""
+        world = World(self, page=False)
+        module = world.load()
+        found = sorted(str(path.relative_to(REPO)) for folder in ("infra/prod-server", "infra/monitor")
+                       for path in (REPO / folder).iterdir() if path.suffix in (".service", ".timer", ".socket"))
+        self.assertEqual(sorted(module.UNIT_FILES.values()), [p for p in found if p not in module.NOT_YET_INSTALLED])
+        self.assertEqual(sorted(module.TIMERS), sorted(role for role in module.UNIT_FILES if role.endswith(".timer")))
+
+    def test_a_unit_left_out_of_the_install_names_an_open_ticket_that_installs_it(self):
+        """AP-61: a unit kept out of UNIT_FILES on purpose exists, is not installed too, and its ticket is still open."""
+        module = World(self, page=False).load()
+        for path, key in module.NOT_YET_INSTALLED.items():
+            self.assertTrue((REPO / path).is_file(), path)
+            self.assertNotIn(path, module.UNIT_FILES.values())
+            tickets = [t for t in (REPO / "board").glob(f"*/*-{key}.md") if t.parent.name not in ("done", "cancelled")]
+            self.assertEqual(len(tickets), 1, f"{path}: {key} is not an open ticket")
 
     def test_the_deploys_unit_reads_only_its_own_settings(self):
         text = (HERE / "agent-percent-deploy.service").read_text()

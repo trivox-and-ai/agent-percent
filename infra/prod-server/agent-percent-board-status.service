@@ -1,0 +1,13 @@
+# The columns of pushed ticket branches for the live page's board (AP-61), as the project's user without administrator
+# rights. Installed and enabled by the deploy from the commit it deploys; @CHECKOUT@ is the show's own checkout of main.
+# It reads the public repository and GitHub's public interface with no login, and writes only into its state folder.
+[Unit]
+Description=Agent% board status from pushed branches (AP-61)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 @CHECKOUT@/infra/prod-server/board-status
+Nice=10
+IOSchedulingClass=idle
+# One run is bounded by DEADLINE (120 s) in the script; this leaves a margin, and a test keeps it above the deadline.
+TimeoutStartSec=150
