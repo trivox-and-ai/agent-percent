@@ -8,8 +8,8 @@ model: sonnet
 You review one ticket of this repository. You did not build it. Judge only from the ticket, the repository and
 what you run yourself; the builder's explanations are claims to check.
 
-1. Read the ticket in `board/`, then `git diff base...HEAD -- . ':!runs'`, then the build record's summary in
-   `runs/<KEY>/`.
+1. Read the ticket in `board/`, then `git diff base...HEAD -- . ':!runs'`, then the build record's summary
+   and its "Decisions and open points" in `runs/<KEY>/`; your record answers each point left to the reviewer.
 2. For each Definition-of-Done item, find the proof and run it yourself where that is possible. When an
    item rests on an outside page, open it and compare what it says; a link that exists is not proof. Name each page you
    could not read. Evidence from a run counts only for the code and the machine it ran on. When the diff since that

@@ -3,8 +3,9 @@ temporary folder, and the tests named with it must fail. One mutation per row of
 condition of runs/AP-24/07-plan-decision.md and per case of the limits table (README.md, "The limits"); a case that has
 no mutation of its own is named at the end with the reason.
 
-Run: python3 infra/prod-server/seen_to_fail_deploy.py [name ...]   (many minutes: run it detached; it changes nothing in
-the checkout). Exit 1 when a mutation is not caught."""
+Run: python3 infra/prod-server/seen_to_fail_deploy.py [--part <i>/<n>] [name ...]   (many minutes: run it detached; it
+changes nothing in the checkout). `--part 1/2` and `--part 2/2` together run every mutation once and may run side by side,
+each with a TMPDIR of its own. Exit 1 when a mutation is not caught."""
 import os
 import shutil
 import subprocess
@@ -32,6 +33,8 @@ MUTATIONS = [
      "TheDeploy.test_a_commit_or_tag_of_a_side_branch_is_refused_and_changes_nothing"),
     ("DoD: always restarting the show", D, [('    return ("show" if show else "page" if page else "nothing"), lab, units',
                                              '    return "show", lab, units')],
+     "TheDeploy.test_only_what_changed_is_restarted"),
+    ("AP-68 retro: a worker script restarts the show", D, [('"infra/monitor/", "infra/worker/",', '"infra/monitor/",')],
      "TheDeploy.test_only_what_changed_is_restarted"),
     ("L2: an unlisted path restarts nothing", D, [("        else:\n            show = True\n    return (",
                                                    "        else:\n            pass\n    return (")],
@@ -598,8 +601,28 @@ def copy(tree):
         (shutil.copytree(source, target, ignore=ignore) if source.is_dir() else shutil.copy(source, target))
 
 
+def pick(argv):
+    """The mutations an argument list asks for, and the words that name the part; None when the part makes no sense."""
+    part, names = "", argv
+    index, count = 1, 1
+    if argv[:1] == ["--part"]:
+        index, _, count = (argv[1] if len(argv) > 1 else "").partition("/")
+        if not (index.isascii() and index.isdigit() and count.isascii() and count.isdigit()):
+            return None
+        index, count, names = int(index), int(count), argv[2:]
+        part = f"part {index}/{count}: "
+    if not 1 <= index <= count:
+        return None
+    chosen = [m for m in MUTATIONS if not names or any(a in m[0] for a in names)][index - 1::count]
+    return (chosen, part) if chosen else None
+
+
 def main(argv):
-    chosen = [m for m in MUTATIONS if not argv or any(a in m[0] for a in argv)]
+    picked = pick(argv)
+    if picked is None:
+        print("nothing to run: a part is <i>/<n> with i from 1 to n, and a name must match a mutation")
+        return 2
+    chosen, part = picked
     tests = sorted({t for m in chosen for t in m[3].split()})
     with tempfile.TemporaryDirectory() as folder:  # the copy, unchanged, passes every test named: a failure below is the mutation's
         copy(Path(folder))
@@ -631,7 +654,7 @@ def main(argv):
                 tail, caught = f"ran past {MUTATION_SECONDS} s (the test alone takes under 300 s)", True
             failed_to_fail += not caught
             print(f"{'FAILS' if caught else 'PASSES (not caught)'} | {name} | {tests} | {tail}", flush=True)
-    print(f"{len(chosen)} mutations, {failed_to_fail} not caught")
+    print(f"{part}{len(chosen)} mutations, {failed_to_fail} not caught")
     for case, reason in NOT_MUTATED if not argv else []:
         print(f"no mutation of its own | {case} | {reason}")
     return 1 if failed_to_fail else 0

@@ -104,8 +104,8 @@ NOT_YET_INSTALLED = {
     "infra/prod-server/agent-percent-devstate.timer": "AP-47",
 }
 # What a changed path restarts; a path that is not listed restarts the show (more, never less).
-NOTHING = ("docs/", "board/", "runs/", "tools/", ".claude/", ".github/", "admin/", "infra/monitor/", "infra/prod-server/",
-           "infra/README.md", "README.md", "STATUS.md", "CHANGELOG.md", "CLAUDE.md")
+NOTHING = ("docs/", "board/", "runs/", "tools/", ".claude/", ".github/", "admin/", "infra/monitor/", "infra/worker/",
+           "infra/prod-server/", "infra/README.md", "README.md", "STATUS.md", "CHANGELOG.md", "CLAUDE.md")
 GROUPS = ("nothing", "page", "show")
 RESULTS_WORDS = ("deployed", "held", "build-failed", "rolled-back", "rollback-failed", "failed-no-target", "recovered",
                  "units-installed", "units-failed")
