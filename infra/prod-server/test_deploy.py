@@ -604,6 +604,8 @@ class TheDeploy(unittest.TestCase):
         u = TEST_UNITS
         docs, _ = self.restarted({"docs/two.md": "2\n", "board/x.md": "x\n", "infra/prod-server/README.md": "r\n"})
         self.assertEqual(docs, [])
+        worker, _ = self.restarted({"infra/worker/install-worker.sh": "# for a worker PC, never this server\n"})
+        self.assertEqual(worker, [])
         page, _ = self.restarted({"services/web/live/index.html": "<html>\n"})
         self.assertEqual(page, [["start", f"{u}-updating.service"], ["restart", f"{u}-page.service"]])
         show = [["stop", f"{u}-page.service"], ["start", f"{u}-updating.service"], ["restart", f"{u}-show.service"],
