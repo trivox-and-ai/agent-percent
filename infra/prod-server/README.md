@@ -47,9 +47,16 @@ which names the lab from the show's settings.
 The unit reads its settings from `~/show.env`, which is not in the repository. Neither the script nor these steps
 print it; never `cat` it on the server, the screen may be on air.
 
-One optional setting there is for the CV screen (AP-33): `AGENT_PERCENT_CV`, the absolute path of a folder outside every
-clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It has no default; without it
-the screen shows its placeholder. Its value is never written in this repository, in a record or on a screen.
+The CV screen (AP-33) has one setting of its own, and it is not in `~/show.env`: `AGENT_PERCENT_CV`, the absolute path
+of a folder outside every clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It
+lives only in a drop-in of the page's unit, `~/.config/systemd/user/agent-percent-page.service.d/cv.conf` (AP-54,
+`runs/AP-54/03-plan-decision.md`, ruling 1), because `~/show.env` is loaded by every shell of this user and by the show's
+unit: there it would hand the real CV to every test, screenshot and page server an agent starts. The deploy leaves the
+drop-in alone, so every restart keeps it. A page server started by hand gets no setting and shows the placeholder;
+give it a made-up folder for a screenshot. It has no default. Its value is never written in this repository, in a record
+or on a screen. `infra/prod-server/cv_live.py` writes and removes the drop-in from a one-line file, restarts the page
+under the deploy's lock, and checks the live screen with counts only (`/cv/text`, the checker of `cv.py` on the page process's
+folder, the picture, the setting found nowhere else, the leak scan); its tests are `test_cv_live.py`.
 
 ## The deploy: `deploy` (AP-24)
 
@@ -147,13 +154,17 @@ Starting values; a change names its reason in a run record. Inputs the deploy di
 | L10 the public record | 288 polls a day, a long hold | no record for nothing new; one per hold; 1 MB with two old copies; 50 on the page |
 | L11 only the project's images pruned | tagged, unlabelled or used images | `docker image prune --filter label=agent-percent.project=1`, never `-a` |
 | L12 the stand-in, a server viewers reach | slow clients, long requests, odd paths (outside) | 5 s and 8 KB for a request head, 1 KB for its line, 64 at once; fixed routes; nothing echoed |
+| L13 the board status: a pushed move on the page within 15 minutes, and nothing but the column (AP-61) | GitHub's interface or the repository slow, refusing (403, 429) or answering garbage (outside); many branches; a dead timer; a clock step | a run every 5 min, a deadline of 120 s for the whole run (30 s list, 60 s fetch, 10 s and 1 MB a call); at most 3 calls a run and, after a refusal, none until it is allowed, at most an hour; names only, matched in full; any failure writes a failed file at once, and the board tool ignores a file that is failed, older than 12 min, from the future or of any other word; the store is made again above 64 MB |
 
 ### Install, and the cutover to the deploy (AP-46 runs it on the live show)
 
 `deploy install` writes `~/deploy.env` (mode 600, never printed, created with its mode before any value is written),
-installs the units of the deploy, the page and its port's socket, the stand-in and the monitor from the checkout into
-`~/.config/systemd/user` (the checkout's path and the show's port filled in), reloads the manager when one changed and enables the timers of
-the deploy and of the monitor; a second run changes nothing. Run it again after any change to `~/show.env`. These are
+installs the units of the deploy, the page and its port's socket, the stand-in, the monitor and the board status (AP-61)
+from the checkout into `~/.config/systemd/user` (the checkout's path and the show's port filled in), reloads the
+manager when one changed and enables the timers of the deploy, the monitor and the board status; a second run changes
+nothing. The development state's units (`agent-percent-devstate.*`, AP-25) sit beside them but are not installed:
+`NOT_YET_INSTALLED` in `deploy` names AP-47 as the ticket that installs them, and a test requires every other unit file
+here to be installed. Run it again after any change to `~/show.env`. These are
 the steps of AP-23's setup script to take over. On this server, in this order:
 
     ~/show/agent-percent/infra/prod-server/show-checkout          # the show's checkout at AP-24's merge; the show restarts and starts its page itself, since no page unit is installed yet
@@ -168,10 +179,25 @@ page's) just before the stand-in takes the port, so the stand-in answers through
 
 Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its own `show.env`, and `SHOW_ENV`,
 `DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and
-`AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) in the environment of
+`AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) and
+`AGENT_PERCENT_BOARD_STATE` (the board status's own folder, written into every unit) in the environment of
 `deploy install`.
 To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer`, then remove the
 unit files and reload.
+
+### The board status (AP-61)
+
+The live page's board shows a ticket in progress or in review as soon as its own branch is pushed, not only once it
+is merged. The script board-status beside this file runs every five minutes under its own user timer, installed by
+the deploy, and never in a terminal. It reads the public repository with no login: the names of the branches
+`agent/AP-n-topic`, the file names under `board/` on each (a blob-less fetch into a bare store of its own, so no
+file's content is on the server) and, from GitHub's public interface, the state of the pull requests. It writes
+`columns.json` into its state folder, `~/.local/state/agent-percent-board` (mode 700, outside every checkout, not in
+Git), and the page's board tool lays those columns over `main`'s. Titles and texts stay `main`'s. When the file
+cannot be used, the page shows `main`'s columns and says that statuses may lag. Its journal holds fixed words only:
+"board status: read N branches" or "board status: unreadable (fetch)" and the like. The rule and its numbers are in
+`docs/decisions/2026-12-18-board-columns-from-pushed-branches.md`; its limit is L13. Its first install restarts the show once, because its units are under this folder
+(the decider's ruling 1).
 
 ## Checks that print no public name and no home path (AP-43)
 

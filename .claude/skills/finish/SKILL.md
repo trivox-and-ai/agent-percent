@@ -14,14 +14,16 @@ is known to be good and denies the rest; a list of what is bad is never complete
 For each case it must stop, the plan names, one row per case and never one row for a group, the broken version that lets that case
 through. A refusal check
 that passes on today's code shows nothing until that version makes it fail.
-The build applies the broken versions by a script committed with the change. Each version is an exact-text replacement
+The build applies the broken versions by a script committed with the change. The script runs the tests with `python3 -B`
+and `PYTHONDONTWRITEBYTECODE=1`: a stale `.pyc` can let a broken version pass. Each version is an exact-text replacement
 that the script asserts occurs once. The record lists each version with the test that failed.
 A test that stops, breaks or fakes a step counts how often its stop fired and asserts that it did: seeing it fail on the
 old code does not show that it still fires on the new. A kill or crash is simulated so that the code's own clean-up does
 not run, not by an error the code catches.
 For each limit the ticket promises (a size cap, one message or request per condition, one run at a time), the plan
 lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
-shape, a clock step, two runs at once), and its check feeds each one. The plan lists every file the code reads, including those it wrote itself, and its tests feed each one bytes that do not decode, content of another shape, and a path that is a folder, a pipe or a link to nowhere. A file that cannot be read counts as missing, never as a crash or a wait; for a guard's own policy file, missing means deny.
+shape, a clock step, two runs at once, a default of a library or a timer the code relies on, such as systemd's
+`AccuracySec`), and its check feeds each one. The plan lists every file the code reads, including those it wrote itself, and its tests feed each one bytes that do not decode, content of another shape, and a path that is a folder, a pipe or a link to nowhere. A file that cannot be read counts as missing, never as a crash or a wait; for a guard's own policy file, missing means deny.
 The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions; a command that a hook of `.claude/hooks/` refuses is not one, and the decider checks each command it sets as a condition against them. A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
 ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
@@ -45,14 +47,16 @@ included, reaches `main` through its own pull request first; never merge such a 
    branch and run `python3 tools/board.py validate`. A `rank` on `main` renames the ticket's file while the branch
    moves it, which leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the
    pull request.
-   Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate, and the build record
-   names the run and its conclusion before step 2. A red CI is a failed build: fix the kind of fault as in step 2 and
-   push again. No check starts on a commit CI has not passed.
+   Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate. The prompt of each of
+   the three agents in step 2 names the CI run and its conclusion, and each record quotes them under Evidence. A red CI
+   is a failed build: fix the kind of fault as in step 2 and push again. No check starts on a commit CI has not
+   passed.
 2. **Compliance, review and test**, at the same time, on the same commit. Record paths are
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
    describe the change to any of them. Tell each of the three whether it holds the heavy slot
-   (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Give it to one at a time: the tester first. A reviewer
-   that needs a heavy run gets the slot after the test record is in. When an item can be proven only by a running service,
+   (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Give it to one at a time: the tester first. When the build
+   held the heavy slot, or its record lists a run in a browser, a page server or a container, the reviewer starts only
+   after the test record is in and holds the slot then; compliance may run beside the tester. When an item can be proven only by a running service,
    and the slot is free, tell the tester it may run one test show of its own (`LAB_NAME=agent-percent-lab-<suffix>` and
    a port of its own), never the live one.
    When an item is proven by files the tester puts in `runs/<KEY>/` (screenshots, recordings), the tester runs alone
@@ -65,7 +69,11 @@ included, reaches `main` through its own pull request first; never merge such a 
        git -C <dir> switch -q --detach <hash> && git -C <dir> remote remove origin
 
    Give `compliance`, `reviewer` and `tester` the key, their clone, the commit and a record path inside the clone, and
-   tell `compliance` that this is the look at the change. The base of the change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count,
+   tell `compliance` that this is the look at the change. Mark each of the four agents of this skill on the page
+   (AP-25): before it starts, `python3 tools/devstate.py begin <KEY> <stage> <role>` (stages `compliance`, `review`,
+   `test` and `retro`; roles `compliance`, `reviewer`, `tester` and `supervisor`), and once its record is in,
+   `python3 tools/devstate.py end <KEY> <stage>`. A refused or failing `begin` or `end` is noted in the record and the
+   stage goes on. The base of the change is the branch `base`. Afterwards copy only the record back. A check whose record is missing does not count,
    whatever the agent reported.
 
    They agree when compliance says `clear`, the review `merge` and the test `pass`. Otherwise:
@@ -91,8 +99,10 @@ included, reaches `main` through its own pull request first; never merge such a 
 
    Make all changes to anything but records together, commit them and repeat step 2 once, not the retro. The board
    tool checks this: each of the three counts only for the code it saw.
-5. **Close.** Tick the items that only the retro and its settled proposals could prove. Then
-   `python3 tools/board.py move <KEY> done`. Validate the board, commit, push, wait for CI to be green.
+5. **Close.** Mark it on the page with `python3 tools/devstate.py begin <KEY> close coordinator`; a refused or failing
+   mark is noted in the record and the close goes on. Tick the items that only the retro and its settled proposals could
+   prove. Then `python3 tools/board.py move <KEY> done`, and `python3 tools/devstate.py end <KEY> close`. Validate the
+   board, commit, push, wait for CI to be green.
 6. **Merge without asking**, when `python3 tools/board.py ready <KEY>` agrees, the pushed commit is the one it names
    and CI is green on it: `gh pr merge <number> --merge --delete-branch --match-head-commit <hash>
    --author-email <the address from git config user.email>`; without the address GitHub publishes the account's own.

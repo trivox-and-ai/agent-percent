@@ -562,6 +562,59 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*")), before)
         self.assertFalse((self.root / "dist").exists())
 
+    # the columns of pushed branches (AP-61)
+
+    def statuses(self, columns, **fields):
+        data = {"version": 1, "at": board.datetime.datetime.now(board.datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "ok": True, "columns": columns, **fields}
+        path = self.root / "columns.json"
+        path.write_text(json.dumps(data))
+        return path
+
+    def test_export_lays_the_branches_columns_over_mains_and_nothing_else(self):
+        self.shuffled()
+        path = self.statuses({"AP-30": "in-progress", "AP-2": "in-review", "AP-1": "in-progress", "AP-15": "in-progress"})
+        data = json.loads(self.ok("export", "--out", "-", "--statuses", str(path)))
+        tickets = {ticket["key"]: ticket for ticket in data["tickets"]}
+        self.assertEqual({key: tickets[key]["status"] for key in ("AP-30", "AP-2", "AP-1", "AP-15")},
+                         {"AP-30": "in-progress", "AP-2": "in-review", "AP-1": "done", "AP-15": "in-review"})
+        self.assertEqual(data["queue"], ["AP-15", "AP-2", "AP-8", "AP-30", "AP-12", "AP-3", "AP-20"])
+        self.assertEqual(tickets["AP-30"]["file"], "board/backlog/001-AP-30.md")  # main's file, the link that exists
+        self.assertEqual(data["statuses"]["source"], "branches")
+        plain = json.loads(self.ok("export", "--out", "-"))
+        self.assertEqual(plain["statuses"], {"source": "main", "age": None})
+        self.assertEqual((data["epics"], data["columns"]), (plain["epics"], plain["columns"]))
+        changed = [ticket for ticket in data["tickets"] if ticket not in plain["tickets"]]
+        self.assertEqual(sorted(ticket["key"] for ticket in changed), ["AP-2", "AP-30"])
+        for ticket in changed:
+            other = next(t for t in plain["tickets"] if t["key"] == ticket["key"])
+            self.assertEqual(set(ticket), set(other))
+            self.assertEqual({name for name in ticket if ticket[name] != other[name]}, {"status"})
+
+    def test_an_unusable_statuses_file_gives_mains_columns(self):
+        self.shuffled()
+        now = board.time.time()
+        cases = {"ok false": self.statuses({"AP-30": "in-review"}, ok=False),
+                 "stale": self.statuses({"AP-30": "in-review"}, at="2026-01-01T00:00:00Z")}
+        for why, path in cases.items():
+            self.assertEqual(board.read_statuses(path, now), (None, None), why)
+        self.assertEqual(board.read_statuses(self.root / "absent.json", now), (None, None))
+        self.assertEqual(board.read_statuses(self.statuses({"AP-30": "todo"}), now), (None, None))
+        self.assertEqual(board.read_statuses(self.statuses({"AP-30": "in-review"}), now)[0], {"AP-30": "in-review"})
+        self.assertEqual(board.shown_column("done", "in-review"), "done")
+        self.assertEqual(board.shown_column("in-review", "in-progress"), "in-review")
+
+    def test_export_with_statuses_still_runs_no_git_and_validate_never_reads_them(self):
+        self.shuffled()
+        path = self.statuses({"AP-30": "in-review"})
+        out = io.StringIO()
+        with mock.patch.object(board.Board, "git", side_effect=AssertionError("git was run")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(board.main(["--root", str(self.root), "export", "--out", "-", "--statuses", str(path)]), 0)
+        self.assertEqual(json.loads(out.getvalue())["queue"][:2], ["AP-15", "AP-30"])
+        with mock.patch.object(board, "read_statuses", side_effect=AssertionError("read")):
+            self.ok("validate")
+
 
 if __name__ == "__main__":
     unittest.main()

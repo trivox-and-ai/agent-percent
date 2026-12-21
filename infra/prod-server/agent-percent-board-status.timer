@@ -1,0 +1,14 @@
+# Starts the board status every five minutes (AP-61). With the run's deadline and the page's cache, a pushed move shows
+# within about 7.5 minutes, below the ticket's 15 (a test adds the numbers up). OnActiveSec starts the first run after
+# the timer is enabled, which OnBootSec alone would not do once the server has been up for a while.
+[Unit]
+Description=Agent% board status every five minutes (AP-61)
+
+[Timer]
+OnBootSec=1min
+OnActiveSec=1min
+OnUnitActiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

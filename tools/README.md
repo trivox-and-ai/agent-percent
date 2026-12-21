@@ -8,6 +8,28 @@ Each tool has `--help` and a `--self-test`.
   credential, a home path or a phone number. Run `python3 tools/check_private.py install` once in every clone that
   commits. It also creates the maintainer's private list, outside the repository: names, streets and other values that
   have no form to recognise. CI checks every pull request for all kinds but that list, which it never gets.
+- `devstate.py`: the development system's state for the page and the Agentic Lab (AP-25). `begin <KEY> <stage> <role>`
+  before a stage agent starts and `end <KEY> <stage>` after it (a run record of that stage also ends it); `export`
+  writes `services/runner/results/dev-state.json` beside it, which the page reads at `/dev-state`. It says whether
+  development works (which agent, ticket and stage, the next steps and the expected one), rests, waits for tokens or is
+  not known, lists every agent, and carries the monitor's alarm lines. Only enums, keys, times, fixed sentences and
+  checked text reach the file; its output is fixed words. It runs from the show's own checkout of `main`, like the
+  monitor, and reads the development repository and the sessions' work folder from two settings of its user unit
+  (`infra/prod-server/agent-percent-devstate.{service,timer}`, every 20 s; installed by AP-47). A refused or failing
+  `begin` or `end` never stops a stage.
+- `check_ci_tests.py`: CI accounts for every committed test file (AP-62). Every tracked `test_*.py` must be run by
+  `.github/workflows/ci.yml` or listed with a reason in `.github/ci-not-run.txt`. It is an allow-list of one shape: a
+  test counts only when its command is the whole one-line `run:` value of its own step (`python3 [-B] <path>`, the
+  `unittest discover -s <folder> -p <name>` form or a tool's `--self-test`), in a job with only `runs-on:`,
+  `timeout-minutes:` and `steps:` (no `needs:`), whose every step is a bare checkout or such a one-line `python3` run,
+  in a workflow that runs on every pull request and every push to `main`. It does not count a test inside a multi-line
+  `run: |` or `run: >` block, whatever the shell does around it: such a block that names a test fails the check, as
+  does a `continue-on-error:`, `if:` or `shell:` key anywhere. It does not judge what the repository's own code does
+  when a step runs it. `--table` prints each test file and the job and step that run it. Adding an entry to the
+  not-run list loosens a gate and needs the admin dialogue. It has no `--self-test`: CI runs its tests
+  (`tests/test_check_ci_tests.py`) by name. `tests/seen_to_fail_ci_tests.py` puts each broken version of its plan into
+  a copy of the tree, and the round-1 checker of commit 95c0f98 against each case it let through, and sees the tests
+  fail (run by hand, a few minutes; it needs the repository's history).
 - `.claude/hooks/usage_guard.py`, not a tool to call: stops every session at 80% of a plan limit. Its file explains the two
   settings. `merge_email.py` beside it checks merges, and `private_data.py` checks every text that `gh` sends.
 
