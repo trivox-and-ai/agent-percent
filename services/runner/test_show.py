@@ -31,6 +31,7 @@ import check  # noqa: E402
 import film  # noqa: E402
 import lab  # noqa: E402
 import serve  # noqa: E402
+import ways  # noqa: E402
 
 board_page = serve.board_page  # loaded by its path under that name: `agent` puts tools/ first, and tools/board.py is `board`
 from pilot import Attempt, read_route, route_text  # noqa: E402
@@ -1310,6 +1311,69 @@ class Lab(unittest.TestCase):
             self.attempt(laboratory, {"id": 2, "against": [2, -100]})
             self.assertFalse(laboratory.projector.show.call_args.kwargs["best"])
 
+    EVERY = frozenset({3, 17, 32, 34, 40})  # the groups of the stand-in level
+
+    def judge(self, folder, used, every):
+        """A lab whose level has a way of `used` units with the groups of USED opened and one of `every` units with
+        every group opened (None: no way). `self.built` lists the walkers that were made."""
+        laboratory, self.built = self.laboratory(folder), []
+
+        def walker(keys, opened):
+            self.built.append((keys, opened))
+            length = {frozenset(lab.USED): used, self.EVERY: every}[opened]
+            return mock.Mock(way=lambda place, goal: (length, []))
+        laboratory.level = mock.Mock(walker=walker, lines=[(0, 0, 0, 0, tag, 0, 0) for tag in (0, *self.EVERY)])
+        laboratory.ways = {}
+        return laboratory
+
+    PLACES = [(1504, -960, 0), (672, -2960, 0), (654, -2928, 0)]  # the blue key, the red key, the end
+
+    def left(self, used, every):
+        with tempfile.TemporaryDirectory() as folder:
+            reached, left = self.judge(folder, used, every).judge(mock.Mock(time=None), self.PLACES)
+        self.assertEqual([name for name, _ in reached], ["blue key", "red key"])
+        return left
+
+    def test_without_a_way_the_judge_measures_with_every_group_opened(self):
+        self.assertEqual(self.left(None, 3341), 53341)
+
+    def test_a_way_through_closed_doors_ranks_below_a_real_one(self):
+        self.assertGreater(self.left(None, 3341), self.left(6024, 100))
+
+    def test_no_way_at_all_is_99999(self):
+        self.assertEqual(self.left(None, None), 99999)
+
+    def test_the_longest_real_way_still_ranks_above_a_way_through_closed_doors(self):
+        self.assertLess(self.left(60000, 100), self.left(None, 3341))
+
+    def test_the_longest_way_through_closed_doors_still_ranks_above_no_way(self):
+        self.assertLess(self.left(None, 60000), 99999)
+
+    def test_a_real_way_costs_one_walker(self):
+        self.left(6024, 100)
+        self.assertEqual([opened for _, opened in self.built], [frozenset(lab.USED)])
+
+    def test_the_second_measure_uses_a_walker_with_every_group(self):
+        self.left(None, 3341)
+        self.assertEqual([opened for _, opened in self.built], [frozenset(lab.USED), self.EVERY])
+
+    def test_the_attempt_with_the_shorter_way_is_better(self):
+        def fly(used, **order):
+            died = Attempt([bytes(4)] * 70, None, "died at order 1 (go), (0, 0, 0)", [(70, 0, (0, 0, 0))])
+            with tempfile.TemporaryDirectory() as folder, mock.patch("lab.fly", return_value=died), \
+                    mock.patch("lab.play", return_value=(self.PLACES, None)):
+                return self.judge(folder, used, 100).try_route(
+                    {"id": 1, "route": "level 2\nstart 608 48 270\ngo 608 -300\n", **order})
+        far, near = fly(6024), fly(3341)
+        self.assertEqual((far["score"], near["score"]), ([2, -6024], [2, -3341]))
+        self.assertEqual((fly(3341, against=far["score"])["better"], fly(6024, against=near["score"])["better"]),
+                         (True, False))
+
+    def test_the_readme_states_the_measure(self):
+        text = (HERE / "README.md").read_text(encoding="utf-8")
+        for name in ("USED", "CLOSED", "NO_WAY"):
+            self.assertEqual(re.findall(rf"`{name} = ([^`]*)`", text), [str(getattr(lab, name))], name)
+
     def test_the_lab_has_no_screen(self):
         for path, words in ((HERE / "lab" / "lab.py", ("Xvfb", "DISPLAY", "start_screen", "xwininfo")),
                             (HERE / "lab" / "film.py", ('["Xvfb"', "x11grab", "xwininfo", "start_screen", "Gate", "windows(")),
@@ -1317,6 +1381,47 @@ class Lab(unittest.TestCase):
             text = path.read_text()
             for word in words:
                 self.assertFalse(word in text, f"{path.name}: {word}")
+
+
+class Ways(unittest.TestCase):
+    """`ways.py` measures in a container of its own that is shut off, and says only fixed words when it cannot."""
+
+    def line(self, part="check"):
+        line = ways.command(part, "/lab-folder", "an-image", ways.LIMITS[part])
+        return line[:line.index("an-image")], line[line.index("an-image"):]
+
+    def after(self, option):
+        options, _ = self.line()
+        return [value for name, value in zip(options, options[1:]) if name == option]
+
+    def test_the_container_has_no_network(self):
+        self.assertEqual(self.after("--network"), ["none"])
+
+    def test_the_lab_is_the_only_mount_and_read_only(self):
+        self.assertEqual(self.after("--volume"), ["/lab-folder:/lab:ro"])
+
+    def test_the_container_has_a_name_of_its_own(self):
+        self.assertRegex(" ".join(self.after("--name")), r"^agent-percent-ways-\d+$")
+
+    def test_the_container_removes_itself(self):
+        self.assertIn("--rm", self.line()[0])
+
+    def test_the_time_is_limited(self):
+        self.assertEqual([self.line(part)[1][1:3] for part in ("groups", "check")], [["timeout", "3600"], ["timeout", "1200"]])
+
+    def test_a_limit_or_a_crash_is_no_result(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual([ways.outcome(code) for code in (0, 1, 3, 124, 125, 137)], [0, 1, 2, 2, 2, 2])
+
+    def test_a_missing_image_is_told_without_the_words_of_docker(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as told:
+            docker = Path(folder, "docker")
+            docker.write_text("#!/bin/sh\necho 'no such image in /a/private/folder' >&2\nexit 1\n")
+            docker.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": f"{folder}:{os.environ['PATH']}"}):
+                code = ways.run(mock.Mock(part="check", image="none", lab=HERE / "lab"))
+        self.assertEqual((code, told.getvalue()),
+                         (2, "not run: the lab image is not there, or Docker does not answer\n"))
 
 
 class Ideas(unittest.TestCase):
@@ -1361,12 +1466,28 @@ class Ideas(unittest.TestCase):
 
     def run_agent(self, results, thoughts, flights, limit):
         found = agent.Agent(results)
-        with mock.patch("agent.think", side_effect=thoughts), mock.patch.object(found, "lab", side_effect=flights), \
+        with mock.patch("agent.think", side_effect=thoughts), mock.patch.object(found, "lab", side_effect=flights) as self.flown, \
                 mock.patch.object(agent, "time", mock.Mock(time=time.time)):
             try:
                 found.run(limit)
             except agent.Stop as stop:
                 return found, stop
+
+    def flights_after_a_stored_best(self):
+        """The `try` orders of a start with a best.json whose score is of an older judge, and one idea."""
+        results = self.history()
+        (results / "best.json").write_text(json.dumps(dict(self.RESULT, score=[2, -99999], left=99999)))
+        first = dict(self.RESULT, score=[2, -6024], left=6024)
+        self.run_agent(results, [(self.WONDER, 1), (self.IDEA, 1)], [first, dict(self.RESULT, better=False)], 1)
+        orders = [call.kwargs for call in self.flown.call_args_list]
+        self.assertEqual([order["do"] for order in orders], ["try", "try"])
+        return orders
+
+    def test_the_first_flight_of_a_start_is_compared_with_nothing(self):
+        self.assertNotIn("against", self.flights_after_a_stored_best()[0])
+
+    def test_the_second_flight_is_compared_with_the_new_measure_of_the_best(self):
+        self.assertEqual(self.flights_after_a_stored_best()[1].get("against"), [2, -6024])
 
     def test_an_idea_given_up_is_kept_with_its_tokens(self):
         results = self.history()
