@@ -18,7 +18,8 @@ ended:
 
 ## Evidence
 
-(commands and their output, files, links; a claim without evidence is not a result)
+(commands and their output, files, links; a claim without evidence is not a result; before handing the
+record over, run `python3 tools/check_private.py files` and describe a refused value in words, never quote it)
 
 ## Decisions and open points
 
