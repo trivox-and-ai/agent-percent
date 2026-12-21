@@ -78,10 +78,11 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       `admin/requests/2026-12-14-private-list.md`. Once it exists, the email address and phone number of the CV screen
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
-- [ ] The worker install script: the privacy check refuses its network ranges, so it is not in `infra/worker/` yet;
-      `admin/requests/2026-12-18-worker-install-script-addresses.md`, the maintainer's decision. The first worker is
-      registered on the server and the guide and the uninstall script are in (`admin/requests/2026-12-18-first-worker.md`,
-      answered); neither AP-64 nor AP-65 waits on the install script. Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's.
+- [ ] The worker install script is in `infra/worker/` with AP-66, by the maintainer's answer of 2026-12-21
+      (`docs/decisions/2026-12-21-worker-script-address-exception.md`). After the merge the coordinator updates the installed
+      check: `python3 tools/check_private.py install` in the main checkout. Until then its old copy refuses the script.
+- [ ] Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's. The first
+      worker is registered on the server (`admin/requests/2026-12-18-first-worker.md`, answered).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
 - [ ] Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`), and nothing yet finds what a merge broke
       before a viewer does: where the full regression runs and what a regression found in it does, a proposal for the
