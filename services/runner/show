@@ -195,8 +195,17 @@ start)
         # The same labels as the deploy's build (AP-24), so that one of them finds the other's image in the cache; the
         # tree of the lab's folder is what the deploy's health check compares with the image's.
         tree=$(git -C "$here" rev-parse --verify --quiet HEAD:services/runner/lab 2>/dev/null) || tree=none
-        docker build --quiet --tag "$name" --label agent-percent.project=1 --label "agent-percent.lab-tree=$tree" \
-            "$here/lab" >/dev/null
+        # An image that already carries this tree is not built again (AP-57): a build needs the network and the pinned
+        # package versions, and it is only quick while the build cache is there, which the monitor may clear to keep
+        # room for a lab build. No label, another label or the tree `none` builds as before.
+        have=$(docker image inspect --format '{{ index .Config.Labels "agent-percent.lab-tree" }}' "$name" 2>/dev/null) \
+            || have=
+        if [ "$tree" != none ] && [ "$have" = "$tree" ]; then
+            echo "the lab's image is current: it is not built again" >&2
+        else
+            docker build --quiet --tag "$name" --label agent-percent.project=1 --label "agent-percent.lab-tree=$tree" \
+                "$here/lab" >/dev/null
+        fi
     fi
     # Rootless Docker maps root in the container to the user who runs it; ordinary Docker needs the user named.
     case "$(docker info --format '{{.SecurityOptions}}')" in

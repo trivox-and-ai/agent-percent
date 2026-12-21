@@ -1511,7 +1511,10 @@ elif what == "run":
     (results / "level.json").write_text("{}")
     (results / "films" / "begun.part").mkdir(parents=True, exist_ok=True)  # a render under way, as the lab would
 elif what == "image":  # `docker image inspect`: the image exists only when the test says so
-    sys.exit(0 if os.environ.get("FAKE_IMAGE") == "yes" else 1)
+    if os.environ.get("FAKE_IMAGE") != "yes":
+        sys.exit(1)
+    if "--format" in sys.argv:  # the lab-tree label the image carries; empty when it has none (AP-57)
+        print(os.environ.get("FAKE_LABEL", ""))
 elif what == "inspect":
     print("true" if (state / "lab").exists() else "false")
 elif what == "rm":
@@ -1549,7 +1552,10 @@ TEST_SHOW = {"AGENT_PERCENT_PORT": "8099", "LAB_NAME": "agent-percent-lab-test"}
 class Start(unittest.TestCase):
     """`show start` serves the page only once a film is stored, within its deadline, and leaves nothing on failure."""
 
-    def show(self, deadline=4, stored=False, hold=False, **settings):
+    def show(self, deadline=4, stored=False, hold=False, labelled=None, **settings):
+        """`labelled`: None, a folder that is no repository (the tree is `none`); else the label the image carries:
+        "same" (the tree of HEAD), "other", "empty" (no label) or "none" (the label `none` in a folder that is no
+        repository)."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
@@ -1568,6 +1574,16 @@ class Start(unittest.TestCase):
         (binaries / "docker").write_text(FAKE_DOCKER)
         (binaries / "docker").chmod(0o755)
         results = runner / "results"
+        if labelled in ("same", "other", "empty"):
+            (runner / "lab" / "Dockerfile").write_text("FROM scratch\n")
+            git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+            for step in (["init", "--quiet"], ["add", "services/runner/lab/Dockerfile"], ["commit", "--quiet", "-m", "lab"]):
+                subprocess.run([*git, *step], check=True, capture_output=True, env={"PATH": os.environ["PATH"], "HOME": str(root)})
+            tree = subprocess.run([*git, "rev-parse", "HEAD:services/runner/lab"], check=True, capture_output=True,
+                                  text=True, env={"PATH": os.environ["PATH"], "HOME": str(root)}).stdout.strip()
+            settings = {"FAKE_IMAGE": "yes", "FAKE_LABEL": {"same": tree, "other": "0" * 40, "empty": ""}[labelled], **settings}
+        elif labelled == "none":
+            settings = {"FAKE_IMAGE": "yes", "FAKE_LABEL": "none", **settings}
         if stored:
             (results / "films" / "kept").mkdir(parents=True)
             (results / "films" / "kept" / "complete").write_text("")
@@ -1619,6 +1635,32 @@ class Start(unittest.TestCase):
 
     def test_a_build_is_made_when_the_monitor_allows_it(self):
         done, calls, results, _ = self.show(deadline=30, stored=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("build", calls)
+
+    def test_an_image_that_carries_the_lab_tree_of_head_is_not_built_again(self):
+        # AP-57, condition 1: a start does not depend on the build cache, which the monitor may clear.
+        done, calls, results, _ = self.show(deadline=30, stored=True, labelled="same")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("build", calls)
+        self.assertIn("run", calls)
+        self.assertIn("image is current", done.stderr)
+
+    def test_an_image_of_another_tree_or_without_a_label_is_built(self):
+        for labelled in ("other", "empty"):
+            with self.subTest(labelled):
+                done, calls, results, _ = self.show(deadline=30, stored=True, labelled=labelled)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("build", calls)
+                self.assertNotIn("image is current", done.stderr)
+
+    def test_a_checkout_without_a_lab_tree_builds_even_when_the_image_says_none(self):
+        done, calls, results, _ = self.show(deadline=30, stored=True, labelled="none")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("build", calls)
+
+    def test_without_an_image_the_show_builds(self):
+        done, calls, results, _ = self.show(deadline=30, stored=True, labelled="same", FAKE_IMAGE="no")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("build", calls)
 
