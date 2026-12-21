@@ -1,11 +1,11 @@
 ---
 title: The shared disk cannot keep room for a lab build with the project's own data alone
-status: open
+status: answered
 kind: server
 raised_by: the developer of AP-57 (`runs/AP-57/04-build.md`), by condition 3 of `runs/AP-57/03-plan-decision.md`
 blocks: AP-55
 created: 2026-12-17
-answered:
+answered: 2026-12-21
 ---
 
 ## What is needed
@@ -49,6 +49,17 @@ The disk lost 182 MB in a day with no lab build (4427 MB free on 2026-12-17 at 1
 6 days, around 2026-12-24, with no build at all. This project's own folders do not explain the loss
 (`runs/AP-57/15-measurement-2.md`).
 
+## Correction 2026-12-21
+
+Two statements above are wrong. The build cache can be told apart: the container daemon belongs to this project's own
+user. And part of the daily loss is this project's: updates of the agent's command-line tool leave about 320 MB each
+(`runs/AP-57/16-cleanup.md`).
+
 ## Answer
 
 (written in the admin dialogue; never by the agent that raised the request)
+
+Written by the coordinating session of the admin dialogue, 2026-12-21. Asked whether to delete this project's unused
+build cache (option (b)) and two old versions of the command-line tool, the maintainer said: "Yes, please delete unused
+build cache and older Claude Code versions". Done the same day: 5805 MB free. The answer covers these deletions, not a
+standing permission.
