@@ -9,6 +9,7 @@ that need the real manager and the real daemon, with test names only.
 import contextlib
 import errno
 import fcntl
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -59,6 +60,30 @@ CARRIED = [
     "services/runner/lab/Dockerfile", "services/web/live/serve.py", "services/web/live/updating.py",
 ]
 
+# The scripts that ran on the server before AP-68, the real ones: CI's checkout has no history (tools/check_ci_tests.py
+# counts a job's tests only with a bare checkout step), so they lie in testdata/ and are held to the blob of their commit
+# (`git rev-parse <commit>:infra/prod-server/deploy`).
+OLD_SCRIPTS = {"1d985de": "d672bc02425d36d8c6bf7272f54894126b81d391", "10c8a4a": "1e4ffd9e5c51d8343aa3a49d962608b73d8d165e"}
+
+
+def old_script(commit):
+    """infra/prod-server/deploy as it was at a commit, or a failure when it is not exactly that."""
+    data = (HERE / "testdata" / "deploy-1d985de").read_bytes()
+    if commit == "10c8a4a":  # kept as the change that led from it to 1d985de
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "infra" / "prod-server" / "deploy"
+            script.parent.mkdir(parents=True)
+            script.write_bytes(data)
+            subprocess.run([REAL_GIT, "apply", "--reverse", str(HERE / "testdata" / "deploy-10c8a4a-to-1d985de.diff")],
+                           cwd=folder, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(Path(folder).parent)},
+                           capture_output=True, check=True, timeout=30)
+            data = script.read_bytes()
+    blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    if blob != OLD_SCRIPTS[commit]:
+        raise AssertionError(f"testdata does not hold the script of {commit}")
+    return data.decode()
+
+
 SYSTEMCTL = r'''#!/usr/bin/env python3
 """Stands in for `systemctl --user`: notes each call and plays the units of the page, the stand-in and the show."""
 import json, os, subprocess, sys, time
@@ -70,7 +95,8 @@ with open(state / "systemctl", "a") as calls:
 how = json.loads((state / "how.json").read_text()) if (state / "how.json").exists() else {}
 if how.get("error_text"):
     print(how["error_text"], file=sys.stderr)
-verb, unit = (args + ["", ""])[:2]
+verb = (args + [""])[0]
+unit = ([a for a in args[1:] if not a.startswith("--")] + [""])[0]
 units = os.environ.get("FAKE_UNITS", "agent-percent-test")
 def head():
     return subprocess.run(["git", "-C", os.environ["FAKE_CHECKOUT"], "rev-parse", "HEAD"], capture_output=True,
@@ -79,6 +105,26 @@ def page(mode):
     (state / "mode").write_text(mode)
     if mode == "page":
         (state / "started").write_text(head())
+if verb in how.get("hang", []):
+    time.sleep(60)
+if [verb, unit] in how.get("fail", []):  # a failure of one verb on one unit; `fired` shows that it happened
+    with open(state / "fired", "a") as fired:
+        fired.write(json.dumps([verb, unit]) + "\n")
+    sys.exit(1)
+if unit.endswith(".timer"):  # timers.json: {timer: [enabled, active]}; as measured, enable fails without the unit's file
+    path = state / "timers.json"
+    timers = json.loads(path.read_text()) if path.exists() else {}
+    enabled, active = timers.get(unit, [False, False])
+    now = "--now" in args
+    if verb in ("is-enabled", "is-active"):
+        sys.exit(0 if (enabled if verb == "is-enabled" else active) else 3)
+    file = Path(os.environ["XDG_CONFIG_HOME"]) / "systemd" / "user" / unit
+    if how.get("exit") or (verb == "enable" and (not file.is_file() or file.is_symlink())):
+        sys.exit(how.get("exit") or 1)
+    timers[unit] = {"enable": [True, active or now], "disable": [False, active and not now], "start": [enabled, True],
+                    "restart": [enabled, True], "stop": [enabled, False]}[verb]
+    path.write_text(json.dumps(timers))
+    sys.exit(0)
 if verb == "is-active":
     state = "inactive" if unit in how.get("inactive", []) else how.get("active", "active")
     print(state)
@@ -268,9 +314,12 @@ class Page(BaseHTTPRequestHandler):
 
 
 class World:
-    """A throw-away origin, a test checkout of it, stubs and a page."""
+    """A throw-away origin, a test checkout of it, stubs and a page. `before` changes files of the first commit (None
+    leaves one out). A world with a page is a show that runs, so its units are in place (AP-68); one without a page is a
+    server before `deploy install`."""
 
-    def __init__(self, case, mark="test", port=None, lab=TEST_LAB, units=TEST_UNITS, page=True, extra_env=None):
+    def __init__(self, case, mark="test", port=None, lab=TEST_LAB, units=TEST_UNITS, page=True, extra_env=None,
+                 before=None):
         folder = tempfile.TemporaryDirectory()
         case.addCleanup(folder.cleanup)
         self.case = case
@@ -303,6 +352,8 @@ class World:
         text = thresholds.read_text()
         assert "critical_free_gb = 3 " in text
         thresholds.write_text(text.replace("critical_free_gb = 3 ", "critical_free_gb = 0.001 "))
+        for part, new in (before or {}).items():
+            (self.src / part).unlink() if new is None else (self.src / part).write_text(new)
         self.commit("first")
         self.origin = self.root / "origin.git"
         self.git("clone", "--quiet", "--bare", str(self.src), str(self.origin))
@@ -338,6 +389,52 @@ class World:
             case.addCleanup(self.server.shutdown)
         self.out = io.StringIO()
         self.module = None
+        self.unit_dir = self.home / ".config" / "systemd" / "user"
+        if page:
+            self.settle()
+
+    # ----- the units (AP-68)
+
+    def settle(self):
+        """The units of the checked-out script's own list in place and its timers on, as an earlier deploy left them."""
+        module = self.load()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            module.install_units(module.Settings(), self.head())
+        self.set_timers(*module.TIMERS)
+        self.state.mkdir(mode=0o700)
+        self.note_on(*module.TIMERS)
+        self.module = None
+
+    def note_on(self, *timers):
+        (self.state / "units.json").write_text(json.dumps({"on": list(timers), "open": False}))
+
+    def set_timers(self, *timers):
+        (self.fake / "timers.json").write_text(
+            json.dumps({f"{self.env['AGENT_PERCENT_UNITS']}-{timer}": [True, True] for timer in timers}))
+
+    def installed(self):
+        """The names of the installed units, without the test's prefix."""
+        return sorted(p.name.removeprefix(f"{TEST_UNITS}-") for p in self.unit_dir.iterdir())
+
+    def timers(self, which):
+        """The timers that are enabled (0) or active (1) for the stubbed service manager."""
+        states = json.loads((self.fake / "timers.json").read_text())
+        return sorted(name.removeprefix(f"{TEST_UNITS}-") for name, state in states.items() if state[which])
+
+    def person(self, *args):
+        """A person's own `systemctl --user ...`, taken out of the log of the deploy's calls."""
+        log = self.fake / "systemctl"
+        calls = log.read_text() if log.exists() else ""
+        sh(str(self.bin / "systemctl"), "--user", *args, env=self.env)
+        log.write_text(calls)
+
+    def poll(self):
+        """One run of the timer: (exit code, output, the systemctl calls of this run). Each run on the server is a new
+        process, so the script is loaded again from the checkout."""
+        seen = len(self.calls("systemctl"))
+        self.load()
+        code, text = self.deploy("auto")
+        return code, text, self.calls("systemctl")[seen:]
 
     # ----- git
 
@@ -507,6 +604,8 @@ class TheDeploy(unittest.TestCase):
         u = TEST_UNITS
         docs, _ = self.restarted({"docs/two.md": "2\n", "board/x.md": "x\n", "infra/prod-server/README.md": "r\n"})
         self.assertEqual(docs, [])
+        worker, _ = self.restarted({"infra/worker/install-worker.sh": "# for a worker PC, never this server\n"})
+        self.assertEqual(worker, [])
         page, _ = self.restarted({"services/web/live/index.html": "<html>\n"})
         self.assertEqual(page, [["start", f"{u}-updating.service"], ["restart", f"{u}-page.service"]])
         show = [["stop", f"{u}-page.service"], ["start", f"{u}-updating.service"], ["restart", f"{u}-show.service"],
@@ -665,7 +764,7 @@ class ByItself(unittest.TestCase):
 
     def test_a_held_lock_ends_the_run_at_once(self):
         world = World(self)
-        world.state.mkdir()
+        world.state.mkdir(exist_ok=True)
         with open(world.state / "lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             world.commit("docs", {"docs/a.md": "a\n"}, push=True)
@@ -679,7 +778,7 @@ class ByItself(unittest.TestCase):
     def test_a_merge_during_a_deploy_is_taken_by_the_first_poll_after_it(self):
         world = World(self)
         world.lab_running()
-        world.state.mkdir()
+        world.state.mkdir(exist_ok=True)
         newest = world.commit("docs", {"docs/a.md": "a\n"}, push=True)
         with open(world.state / "lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -996,6 +1095,415 @@ class Install(unittest.TestCase):
         self.assertIn("Type=oneshot", text)
         self.assertEqual(re.findall(r"^EnvironmentFile=(.*)$", (HERE / "agent-percent-updating.service").read_text(),
                                     re.M), ["%h/deploy.env"])
+
+
+DEPLOY = "infra/prod-server/deploy"
+BOARD = {f"infra/prod-server/agent-percent-board-status.{kind}": (HERE / f"agent-percent-board-status.{kind}").read_text()
+         for kind in ("service", "timer")}
+DEVSTATE = {f"infra/prod-server/agent-percent-devstate.{kind}": (HERE / f"agent-percent-devstate.{kind}").read_text()
+            for kind in ("service", "timer")}
+EIGHT = sorted(["show.service", "page.socket", "page.service", "updating.service", "deploy.service", "deploy.timer",
+                "monitor.service", "monitor.timer"])
+TEN = sorted(EIGHT + ["board-status.service", "board-status.timer"])
+ON_TWO, ON_THREE = ["deploy.timer", "monitor.timer"], ["board-status.timer", "deploy.timer", "monitor.timer"]
+BOARD_TIMER = f"{TEST_UNITS}-board-status.timer"
+
+
+class Units(unittest.TestCase):
+    """AP-68: a unit that a merge adds is installed and its timer switched on by the runs after that merge. The numbers
+    are the cases of runs/AP-68/01-plan.md, as cut and folded by 03-plan-decision.md."""
+
+    ERROR = f"failed for {SECRET_LOGIN} at {SECRET_IP} in {SECRET_HOME}"
+
+    def words(self, world):
+        return [r["result"] for r in world.records()]
+
+    def alarms(self, world):
+        path = world.state / "alarms.json"
+        return [a["kind"] for a in json.loads(path.read_text())] if path.exists() else []
+
+    def missing(self, *names):
+        """A world whose timers are all on, with these unit files missing."""
+        world = World(self)
+        world.lab_running()
+        for name in names:
+            (world.unit_dir / f"{TEST_UNITS}-{name}").unlink()
+        return world
+
+    def never_switched_on(self, *names):
+        """A world whose board status timer was never switched on, with these unit files missing."""
+        world = self.missing(*names)
+        world.note_on(*ON_TWO)
+        world.set_timers(*ON_TWO)
+        return world
+
+    def unwritable(self, world, name):
+        """The write of one unit fails, in the module loaded now; returns the list of the failures that happened."""
+        module, fired = world.module, []
+        real = module.write
+
+        def write(path, text, mode=None):
+            if path.name == f"{TEST_UNITS}-{name}":
+                fired.append(path.name)
+                raise PermissionError(errno.EACCES, self.ERROR, f"{SECRET_HOME}/{path.name}")
+            real(path, text, mode)
+        module.write = write
+        return fired
+
+    # ----- a merge that adds a unit and its timer, from the real old scripts
+
+    def ap61_merge(self):
+        """The server before AP-61, with 10c8a4a's script, and a merge that brings the two board status units, the script
+        that lists them and the two units that no deploy installs yet."""
+        world = World(self, before={DEPLOY: old_script("10c8a4a"), **dict.fromkeys(BOARD)})
+        world.lab_running()
+        (world.state / "units.json").unlink()  # that script kept no such file
+        self.assertEqual((world.installed(), world.timers(0)), (EIGHT, ON_TWO))
+        world.commit("a merge that adds a timer", {DEPLOY: (HERE / "deploy").read_text(), **BOARD, **DEVSTATE}, push=True)
+        return world
+
+    def test_u1_a_merge_that_adds_a_timer_ends_with_it_on(self):
+        world = self.ap61_merge()
+        self.assertEqual(world.poll()[0], 0)
+        self.assertEqual((self.words(world), world.installed()), (["deployed"], EIGHT), "the old list lacks the new units")
+        code, text, _ = world.poll()
+        self.assertEqual(code, 0, text)
+        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TEN, ON_THREE, ON_THREE))
+        self.assertEqual(world.poll(), (0, "", []), "the third run is quiet")
+        self.assertEqual((world.installed(), world.timers(0)), (TEN, ON_THREE))
+
+    def todays_server(self):
+        """The server on 2026-12-21: 1d985de's script checked out, eight units, two timers on, no units.json."""
+        world = World(self, before={DEPLOY: old_script("1d985de")})
+        world.lab_running()
+        for name in ("board-status.service", "board-status.timer"):
+            (world.unit_dir / f"{TEST_UNITS}-{name}").unlink()
+        world.set_timers(*ON_TWO)
+        (world.state / "units.json").unlink()
+        self.assertEqual((world.checkout / DEPLOY).read_text(), old_script("1d985de"))
+        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (EIGHT, ON_TWO, ON_TWO))
+        self.assertEqual(world.poll()[2], [], "that script finds nothing to do")
+        self.assertEqual(world.installed(), EIGHT)
+        return world
+
+    def test_u2_the_server_of_today_is_repaired_by_the_run_after_the_fix_arrives(self):
+        for other_merge_first in (False, True):
+            with self.subTest(other_merge_first=other_merge_first):
+                world = self.todays_server()
+                if other_merge_first:  # condition 5: the old script meets another merge before the fix
+                    world.commit("docs: another merge", {"docs/other.md": "o\n"}, push=True)
+                    self.assertEqual(world.poll()[0], 0)
+                    self.assertEqual((world.installed(), world.timers(0)), (TEN, ON_TWO), "files in place, the timer off")
+                fix = world.commit("the fix", {DEPLOY: (HERE / "deploy").read_text()}, push=True)
+                code, text, _ = world.poll()
+                self.assertEqual((code, world.head()), (0, fix), text)
+                self.assertEqual((world.installed(), world.timers(0)), (TEN, ON_TWO), "run 1 is still the old script")
+                self.assertEqual(world.records()[-1]["group"], "nothing")
+                code, text, calls = world.poll()
+                self.assertEqual(code, 0, text)
+                self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TEN, ON_THREE, ON_THREE))
+                self.assertEqual(calls, [["daemon-reload"], ["enable", "--now", BOARD_TIMER]])
+                self.assertEqual(self.words(world)[-1], "units-installed")
+                self.assertEqual(world.poll(), (0, "", []), "the third run is quiet")
+                self.assertEqual(world.restarts(), [], "the show and the page were never restarted")
+
+    # ----- each cause alone
+
+    def test_u3_cause_1_units_the_old_list_lacked_are_installed_by_the_next_run(self):
+        world = self.ap61_merge()
+        world.poll()
+        self.assertEqual(world.installed(), EIGHT)
+        world.poll()
+        self.assertEqual(world.installed(), TEN)
+
+    def test_u4_cause_2_a_run_with_nothing_new_repairs_a_missing_unit(self):
+        for failed_head in (False, True):  # True: main's newest commit is on the failed list (U23)
+            with self.subTest(failed_head=failed_head):
+                world = World(self)
+                world.lab_running()
+                if failed_head:
+                    good = world.head()
+                    world.commit("broken", {"broken": "1\n"}, push=True)
+                    self.assertEqual(world.poll()[0], 1)
+                    self.assertEqual(world.head(), good)
+                unit = world.unit_dir / f"{TEST_UNITS}-page.service"
+                text = unit.read_text()
+                unit.unlink()
+                code, out, calls = world.poll()
+                self.assertEqual((code, calls), (0, [["daemon-reload"]]), out)
+                self.assertEqual(unit.read_text(), text)
+                self.assertEqual(self.words(world)[-1], "units-installed")
+
+    def test_u5_cause_3_a_timer_that_was_never_switched_on_is_switched_on(self):
+        world = self.never_switched_on()
+        self.assertEqual((world.installed(), world.timers(0)), (TEN, ON_TWO))
+        code, text, _ = world.poll()
+        self.assertEqual(code, 0, text)
+        self.assertEqual((world.timers(0), world.timers(1)), (ON_THREE, ON_THREE))
+
+    # ----- a repair that fails
+
+    def fails_then_works(self, world, breaks, mends, fired, words):
+        """Three polls that fail, told once and tried every time; then one that works."""
+        head = world.head()
+        breaks()
+        for number in (1, 2, 3):
+            code, text, _ = world.poll()
+            self.assertEqual(code, 1, text)
+            self.assertIn(f"are not all in place ({words}); the next poll tries again", text)
+            self.assertEqual(fired(), number, "every poll tries again")
+        self.assertEqual((self.words(world), self.alarms(world)), (["units-failed"], ["units-failed"]), "told once")
+        self.assertIn("not all in place", world.deploy("brief")[1])
+        self.assertEqual((world.head(), (world.state / "failed").exists(), world.restarts()), (head, False, []))
+        scan(self, world.outputs())
+        mends()
+        code, text, _ = world.poll()
+        self.assertEqual(code, 0, text)
+        self.assertEqual((self.words(world), self.alarms(world)), (["units-failed", "units-installed"], []))
+        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TEN, ON_THREE, ON_THREE))
+        self.assertEqual(world.poll(), (0, "", []))
+
+    def test_u6_a_timer_that_cannot_be_enabled(self):  # with U10: told once
+        world = self.never_switched_on()
+        self.fails_then_works(world, lambda: world.set_how(fail=[["enable", BOARD_TIMER]], error_text=self.ERROR),
+                              world.set_how, lambda: world.calls("fired").count(["enable", BOARD_TIMER]),
+                              "board-status.timer is not switched on")
+
+    def test_u7_a_reload_that_fails(self):
+        world = self.missing("board-status.service")
+        self.fails_then_works(world, lambda: world.set_how(fail=[["daemon-reload", ""]], error_text=self.ERROR),
+                              world.set_how, lambda: world.calls("fired").count(["daemon-reload", ""]),
+                              "the manager did not reload")
+
+    def test_u8_a_unit_folder_that_cannot_be_written(self):
+        if os.geteuid() == 0:
+            self.fail("run as root: a folder without the write mode does not stop a write")
+        world = self.missing("board-status.service")
+        self.addCleanup(world.unit_dir.chmod, 0o755)
+        self.fails_then_works(world, lambda: world.unit_dir.chmod(0o500), lambda: world.unit_dir.chmod(0o755),
+                              lambda: world.calls("systemctl").count(["daemon-reload"]), "a unit file is missing or different")
+
+    def test_u9_a_unit_that_cannot_be_written_during_a_deploy_of_the_show(self):
+        last = "infra/prod-server/agent-percent-board-status.timer"
+        first = "infra/prod-server/agent-percent-show.service"
+        world = World(self)
+        world.lab_running()
+        target = world.commit("a merge of the show", {"services/runner/x.py": "x\n", last: BOARD[last] + "# new\n",
+                                                      first: (REPO / first).read_text() + "# new\n"}, push=True)
+        world.load()
+        fired = self.unwritable(world, "board-status.timer")
+        code, text = world.deploy("auto")
+        self.assertEqual((code, world.head()), (1, target), text)
+        self.assertEqual(len(fired), 2, "once in the switch, once in the look after the deploy")
+        self.assertEqual(self.words(world), ["deployed", "units-failed"])
+        self.assertIsNone(world.records()[0]["rollback"])
+        verbs = [c[0] for c in world.calls("systemctl")]
+        self.assertLess(verbs.index("daemon-reload"), verbs.index("stop"))
+        self.assertEqual(world.calls("systemctl").count(["restart", f"{TEST_UNITS}-show.service"]), 1)
+        restarts = len(world.restarts())
+        for _ in range(2):
+            world.load()
+            fired = self.unwritable(world, "board-status.timer")
+            self.assertEqual((world.deploy("auto")[0], len(fired)), (1, 1))
+        self.assertEqual(len(world.restarts()), restarts, "the next polls restart nothing")
+        self.assertFalse((world.results / "updating").exists())
+        scan(self, world.outputs())
+        self.assertEqual(world.poll()[0], 0)
+        self.assertIn("# new", (world.unit_dir / BOARD_TIMER).read_text())
+
+    def test_u9_what_was_written_before_the_failure_is_reloaded_before_the_restart(self):
+        """Condition 3, where only the caught error can ask for the reload: `changed` does not count a socket's file."""
+        socket_unit = "infra/prod-server/agent-percent-page.socket"
+        world = self.missing("board-status.timer")
+        world.commit("a merge of the show", {"services/runner/x.py": "x\n",
+                                             socket_unit: (REPO / socket_unit).read_text() + "# new\n"}, push=True)
+        world.load()
+        fired = self.unwritable(world, "board-status.timer")
+        self.assertEqual(world.deploy("auto")[0], 1)
+        self.assertEqual(len(fired), 3, "the look before the deploy, the switch, the look after it")
+        self.assertIn("# new", (world.unit_dir / f"{TEST_UNITS}-page.socket").read_text())
+        verbs = [c[0] for c in world.calls("systemctl")]
+        self.assertEqual(verbs[:verbs.index("stop")].count("daemon-reload"), 2, "the look before the deploy, then the switch")
+        self.assertEqual(self.words(world), ["units-failed", "deployed", "units-failed"])
+
+    def test_condition_2_a_failed_repair_wins_over_every_other_end_of_the_run(self):
+        """And a repair that worked leaves the other exit codes as they are; with it U22, the hold."""
+        def held(world):
+            world.commit("lab", {"services/runner/lab/lab.py": "# a new lab\n"}, push=True)
+            world.load().MONITOR = world.root / "no-monitor.py"
+            return world.deploy("auto")
+
+        def unreachable(world):
+            (world.fake / "ls-remote-answer").write_text("garbage\n")
+            return world.deploy("auto")
+
+        def refused(world):
+            return world.deploy("no-such-tag")
+        for end, own in ((held, 3), (unreachable, 5), (refused, 2)):
+            for broken in (False, True):
+                with self.subTest(end=end.__name__, broken=broken):
+                    world = self.missing("board-status.service")
+                    if broken:
+                        world.set_how(fail=[["daemon-reload", ""]])
+                    code, text = end(world)
+                    self.assertIn(end.__name__, text)
+                    self.assertEqual(code, 1 if broken else own, text)
+                    self.assertEqual(world.calls("fired"), [["daemon-reload", ""]] if broken else [])
+                    self.assertEqual(world.installed(), TEN)
+                    self.assertEqual(self.words(world)[0], "units-failed" if broken else "units-installed")
+
+    # ----- quiet runs, and a repair that touches nothing else
+
+    def files(self, world):
+        return {str(p): (p.read_bytes(), p.stat().st_mtime_ns) for top in (world.state, world.home, world.results)
+                for p in top.rglob("*") if p.is_file() and p.name != "last-poll"}
+
+    def test_u11_quiet_runs_call_nothing_and_change_no_file(self):
+        world = World(self)
+        world.lab_running()
+        world.poll()  # makes the lock's file
+        before = self.files(world)
+        self.assertIn(str(world.state / "units.json"), before)
+        for _ in range(20):
+            self.assertEqual(world.poll(), (0, "", []))
+        self.assertEqual(self.files(world), before)
+
+    def test_u12_a_repair_restarts_nothing(self):
+        world = self.never_switched_on("board-status.service", "board-status.timer", "page.service")
+        self.assertEqual(world.poll()[0], 0)
+        self.assertEqual((world.installed(), world.timers(0)), (TEN, ON_THREE))
+        self.assertEqual(world.restarts(), [], "no restart, start or stop")
+
+    def test_u13_a_repair_while_the_page_is_unwell_rolls_nothing_back(self):
+        for how in ("auto", "by hand"):
+            with self.subTest(how=how):
+                world = self.missing("page.service")
+                before = world.head()
+                world.how["broken_always"] = True
+                code, text = world.deploy("auto") if how == "auto" else world.deploy()
+                self.assertEqual((code, world.head(), world.installed()), (0, before, TEN), text)
+                self.assertFalse((world.state / "failed").exists())
+                self.assertEqual((self.words(world), world.restarts()), (["units-installed"], []))
+
+    # ----- what a person did
+
+    def test_u14_a_timer_turned_off_by_a_person_stays_off(self):  # with U15: stopped only
+        for verb, enabled in ((("disable", "--now"), ON_TWO), (("stop",), ON_THREE)):
+            with self.subTest(verb=verb[0]):
+                world = World(self)
+                world.lab_running()
+                world.person(*verb, BOARD_TIMER)
+                self.assertEqual((world.timers(0), world.timers(1)), (enabled, ON_TWO))
+                for _ in range(3):
+                    self.assertEqual(world.poll(), (0, "", []))
+                world.commit("docs", {"docs/a.md": "a\n"}, push=True)
+                self.assertEqual(world.poll()[0], 0)
+                self.assertEqual(world.poll()[0], 0)
+                self.assertEqual((world.timers(0), world.timers(1)), (enabled, ON_TWO))
+
+    def test_u16_a_monitor_turned_off_is_not_switched_on_by_a_lost_note(self):
+        world = World(self)
+        world.lab_running()
+        world.person("disable", "--now", f"{TEST_UNITS}-monitor.timer")
+        (world.state / "units.json").unlink()
+        code, text, calls = world.poll()
+        self.assertEqual((code, calls), (0, [["daemon-reload"], ["enable", "--now", BOARD_TIMER]]), text)
+        self.assertEqual(world.timers(0), ["board-status.timer", "deploy.timer"])
+
+    def test_u19_a_timer_removed_by_a_merge_and_added_again_is_switched_on_again(self):
+        script = (HERE / "deploy").read_text()
+        without = re.sub(r'    "board-status\.(service|timer)": .*\n', "", script).replace(', "board-status.timer")', ")")
+        self.assertEqual(script.count("\n") - without.count("\n"), 2)
+        world = World(self)
+        world.lab_running()
+        world.commit("the board status goes", {DEPLOY: without}, removed=list(BOARD), push=True)
+        self.assertEqual(world.poll()[0], 0)
+        self.assertEqual(world.poll(), (0, "", []))
+        self.assertEqual(world.installed(), TEN, "the files stay; the README says who removes them")
+        world.person("disable", "--now", BOARD_TIMER)
+        world.commit("the board status comes back", {DEPLOY: script, **BOARD}, push=True)
+        for _ in range(2):
+            self.assertEqual(world.poll()[0], 0)
+        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TEN, ON_THREE, ON_THREE))
+
+    def test_u24_the_units_of_a_failed_commit_are_not_installed(self):
+        world = self.never_switched_on("page.service")
+        (world.state / "failed").write_text(world.head() + "\n")
+        self.assertEqual(world.poll(), (0, "", []))
+        self.assertEqual((world.timers(0), "page.service" in world.installed()), (ON_TWO, False))
+
+    # ----- the note itself
+
+    def test_u20_a_run_killed_at_the_reload_is_finished_by_the_next(self):
+        world = self.missing("board-status.service")  # a service alone: no timer to enable asks for the reload again
+        world.set_how(hang=["daemon-reload"])
+        run = subprocess.Popen([sys.executable, str(world.checkout / DEPLOY), "auto"], start_new_session=True,
+                               env={**world.env, "PYTHONDONTWRITEBYTECODE": "1"}, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+
+        def end_group():
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(run.pid, signal.SIGKILL)
+        self.addCleanup(end_group)
+        deadline = time.monotonic() + 20
+        while ["daemon-reload"] not in world.calls("systemctl"):
+            self.assertLess(time.monotonic(), deadline, "the reload did not begin")
+            time.sleep(0.05)
+        run.kill()
+        self.assertEqual(run.wait(), -signal.SIGKILL)
+        self.assertEqual(world.installed(), TEN, "the file was written before the kill")
+        world.set_how()
+        code, text, calls = world.poll()
+        self.assertEqual((code, calls), (0, [["daemon-reload"]]), text)
+        self.assertEqual(world.poll(), (0, "", []))
+
+    def test_u21_a_note_of_the_wrong_shape_is_read_as_missing(self):  # its bytes and shapes: Damaged and Shapes
+        for on in (5, None, True, "board-status.timer", {"board-status.timer": 1}, [5, ["board-status.timer"], None]):
+            with self.subTest(on=on):
+                world = World(self)
+                world.lab_running()
+                world.person("disable", "--now", BOARD_TIMER)
+                (world.state / "units.json").write_text(json.dumps({"on": on, "open": False}))
+                code, text, _ = world.poll()
+                self.assertEqual((code, world.timers(0)), (0, ON_THREE), text)
+                self.assertEqual(json.loads((world.state / "units.json").read_text()),
+                                 {"on": ["board-status.timer"], "open": False})
+
+    def test_an_install_by_hand_switches_every_timer_on_and_notes_it(self):
+        world = World(self)
+        world.lab_running()
+        for timer in ("monitor.timer", "board-status.timer"):
+            world.person("disable", "--now", f"{TEST_UNITS}-{timer}")
+        (world.state / "units.json").unlink()
+        code, text = world.deploy("install")
+        self.assertEqual((code, world.timers(0)), (0, ON_THREE), text)
+        world.person("disable", "--now", BOARD_TIMER)
+        self.assertEqual(world.poll(), (0, "", []))
+        self.assertEqual(world.timers(0), ON_TWO)
+
+    # ----- the test's own names, and the timers themselves
+
+    def test_u25_a_test_names_only_its_own_units_and_writes_only_in_its_folder(self):
+        world = self.never_switched_on("board-status.service")
+        self.assertEqual(shutil.which("systemctl", path=world.env["PATH"]), str(world.bin / "systemctl"))
+        module, written = world.load(), []
+        real = module.write
+
+        def write(path, text, mode=None):
+            written.append(path)
+            real(path, text, mode)
+        module.write = write
+        world.deploy("auto")
+        named = [a for call in world.calls("systemctl") for a in call[1:] if not a.startswith("--")]
+        self.assertTrue(named and written)
+        self.assertEqual([n for n in named if not n.startswith(f"{TEST_UNITS}-")], [])
+        self.assertEqual([p for p in written if not p.is_relative_to(world.root)], [])
+
+    def test_u27_every_timer_is_started_again_after_a_restart_of_the_server(self):
+        module = World(self, page=False).load()
+        for timer in module.TIMERS:
+            install = (REPO / module.UNIT_FILES[timer]).read_text().partition("\n[Install]\n")[2]
+            self.assertIn("WantedBy=timers.target\n", install, timer)
 
 
 class Viewer(unittest.TestCase):
@@ -1457,7 +1965,7 @@ class Rollback(unittest.TestCase):
 
     def test_a_live_deploy_that_runs_long_is_not_taken_for_a_dead_one(self):
         world = World(self)
-        world.state.mkdir()
+        world.state.mkdir(exist_ok=True)
         (world.results / "updating").write_text(json.dumps({"since": "2000-01-01T00:00:00Z", "from": world.head(),
                                                             "to": world.head()}))
         with open(world.state / "lock", "w") as lock:
@@ -1534,7 +2042,8 @@ class Damaged(unittest.TestCase):
         world.state.mkdir(mode=0o700, exist_ok=True)
         with mock.patch.dict(os.environ, world.env, clear=True):
             state = module.State(module.Settings())
-            for name, default, wrong in (("held.json", {}, b"[1]"), ("alarms.json", [], b"{}"), ("recent.json", [], b'"x"')):
+            for name, default, wrong in (("held.json", {}, b"[1]"), ("alarms.json", [], b"{}"), ("recent.json", [], b'"x"'),
+                                         ("units.json", {}, b"[1]")):
                 for data in (self.BAD, b"", b"[" * 100000, wrong):
                     (world.state / name).write_bytes(data)
                     self.assertEqual(state.read(name, default), default, (name, data[:10]))
@@ -1640,7 +2149,7 @@ class Shapes(unittest.TestCase):
         number = 1
         for shape in self.SHAPES:
             for name in ("good", "failed", "alarms.json", "recent.json", "held.json", "deploys.jsonl", "last-poll",
-                         "lock", "probe.log"):
+                         "lock", "probe.log", "units.json"):
                 number += 1
                 path = world.state / name
                 self.make(path, shape, aim)
@@ -1793,7 +2302,7 @@ class Records(unittest.TestCase):
         world = World(self)
         world.lab_running()
         (world.results / "score.json").write_text("{}")
-        world.state.mkdir(mode=0o700)
+        world.state.mkdir(mode=0o700, exist_ok=True)
         leftover = world.state / "snapshot"
         leftover.mkdir()
         (leftover / "old").write_text("left by a killed run")

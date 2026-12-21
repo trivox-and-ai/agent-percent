@@ -42,10 +42,11 @@ build; its contract is the maintainer's guide `infra/worker/README.md`; its firs
 AP-64 now that the first worker is registered), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
 the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
 AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
-turns where support falls behind. Beside them as light work: AP-68 (now), AP-55's checks (AP-60's plan is approved and its build takes the heavy slot), AP-58's stages up to the plan, AP-67 (the privacy check misses an IPv6 address in its shortest form, a bug, after AP-66), the stages up to
+turns where support falls behind. Beside them as light work: AP-68 (done; an obvious bug: the automatic deploy took AP-61's merge without installing its timer; built
+2026-12-21: every run of the deploy puts missing units in place and switches a new timer on once; AP-63 proves it live), AP-55's checks (AP-60's plan is approved and its build takes the heavy slot), AP-58's stages up to the plan, AP-67 (the privacy check misses an IPv6 address in its shortest form, a bug, after AP-66), the stages up to
 the plan of AP-19 and then AP-32, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's
 backlog list (a table once AP-60 merges), AP-21's header and the maintainer's real CV now (AP-54), the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
-`deploy` takes about 9 of its 12 minutes; AP-12 owns that. One heavy job runs at a time and
+`deploy` takes about 4.5 of its 12 minutes (2026-12-21); AP-12 owns that. One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
 before both; the pm re-applies these rules at every pick. The order is
 the rank of the tickets in `board/backlog/`; the pm keeps it; the Agentic Lab is EPIC-07.

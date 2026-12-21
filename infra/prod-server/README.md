@@ -152,6 +152,38 @@ Starting values; a change names its reason in a run record. Inputs the deploy di
 | L11 only the project's images pruned | tagged, unlabelled or used images | `docker image prune --filter label=agent-percent.project=1`, never `-a` |
 | L12 the stand-in, a server viewers reach | slow clients, long requests, odd paths (outside) | 5 s and 8 KB for a request head, 1 KB for its line, 64 at once; fixed routes; nothing echoed |
 | L13 the board status: a pushed move on the page within 15 minutes, and nothing but the column (AP-61) | GitHub's interface or the repository slow, refusing (403, 429) or answering garbage (outside); many branches; a dead timer; a clock step | a run every 5 min, a deadline of 120 s for the whole run (30 s list, 60 s fetch, 10 s and 1 MB a call); at most 3 calls a run and, after a refusal, none until it is allowed, at most an hour; names only, matched in full; any failure writes a failed file at once, and the board tool ignores a file that is failed, older than 12 min, from the future or of any other word; the store is made again above 64 MB |
+| L14 a unit that a merge adds is in place, its timer on, in the first run after the deploy that took it (AP-68) | a script that knows only the units of its own commit; a unit folder that cannot be written, a reload or an enable that fails or hangs (outside); a run killed half-way; a lost or damaged `units.json`; a person who turned a timer off | every run looks at the units before anything else; 20 s for the reload and for each timer; a failure ends the run with 1 whatever else it did, leaves one record and one alarm per commit, and every poll tries again; nothing is restarted or rolled back for it |
+
+### How a unit that a merge adds gets installed and enabled (AP-68)
+
+By itself, with no step by hand. `deploy` holds the lists: a unit file in `UNIT_FILES`, its timer also in `TIMERS`; a
+unit in neither list is never touched.
+
+1. The poll after the merge deploys it, but with the script from before the merge, whose lists lack the new unit.
+2. The next poll, five minutes later, runs the merged script. Every run starts by looking at the units of the
+   checked-out commit, also when nothing is new, `main`'s newest commit failed, a hold is on or the repository does not
+   answer. It writes a file that is missing or differs, reloads the manager and switches the new timer on
+   (`enable --now`). It restarts neither the show nor the page and runs no health check; the first deploy of a merge that
+   adds a unit under this folder still restarts the show once (L2). A new service that no timer starts is installed, not
+   enabled.
+3. Every later poll finds all in place, calls nothing and writes only the time of the poll.
+
+So the timer is on about ten minutes after the merge, plus the length of a deploy that was running when it landed. When
+its first run comes after that is the timer's own business.
+
+- **Told as:** `units-installed` in the record when something was put in place. When something could not be, the output
+  says "the units of ... are not all in place" and what is wrong, the run ends with 1 (also when it is held or the
+  repository does not answer), the record says `units-failed` and `deploy brief` shows an alarm, both once per commit.
+  Every poll tries again; the alarm goes when it works.
+- **To turn a timer off for good:** disable it with `--now`, or only stop it until the server restarts. The deploy
+  switches each timer on once and keeps that in `units.json` in its state folder, so it stays as you left it. If that
+  file is lost, each timer is switched on once more, with a record; the deploy's own timer and the monitor's never are,
+  only `deploy install` switches those on. `deploy install` switches every timer on.
+- **To change a unit on the server for good:** use a drop-in (`systemctl --user edit`). A change in the installed file
+  itself is written back at the next poll.
+- **A unit that a merge removes** stays installed and may keep running: such a merge needs its own step to disable the
+  timer and delete the files. Added again later, its timer is switched on again.
+- **A commit on the failed list** gets no units: they come with the next merge that passes.
 
 ### Install, and the cutover to the deploy (AP-46 runs it on the live show)
 
@@ -179,8 +211,8 @@ Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its ow
 `AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) and
 `AGENT_PERCENT_BOARD_STATE` (the board status's own folder, written into every unit) in the environment of
 `deploy install`.
-To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer`, then remove the
-unit files and reload.
+To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer agent-percent-board-status.timer`,
+then remove the unit files and reload.
 
 ### The board status (AP-61)
 
