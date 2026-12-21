@@ -1,11 +1,11 @@
 ---
 title: The worker install script holds network ranges the privacy check refuses
-status: open
+status: answered
 kind: loosening a guard, or a change to the maintainer's own script
 raised_by: the coordinating session, while putting the maintainer's worker files into infra/worker/
 blocks: the install script's place in the repository (the guide and the uninstall script are in)
 created: 2026-12-18
-answered:
+answered: 2026-12-21
 ---
 
 ## What is needed
@@ -48,3 +48,8 @@ d: nothing changes in the check, and the README says where the script is.
 ## Answer
 
 (written in the admin dialogue; never by the agent that raised the request)
+
+Written by the coordinating session of the admin dialogue, 2026-12-21. The session recommended (b) and asked whether to
+allow only those exact addresses in this one file and publish the script. The maintainer said: "I'm okay to reveal it
+as it shows potentially ability to build scaling systems. But please be sure it does not reveal any personal details".
+So: option (b), on the condition that the script holds no personal details. AP-66 does it.

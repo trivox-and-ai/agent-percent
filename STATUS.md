@@ -2,7 +2,7 @@
 title: Agent% status
 status: active
 owner: the maintainer
-last_updated: 2026-12-18
+last_updated: 2026-12-21
 ---
 
 # Status
@@ -76,7 +76,7 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       go into it (`docs/decisions/2026-12-15-cv-contact-details.md`); the phone number is kept
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 - [ ] The worker install script: the privacy check refuses its network ranges, so it is not in `infra/worker/` yet;
-      `admin/requests/2026-12-18-worker-install-script-addresses.md`, the maintainer's decision. The first worker is
+      `admin/requests/2026-12-18-worker-install-script-addresses.md`, answered 2026-12-21 with option (b): AP-66 publishes it. The first worker is
       registered on the server and the guide and the uninstall script are in (`admin/requests/2026-12-18-first-worker.md`,
       answered); neither AP-64 nor AP-65 waits on the install script. Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's.
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
