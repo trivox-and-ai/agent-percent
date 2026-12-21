@@ -42,3 +42,14 @@ The next lab build is a full one, and puts part of the cache back.
 - The approval was for these deletions, once. Whether the monitor may prune the build cache and old tool versions by
   itself is a separate question for the maintainer.
 - The margin is thin (240 MB): one more tool update takes it.
+
+## Addendum, 2026-12-21T15:10Z: what the clean-up cost
+
+- **The page was down for 180 seconds.** `show start` runs a build of the lab image each time; with the cache it ends at
+  once. The clean-up had removed the whole cache, also the part the current image was made from. So the next restart of
+  the show (the deploy of AP-61, 15:00Z) built the image in full while the page answered 503 (`deploys.jsonl`:
+  `downtime_seconds` 180). The coordinating session had told the maintainer only that a lab build would be slower.
+- **Part of the room is gone again.** That build put 825 MB back into the cache. Free space is 597 MB above what a lab
+  build needs and 403 MB below need plus margin, so the margin item of this ticket is not met.
+- **What follows for a clean-up without a hand step:** keep the cache of the current image and remove only older entries,
+  and build the image before the page is stopped.
