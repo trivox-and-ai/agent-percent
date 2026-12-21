@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2026-12-21: the deploy installs a unit that a merge adds and switches its timer on by itself, in the run after the one that took the merge, and says so when it cannot (AP-68).
 - 2026-12-18: the live board shows a ticket in progress or in review from its own pushed branch within minutes, and says so when it cannot (AP-61).
 - 2026-12-17: the deploy's snapshot of the results names what it could not copy, and `results-check` is `not-run`, not `ok`, then (AP-53).
 - 2026-12-16: `ready` does not count files that came unchanged from `origin/main` after a check (AP-44).
