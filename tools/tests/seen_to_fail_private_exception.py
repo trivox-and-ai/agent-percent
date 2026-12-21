@@ -24,6 +24,7 @@ NEEDED = ("tools", ".claude", "infra/worker")
 CK, SCRIPT = "tools/check_private.py", "infra/worker/install-worker.sh"
 SECONDS = 300
 ALL = ("files", "staged", "commits")
+W = "WorkerScriptTest."
 LET, GOOD_REFUSED = "let through", "a good one refused"
 
 
@@ -182,6 +183,12 @@ BROKEN = [
     ("size", "the word around a finding is not cut",
      [(CK, "text[max(0, match.start() - 60):match.start()]", "text[:match.start()]"),
       (CK, "text[match.end():match.end() + 60]", "text[match.end():]")], "too slow", "test_a_large_script_is_checked_quickly"),
+    ("33", "a listed value is taken out of the script", [(SCRIPT, joined(", 224. 0. 0. 0/4").replace(",", ", "), "")],
+     "Lists differ", W + "test_33_the_script_holds_exactly_the_listed_values"),
+    ("34", "the script is not executable", [(SCRIPT, lambda path: path.chmod(0o644), None)],
+     "not an executable file in git", W + "test_34_the_script_is_executable_in_git"),
+    ("35", "the script is absent", [(SCRIPT, Path.unlink, None)], "a dead name",
+     W + "test_35_what_the_guide_names_stands_beside_it"),
 ]
 
 
@@ -198,7 +205,8 @@ def run(tree, tests):
     for command in (["init", "-q"], ["add", "-A"]):  # after the change, so that git holds the broken version
         subprocess.run(["git", "-C", str(tree), *command], check=True, capture_output=True)
     done = subprocess.run([sys.executable, "-B", "-W", "ignore", "-m", "unittest",
-                           *(f"test_check_private.ExceptionTest.{test}" for test in tests.split())],
+                           *("test_check_private." + (test if "." in test else f"ExceptionTest.{test}")
+                             for test in tests.split())],
                           cwd=tree / "tools" / "tests", env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
                           capture_output=True, text=True, timeout=SECONDS)
     return done.returncode != 0, done.stderr

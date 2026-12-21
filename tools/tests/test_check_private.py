@@ -891,5 +891,28 @@ class ExceptionTest(RepositoryTest):
             self.assertLess(time.monotonic() - start, 5, "too slow")
 
 
+class WorkerScriptTest(unittest.TestCase):
+    """The script itself and the guide beside it (AP-66, rows 33 to 35)."""
+
+    def test_33_the_script_holds_exactly_the_listed_values(self):
+        module = RepositoryTest.module(self)
+        text = (TOOLS.parent / SCRIPT).read_text(encoding="utf-8")
+        found = [module.whole_word(text, match) for pattern in (module.IP4, module.IP6) for match in pattern.finditer(text)
+                 if module.unsafe_ip(match[0])]
+        self.assertEqual(sorted(found), sorted((*RANGES, DNS4, DNS6)))
+
+    def test_34_the_script_is_executable_in_git(self):
+        listed = subprocess.run(["git", "ls-files", "-s", SCRIPT], cwd=TOOLS.parent, capture_output=True, text=True)
+        self.assertEqual(listed.stdout.split()[:1], ["100755"], "not an executable file in git")
+
+    def test_35_what_the_guide_names_stands_beside_it(self):
+        folder = (TOOLS.parent / SCRIPT).parent
+        guide = (folder / "README.md").read_text(encoding="utf-8")
+        scripts = set(re.findall(r"\b[\w-]+-worker\.sh\b", guide))
+        self.assertEqual(scripts, {"install-worker.sh", "uninstall-worker.sh"})
+        links = {link for link in re.findall(r"\]\(([^)\s#]+)", guide) if "://" not in link}
+        self.assertEqual([name for name in sorted(scripts | links) if not (folder / name).exists()], [], "a dead name")
+
+
 if __name__ == "__main__":
     unittest.main()
