@@ -5,7 +5,7 @@ role: decider
 result: approved-with-conditions
 commit: bb6e392e824367e322b974e6bfdc0d63eba3717f
 model: opus
-tokens_out:
+tokens_out: total 140162
 started: 2026-12-21
 ended: 2026-12-21
 ---
