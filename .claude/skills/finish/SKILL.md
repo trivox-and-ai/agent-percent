@@ -53,7 +53,10 @@ commits in order and without the merge. It is never force-pushed.
    branch and run `python3 tools/board.py validate`. Then run every tracked `test_*.py` that names a file the branch
    changed: for each path in `git diff --name-only base...HEAD`, search for its base name, not its whole path, since a
    test may join the path from parts (`git grep -l -F -e "$(basename <path>)" -- '*test_*.py'`; exit 1 means no test
-   names it, not a failure), and run every test file found, not only the tests the plan names. A failure is the build's
+   names it, not a failure), and run every test file found, not only the tests the plan names. Run them one file at a
+   time, at `nice -n 10`, and only while no other agent runs a test suite on this server: the coordinator starts at
+   most one test-running agent beside the live show's thinking. The build record names the load (`uptime`) at the
+   start of each file. A failure is the build's
    to fix before the push, even one that passes on a second run. Keep each failed test's name and message in the build
    record, not only the summary line. A `rank` on `main` renames the ticket's file while the branch moves it, which
    leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the pull request.
