@@ -18,6 +18,9 @@ The build applies the broken versions by a script committed with the change. A s
 reads the ref `base`, which every checker's clone has (step 2), never `main`. The script runs the tests with `python3 -B`
 and `PYTHONDONTWRITEBYTECODE=1`: a stale `.pyc` can let a broken version pass. Each version is an exact-text replacement
 that the script asserts occurs once. The record lists each version with the test that failed.
+A Definition-of-Done item proven by a measured time or size is measured by a script committed with the change (or put
+in `runs/<KEY>/`). The script builds its inputs from pieces, runs `base` and the new code alternately and prints the
+median ratio. The checkers rerun that script and do not write their own.
 A test that stops, breaks or fakes a step counts how often its stop fired and asserts that it did: seeing it fail on the
 old code does not show that it still fires on the new. A kill or crash is simulated so that the code's own clean-up does
 not run, not by an error the code catches.
