@@ -168,7 +168,7 @@ BROKEN = [
     ("30", "the check's own path is covered too", [(CK, PATH, "name in (EXCEPTED_PATH, 'tools/check_private.py')")], LET,
      "test_30_a_listed_value_written_plainly_in_the_check"),
     ("31a", "the list has one more value", [(CK, "    \"100. 100. 100. 100\",", "    \"10. 9. 8. 7\", \"100. 100. 100. 100\",")],
-     "Lists differ", "test_31a_the_list_holds_these_eight_values_and_no_other"),
+     "Lists differ", "test_31a_the_list_holds_these_eleven_values_and_no_other"),
     ("31b", "the path is a set of two",
      [(CK, f'EXCEPTED_PATH = "{SCRIPT}"', f'EXCEPTED_PATH = ("{SCRIPT}", "infra/worker/other.sh")'),
       (CK, PATH, "name in EXCEPTED_PATH")], "!= 'infra/worker/install-worker.sh'",

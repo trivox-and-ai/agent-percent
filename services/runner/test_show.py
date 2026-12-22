@@ -482,7 +482,7 @@ class Prompt(unittest.TestCase):
             self.assertEqual(agent.shown(plain), plain)
             for text in ("see /etc/passwd", "in /var/log", "under /ro" + "ot/z", "at ~/notes", "C:\\x", PATH,
                          "on kitchen-pc", "on Kitchen pc", "on kitchen\u200bpc", "at show.example.net", "at Show-Example.net",
-                         "at 10.0" + ".0.7", "at fe80::1", "write to a@example.org", "<b>bold</b>", "see `id`"):
+                         "at 10.0" + ".0.7", "at fe80" + "::1", "write to a@example.org", "<b>bold</b>", "see `id`"):
                 self.assertEqual(agent.shown(text), agent.WITHHELD, text)
 
     def test_what_the_page_shows_never_stops_the_thinking(self):

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 2026-12-22: the privacy check refuses an IPv6 address written with only two colons, and one followed directly by a
+  colon; the first eighth of the IPv6 space, where every slice with a step falls, still passes. The worker script's
+  exception holds three more general IPv6 ranges, eleven values in all (AP-67).
 - 2026-12-21: the live board's status job reads the pull requests of a repository of any size, and remembers each branch's, so that old branches do not hold up a new one (AP-69).
 - 2026-12-21: the lab measures the way past the red door, so an attempt that got nearer to the yellow key is better; before,
   each such attempt scored 99999 (AP-55).
