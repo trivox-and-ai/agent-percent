@@ -2,8 +2,8 @@
 ticket: AP-52
 stage: build
 role: developer
-result: blocked
-commit: a7d0b5a380de9927874b69a98c322852815c2c60
+result: done
+commit: 6daa60e76020ee6edf30f984f7fa8ed7536fb03f
 model: opus
 tokens_out:
 started: 2026-12-22
@@ -12,11 +12,12 @@ ended: 2026-12-22
 
 ## Summary
 
-Parts B to D are built: the stuck rule in code, the rotation `again` / `back` / `around`, the refusal of repeats, the
-run totals, the line and ring on the page, the README. 45 of 45 broken versions fail for their own reason. Condition
-15's committed read matches the scratch read (2 attempts, none with `left` 99999). **DoD 5 (the replay) is not done:**
-its fixture can only be made by reading the show's `ideas.jsonl`, a second read outside this worktree that this build was
-not allowed to make. The heavy slot was not used.
+Parts B to D are built, and 45 of 45 broken versions fail for their own reason. Condition 15's committed read matches the
+scratch read. **The replay (DoD 5):** on the change, the agent gets out of the fixture's wall at its first idea: `again`
+flies idea 100 again, and the merged measure judges it a **new best** (a re-measure, `left` 3538 in the `USED` band,
+against 6024). Its next idea ends at a **new place**, 831 units from the wall. The broken replay (rotation off) gives 15
+ideas with no better attempt and no new place. **Condition 9 is only partly met**: one full run on the change. Two other
+runs were stopped by the usage guard and count as "not run", and a fourth failed to start.
 
 ## What was done
 
@@ -38,6 +39,16 @@ Files:
 - `services/runner/seen_to_fail_stuck.py` (new): the broken versions (condition 19).
 - `services/runner/test_show.py`: classes `Stuck`, `StuckFiles`, `StuckPage`, `ReplayFixture`, `StandInModelProgram`;
   one existing test changed (below).
+
+Second build commit (`6daa60e`): the fixture `runs/AP-52/replay/ideas.jsonl` and `best.json`, the stand-in's answers
+`runs/AP-52/replay/answers.jsonl`, the modes `answers` and `report` of `replay_fixture.py`, and the switch
+`seen_to_fail_stuck.py --rotation-off <clone>`, which applies the broken replay to a clone of its own (an exact
+replacement asserted once). The two new modes read only the committed fixture and a replay's own results, through the
+same reader. They have no unit tests of their own; the replay runs below are their use.
+
+**The first stop of this build came from the coordinator's brief, not the plan.** The brief allowed only condition 15's
+read outside the worktree. The fixture read of conditions 8 and 13 is in the approved plan. The coordinator then corrected
+the brief and allowed that read once, and the replays below followed.
 
 Not touched (condition 2): in `lab/lab.py` `judge`, `far`, `USED`, `CLOSED`, `NO_WAY` and `look`; `ways.py`;
 `seen_to_fail_judge.py`; the README's paragraph "How far an attempt got (AP-55)". `git diff --stat` of the build commit
@@ -77,10 +88,12 @@ in that checkout was written.
 | 5 | Only `died` and `stood` (order N not done) refuse; `ended` (the level was not left) and `finished` never do | rows 5 (three) |
 | 6 | A route asking for a longer search than the idea it repeats is flown | row 6 |
 | 7 | 4c kept (two prompts at most 1,500 characters longer, for `back` and for `around`), and the block alone at most 600 with 400 wall ideas | rows 4c and 7 |
-| 8, 9, 11 | **Not met: the replay was not run** | below, "DoD 5" |
-| 10 | The stand-in answers only calls with `--json-schema`, with 0 tokens; every other call exit 1 and no output; it counts `thoughts`, `ideas` and `refused` in `STAND_IN_COUNTS`. It names no switch variable and does not touch `XDG_CACHE_HOME` | `StandInModelProgram`; rows 10. Not yet used in a replay |
-| 12 | No heavy check ran; no container, show, browser or model was started | - |
-| 13 | `replay_fixture.py` reads only the file it is given, read-only, no link followed, no wait on a pipe, regular files only; `fixture` keeps only `number`, `end`, `result`, `route`, `reached`, `left`, `better`, `died`, `tokens`, `idea`, and the best is the route of the last `better` idea up to the range, never the show's `best.json`; `seed` refuses a fixture of another shape and refuses to write over earlier results. **The fixture itself was not made** (below) | `ReplayFixture`; rows 13 and 9 |
+| 8 | Met: 5 answers stay at the wall, none dropped by the broken run (it flies none of them) | below, "DoD 5" |
+| 9 | **Partly met:** each run started from freshly seeded results in a clone of its own, with search off. One full run on the change; the guard stopped two others ("not run"), and a fourth did not start. Their shared first idea is identical in all three | below |
+| 11 | Met: the record names what gave the result and its band; the broken replay was seen to fail | below |
+| 10 | The stand-in answers only calls with `--json-schema`, with 0 tokens; every other call exit 1 and no output; it counts `thoughts`, `ideas` and `refused` in `STAND_IN_COUNTS`. It names no switch variable and does not touch `XDG_CACHE_HOME` | `StandInModelProgram`; rows 10; in the replays its counts are above, and its refused calls are the guard's two stops |
+| 12 | Heavy: the replay runs only, one at a time. Each test show was stopped with `show stop` (`LAB_NAME=agent-percent-lab-ap52`, port 8152), then `docker ps --all --filter name=agent-percent-lab-ap52 --quiet` printed nothing. The public lab's id and start time read the same before and after every run (`9f4905d145d3`, 2026-12-22T14:40:13Z). The test show's own image tag was removed at the end | below |
+| 13 | `replay_fixture.py` reads only the file it is given, read-only, no link followed, no wait on a pipe, regular files only; `fixture` keeps only `number`, `end`, `result`, `route`, `reached`, `left`, `better`, `died`, `tokens`, `idea`, and the best is the route of the last `better` idea up to the range, never the show's `best.json`; `seed` refuses a fixture of another shape and refuses to write over earlier results. the fixture was made once (below) | `ReplayFixture`; rows 13 and 9 |
 | 14 | For the deploy record, not this build | - |
 | 15 | Met, as above | above |
 | 16 | `around` asks with `lab.USED` (imported: `from lab import USED`) first, every group (from the level's switch list) only when there is no way | `test_around_asks_with_the_labs_groups_first`; rows 16 (two) |
@@ -191,29 +204,75 @@ whose first order is the first order of an idea that died at order 1. The new re
 stand-in attempt now ends "the level was not left" (which never refuses) instead of dying at order 1; what it checks,
 the lesson, is unchanged.
 
-## DoD 5, the replay: not run, and why
+## DoD 5, the replay (heavy)
 
-The replay needs the fixture of conditions 8 and 13: the ideas of the recorded stuck history and their routes, which
-exist only in the show's `services/runner/results/ideas.jsonl`. Making it means a second read in the show's checkout,
-`replay_fixture.py fixture ~/show/.../ideas.jsonl <first> <last>`. This build was told that the only read outside its
-worktree is the one of condition 15, run once, so the fixture was not made, and with it nothing of condition 8 (the
-stand-in's answers are chosen by broken replay runs on the fixture), condition 9 (two equal runs) and condition 11 (the
-broken replay seen to fail). I did not make a stand-in history of my own instead: 05 reserves its shape for the decider
-("I decide its shape").
+### The fixture (marked: reads another checkout)
 
-What is ready for it, all light and tested: `replay_fixture.py fixture` (selects by idea number, since the story's run
-boundaries were not read; whoever makes the fixture reads the `start` events and names the range of runs 4 to 7 in its
-record), `replay_fixture.py seed`, and the stand-in `stand_in/claude` with `STAND_IN_ANSWERS` and `STAND_IN_COUNTS`.
-The broken replay of condition 11 is the row "rotation off": `plan = self.situation(kept)` replaced by `plan = None` in
-`Agent.run` (to be added to the script once there is a replay to run it against).
+Run once, alone, at 2026-12-22T15:36Z:
+`python3 -B services/runner/replay_fixture.py fixture ~/show/agent-percent/services/runner/results/ideas.jsonl 60 119`
+Output: `ideas 60 to 119: 60 written, 0 unreadable lines skipped; the best is idea 40; fields: number, end, result, route,
+reached, left, better, died, tokens, idea`. Only that file was opened, read-only. `best.json` is `{"route": ...}` of idea
+40, the last better one; the show's own `best.json` was not read. `python3 tools/check_private.py files`: exit 0.
 
-What it needs: whoever coordinates allows one read of the show's `ideas.jsonl` (and of its `story.jsonl` to name the
-run range), read-only and marked "reads another checkout"; then the fixture commit, the selection runs of condition 8
-and the two runs of condition 9 in the heavy slot. The ticket stays in `in-progress`.
+Ideas 60 to 119 stand for runs 4 to 7. The story's `start` events were not read, so this range is an inference. The plan
+counted 119 ideas, in runs of 15, so the last four runs are ideas 60 to 119. None of the 60 is better. The rule finds a
+wall in them: 2 keys, order 133, since idea 75, 11 ideas there. This is not the plan's place at order 109. The best
+(idea 40) still dies at order 109.
+
+### The stand-in's answers (condition 8)
+
+`python3 -B services/runner/replay_fixture.py answers` gave 5 answers, from ideas 62, 63, 78, 93 and 94. 13 fixture ideas
+ended at the wall. 8 of them (81 to 85, 97, 99, 100) are not one change of the best route of at most 40 orders, and the
+stand-in cannot reproduce them, so they are left out. The broken run dropped none: it flew none of the five, because
+each reproduces a recorded death and is refused as a repeat. 5 is exactly the minimum of condition 8.
+
+### The runs
+
+Each run used a fresh clone at `6daa60e` and `replay_fixture.py seed`. Each used `LAB_NAME=agent-percent-lab-ap52
+AGENT_PERCENT_PORT=8152 sh ./show start`, then `show think 15` with the stand-in first on `PATH`, `STAND_IN_ANSWERS` and
+`STAND_IN_COUNTS` only in that command's environment, both detached with pid files. Then `show stop` and the checks of
+condition 12. No command named a switch of the guard. The stand-in used 0 model tokens.
+
+| Run | Code | Guard | Result |
+|---|---|---|---|
+| off1 | rotation off (`--rotation-off`) | no refused call; `rest` `done` | 15 ideas (120 to 134), all given up as repeats of ideas 62, 63, 78, 93, 94; no attempt flown, no better attempt, no new place, tokens 0. **The broken replay fails DoD 5** (condition 11) |
+| on1 | the change | **stopped** at the first thought: 1 refused call, `rest` `tokens` | not run. Before the stop: `stuck` (mode `again`), the re-fly of idea 100 judged better, then `unstuck` |
+| on2 | the change | no refused call; `rest` `done`; 58 thoughts | **pass:** see below |
+| on3 | the change | **stopped** at the first thought: 1 refused call | not run. Idea 120 is the same as in on1 and on2 |
+| on4 | the change | - | did not start: the lab refused the first film ("the film is refused (exit)"); `show start` gave up and removed what it had started |
+
+**on2, what gave the result** (condition 11):
+
+- `stuck` was told at the first idea, "near the blue key, on the way to the yellow key", 11 ideas, mode `again`. `again`
+  flew idea 100 again, the furthest by keys and stop order.
+- Idea 120 (`again`: 100, tokens 0) died at order 134, 103 units from the wall, with `left` 3538. That is in the `USED`
+  band (up to 49999), against the best's 6024, so it is **a new best**. It is a re-measured earlier attempt, not a new
+  idea: under the old measure idea 100 was not better. `best.json` was written, and `unstuck` followed.
+- Idea 121, a stand-in answer applied to the new best, died at order 115, 831 units from the wall, with `left` 5303.
+  That is **a new place of death**, not better.
+- Ideas 122 to 135 were given up as repeats.
+- The `rest` event: `ideas` 16, `better` 1, `tokens` 0, `stuck` 0, `modes` []. No idea of the run was made while stuck,
+  because the spell ended before the first thought.
+
+Within one run of 15 ideas the agent therefore reached a new best, by a re-measure, at its first idea. The broken version
+with the rotation off did not.
+
+**Condition 9, two equal runs:** not met in full. on1 and on3 were stopped by the guard at the first thought, after the
+re-fly, and count as "not run" (condition 10). Their idea 120 is the same as on2's: again 100, order 134, `left` 3538,
+better. That shows the part they share repeats exactly, but it is not a second full run. The stops were not in a row, so
+the decider's "twice in a row" is not met; still, two of three runs on the change were stopped. Why: the guard's shared
+cache is refreshed only by a session's tool call once it is older than five minutes. Tool calls every few seconds during
+on3 did not prevent the stop, so whoever runs the replay cannot keep the cache fresh by the means condition 10 names. The
+tester's two runs on the change (05, "Conditions for the tester") are where condition 9 can still be met. This goes back to
+the decider if the tester's runs are stopped as well.
 
 ## Decisions and open points
 
-- **Blocked:** DoD 5 and conditions 8, 9 and 11, as above. Nothing else of the plan is open.
+- **Open:** condition 9's second full run on the change (above). The usage guard stopped two of four replay starts, and
+  the cache that the replay relies on is not kept fresh by the runner's own tool calls. This is for the decider, under
+  "What would make me revisit".
+- The fixture range 60 to 119 is inferred from the plan's count of ideas, not from the story's `start` events.
+- Only 5 stand-in answers stay at the wall, the minimum of condition 8. The others are not one change of the best route.
 - `again`'s re-flies are chosen from the whole history (the finished ideas with the most keys and the highest stop
   order, not flown again in this spell), not only from the spell, so that an attempt that got far before the wall, as
   idea 57 did, comes back.
@@ -224,5 +283,7 @@ and the two runs of condition 9 in the heavy slot. The ticket stays in `in-progr
 
 ## Workflow observations
 
-- The caller's limit on reads outside the worktree and the plan's fixture read (conditions 8 and 13) disagree. A brief
-  that limits reads should be checked against every read the conditions name; the plan named two, the brief allowed one.
+- The brief and the plan disagreed on reads outside the worktree, which cost one stop and a correction.
+- Condition 10's "a tool call at least every 4 minutes" does not keep the guard's cache fresh for a process that asks
+  the guard by itself. The cache is refreshed only when a session's tool call finds it older than five minutes, so there
+  is always a window. Two of four replay starts were stopped in that window.
