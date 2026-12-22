@@ -3,9 +3,10 @@
 
     devstate.py begin KEY STAGE ROLE   a stage of a ticket starts: one small marker in the private state folder
     devstate.py end KEY STAGE          the stage ends (a run record that names the stage also ends it)
-    devstate.py export                 write services/runner/results/dev-state.json of this checkout
+    devstate.py export                 write dev-state.json into the markers folder, which the page reads
 
-`begin` and `end` also export at once; a user timer exports every 20 s. No model is called and nothing is sent anywhere.
+Only `export` writes the file: `begin` and `end` only mark, and the page shows a mark at the next export, which a user
+timer runs every 20 s from the show's checkout (AP-82). No model is called and nothing is sent anywhere.
 
 What it reads, all as data: the stage markers; the run records in the development repository's Git (a commit after a
 marker's start that adds `runs/<KEY>/*.md` with that stage in its frontmatter ends it); the board titles and the agent
@@ -20,13 +21,16 @@ else it is replaced by "(hidden)" and counted in `refused`; the whole file is sc
 and on any finding the file says only "not known". Its output on the terminal is fixed words: never an input value, a
 path or an exception's text.
 
-It runs from the show's own checkout of main: the file it writes and the monitor code it reads are found beside this
-file, never in the development repository, which may stand on a branch nobody has reviewed. The development repository
-and the folder of the development sessions are given by settings of the user unit:
+It runs from the show's own checkout of main, never from the development repository, which may stand on a branch nobody
+has reviewed. The file it writes, dev-state.json, goes into its markers folder. Nothing is written into the show's
+results folder, which the deploy compares after a restart; the story and the monitor code are only read from the show's
+checkout. The development repository and the folder of the development sessions are given by settings of the user
+unit:
 
     AGENT_PERCENT_DEV_REPO   the development repository (Git, board, agent files are read from it)
     AGENT_PERCENT_DEV_WORK   the folder the development sessions work in
-    AGENT_PERCENT_DEV_STATE  the markers' folder (default: the user's state folder, agent-percent-dev)
+    AGENT_PERCENT_DEV_STATE  the markers folder (default: the user's state folder, agent-percent-dev); the page's
+                             /dev-state finds the same folder by the same rule
 """
 import fcntl
 import getpass
@@ -311,10 +315,16 @@ def session(proc, work, uid):
     return False
 
 
+def own_file(name):
+    """The exporter's own file and temporaries, which share the markers folder and are never read as markers."""
+    return name == NAME or name.startswith(TEMPORARY)
+
+
 def markers(folder, now, counts):
     """The open stage markers [{key, stage, role, since}], oldest first; None when the folder cannot be read."""
     try:
-        names = sorted(entry.name for entry in os.scandir(folder) if entry.name.endswith(".json"))
+        names = sorted(entry.name for entry in os.scandir(folder)
+                       if entry.name.endswith(".json") and not own_file(entry.name))
     except FileNotFoundError:
         return []
     except OSError:
@@ -624,24 +634,26 @@ def not_known(now, refused):
             "alarms": [], "monitor": "absent", "refused": refused}
 
 
-def publish(found, results=RESULTS, check=None, now=None):
-    """Write the state through a temporary file and a rename; a file with any finding, or too large, says only "not
-    known". Returns the bytes written."""
+def publish(found, folder=None, check=None, now=None):
+    """Write the state into `folder`, the folder written into (default: the markers folder), through a temporary file
+    and a rename; a file with any finding, or too large, says only "not known". Only leftover temporaries of this
+    exporter are removed there. Returns the bytes written."""
     check = check or Filter()
     now = time.time() if now is None else now
+    folder = Path(folder) if folder is not None else marker_folder()
     data = json.dumps(found, indent=1).encode()
     if len(data) > FILE_MOST or not check.whole(data.decode()):
         data = json.dumps(not_known(now, found.get("refused", 0) + 1), indent=1).encode()
-    results.mkdir(exist_ok=True)
-    for leftover in sorted(results.glob(TEMPORARY + "*"))[:LEFTOVERS_MOST]:
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for leftover in sorted(folder.glob(TEMPORARY + "*"))[:LEFTOVERS_MOST]:
         try:
             leftover.unlink()
         except OSError:
             pass
-    temporary = results / f"{TEMPORARY}{os.getpid()}"
+    temporary = folder / f"{TEMPORARY}{os.getpid()}"
     try:
         temporary.write_bytes(data)
-        os.replace(temporary, results / NAME)
+        os.replace(temporary, folder / NAME)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
@@ -649,7 +661,8 @@ def publish(found, results=RESULTS, check=None, now=None):
 
 
 def export(results=RESULTS, **given):
-    """One export, one at a time: a kernel lock on a file in the markers' folder, released when the process ends."""
+    """One export, one at a time: a kernel lock on a file in the markers folder, released when the process ends. It
+    reads the story from `results` and writes the file into the markers folder, never into `results`."""
     folder = Path(given["marks"]) if given.get("marks") is not None else marker_folder()
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(folder / "export.lock", "w") as lock:
@@ -658,7 +671,7 @@ def export(results=RESULTS, **given):
         except BlockingIOError:
             return None
         check = given.pop("check", None) or Filter()
-        return publish(state(results=results, check=check, **given), results, check, given.get("now"))
+        return publish(state(results=results, check=check, **given), folder, check, given.get("now"))
 
 
 # ---------------------------------------------------------------------------------------------------------- commands
@@ -687,7 +700,9 @@ USAGE = "usage: devstate.py begin KEY STAGE ROLE | end KEY STAGE | export"
 
 
 def main(arguments):
-    """Prints fixed words only: never an argument, a path or an exception's text (the terminal is on the stream)."""
+    """Prints fixed words only: never an argument, a path or an exception's text (the terminal is on the stream).
+    `begin` and `end` only mark: a session may run them from any checkout, a branch included, and the page's file is
+    written only by `export` from the show's checkout (AP-82)."""
     command = arguments[0] if arguments else ""
     try:
         if command == "begin" and len(arguments) == 4:
@@ -695,10 +710,12 @@ def main(arguments):
                 print("refused: the key, stage or role is not one the workflow knows; nothing was marked",
                       file=sys.stderr)
                 return 2
+            return 0
         elif command == "end" and len(arguments) == 3:
             if not end(*arguments[1:]):
                 print("refused: the key or stage is not one the workflow knows; nothing was changed", file=sys.stderr)
                 return 2
+            return 0
         elif command != "export" or len(arguments) != 1:
             print(USAGE, file=sys.stderr)
             return 2

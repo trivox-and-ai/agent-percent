@@ -21,14 +21,17 @@ Each tool has `--help` and a `--self-test`.
   `install` again; CI checks every pull request with the current copy. `tests/seen_to_fail_private_short_ipv6.py` sees
   each broken version of that rule fail (run by hand, a few minutes).
 - `devstate.py`: the development system's state for the page and the Agentic Lab (AP-25). `begin <KEY> <stage> <role>`
-  before a stage agent starts and `end <KEY> <stage>` after it (a run record of that stage also ends it); `export`
-  writes `services/runner/results/dev-state.json` beside it, which the page reads at `/dev-state`. It says whether
+  before a stage agent starts and `end <KEY> <stage>` after it (a run record of that stage also ends it); both only
+  mark, and the page shows a mark at the next export. `export` writes `dev-state.json` into its markers folder (the
+  user's state folder, `agent-percent-dev`, or `AGENT_PERCENT_DEV_STATE`), which the page reads at `/dev-state` (AP-82).
+  It only reads the show's story, and writes nothing into the show's results folder. The file says whether
   development works (which agent, ticket and stage, the next steps and the expected one), rests, waits for tokens or is
   not known, lists every agent, and carries the monitor's alarm lines. Only enums, keys, times, fixed sentences and
   checked text reach the file; its output is fixed words. It runs from the show's own checkout of `main`, like the
   monitor, and reads the development repository and the sessions' work folder from two settings of its user unit
   (`infra/prod-server/agent-percent-devstate.{service,timer}`, every 20 s; installed by AP-47). A refused or failing
-  `begin` or `end` never stops a stage.
+  `begin` or `end` never stops a stage. `tests/seen_to_fail_devstate_place.py` sees each broken version of AP-82 fail
+  (run by hand, a few minutes; it needs the ref `base`).
 - `check_ci_tests.py`: CI accounts for every committed test file (AP-62). Every tracked `test_*.py` must be run by
   `.github/workflows/ci.yml` or listed with a reason in `.github/ci-not-run.txt`. It is an allow-list of one shape: a
   test counts only when its command is the whole one-line `run:` value of its own step (`python3 [-B] <path>`, the

@@ -193,7 +193,10 @@ from the checkout into `~/.config/systemd/user` (the checkout's path and the sho
 manager when one changed and enables the timers of the deploy, the monitor and the board status; a second run changes
 nothing. The development state's units (`agent-percent-devstate.*`, AP-25) sit beside them but are not installed:
 `NOT_YET_INSTALLED` in `deploy` names AP-47 as the ticket that installs them, and a test requires every other unit file
-here to be installed. Run it again after any change to `~/show.env`. These are
+here to be installed. The exporter writes `dev-state.json` into its markers folder (the user's state folder,
+`agent-percent-dev`), and the page's `/dev-state` finds the same folder by the same rule (AP-82). No unit and no
+`~/show.env` sets `AGENT_PERCENT_DEV_STATE` live: `deploy install` writes only the keys of `SETTINGS_KEYS`, so both
+take the default. Run it again after any change to `~/show.env`. These are
 the steps of AP-23's setup script to take over. On this server, in this order:
 
     ~/show/agent-percent/infra/prod-server/show-checkout          # the show's checkout at AP-24's merge; the show restarts and starts its page itself, since no page unit is installed yet

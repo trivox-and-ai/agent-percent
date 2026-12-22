@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -33,6 +34,26 @@ TEMPLATE = REPO / "docs" / "templates" / "run-record.md"
 NOT_RECORDS = {"runs/AP-18/reference-episode.md"}
 WORD = re.compile(r"[a-z][a-z0-9-]{0,30}")
 UNITS = REPO / "infra" / "prod-server"
+RESULTS_CHECK = UNITS / "results-check"
+UNDER_TEST = None  # the markers folder of this whole module, set by setUpModule (AP-82, condition 2)
+SAVED = {}
+
+
+def setUpModule():
+    """Every test runs with AGENT_PERCENT_DEV_STATE set to a temporary folder: since AP-82 the user's default markers
+    folder holds the live page's file, and no test may reach it."""
+    global UNDER_TEST
+    UNDER_TEST = Path(tempfile.mkdtemp())
+    SAVED["value"] = os.environ.get("AGENT_PERCENT_DEV_STATE")
+    os.environ["AGENT_PERCENT_DEV_STATE"] = str(UNDER_TEST / "marks")
+
+
+def tearDownModule():
+    if SAVED.get("value") is None:
+        os.environ.pop("AGENT_PERCENT_DEV_STATE", None)
+    else:
+        os.environ["AGENT_PERCENT_DEV_STATE"] = SAVED["value"]
+    subprocess.run(["rm", "-rf", str(UNDER_TEST)])
 
 
 def load(name, path):
@@ -171,7 +192,7 @@ class World:
 
     def export(self, **changed):
         data = devstate.export(**self.given(**changed))
-        return data, json.loads((self.results / devstate.NAME).read_text())
+        return data, json.loads((self.marks / devstate.NAME).read_text())
 
 
 DISK_HELD = "disk nearly full: the lab records no new films and builds no images"
@@ -669,11 +690,11 @@ class Item5NothingPrivate(unittest.TestCase):
         self.assertEqual(said, "the export failed (OSError)\n")
 
     def test_the_file_and_the_markers_stay_out_of_git(self):
-        done = subprocess.run(["git", "-C", str(REPO), "check-ignore", "-q", "services/runner/results/dev-state.json"])
-        self.assertEqual(done.returncode, 0)
+        # AP-82: the file a default export writes is marker_folder() / NAME, outside the repository; nothing is written
         with mock.patch.dict(os.environ, {"AGENT_PERCENT_DEV_STATE": "", "XDG_STATE_HOME": ""}):
             folder = devstate.marker_folder().resolve()
         self.assertFalse(folder.is_relative_to(REPO.resolve()))
+        self.assertFalse((folder / devstate.NAME).is_relative_to(REPO.resolve()))
 
 
 class Item6Alarms(unittest.TestCase):
@@ -881,7 +902,7 @@ class Limits(unittest.TestCase):
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertIsNone(devstate.export(**world.given()))
-        self.assertFalse((world.results / devstate.NAME).exists())
+        self.assertFalse((world.marks / devstate.NAME).exists())
         self.assertIsNotNone(devstate.export(**world.given()))
 
     def test_an_export_killed_while_it_holds_the_lock_does_not_stop_the_next(self):
@@ -902,18 +923,49 @@ class Limits(unittest.TestCase):
         world = self.world
         found = world.state()
         found["agents"][0]["role"] = "x" * 70000
-        data = devstate.publish(found, world.results)
+        data = devstate.publish(found, world.marks)
         self.assertLessEqual(len(data), devstate.FILE_MOST)
         self.assertEqual(json.loads(data)["state"], "unknown")
 
     def test_leftovers_of_crashed_exports_go_five_at_a_time(self):
         world = self.world
+        world.marks.mkdir()
         for number in range(20):
-            (world.results / f"{devstate.TEMPORARY}{number}").write_text("old")
-        (world.results / "keep.json").write_text("{}")
+            (world.marks / f"{devstate.TEMPORARY}{number}").write_text("old")
+        (world.marks / "keep.json").write_text("{}")
         world.export()
-        self.assertEqual(len(list(world.results.glob(devstate.TEMPORARY + "*"))), 15)
-        self.assertTrue((world.results / "keep.json").exists())
+        self.assertEqual(len(list(world.marks.glob(devstate.TEMPORARY + "*"))), 15)
+        self.assertTrue((world.marks / "keep.json").exists())
+
+    def test_the_sweep_removes_only_the_exporters_temporaries(self):
+        # AP-82 item 4: the markers folder holds the lock and the markers too; only `TEMPORARY*` names go
+        world = self.world
+        world.session()
+        world.begin()
+        marks = world.marks
+        (marks / "export.lock").write_text("")
+        for name in ("dev-state.json.old", ".dev-state.json", ".dev-state.jsonX"):
+            (marks / name).write_text(name)
+        for name in ("1", "99999999"):
+            (marks / f"{devstate.TEMPORARY}{name}").write_text("old")
+        target = world.box / "outside.txt"
+        target.write_text("kept")
+        os.symlink(target, marks / f"{devstate.TEMPORARY}link")
+        (marks / f"{devstate.TEMPORARY}folder").mkdir()
+        (marks / f"{devstate.TEMPORARY}folder" / "inside").write_text("kept")
+        names = ("export.lock", "AP-900.build.json", "dev-state.json.old", ".dev-state.json", ".dev-state.jsonX")
+        kept = {name: (marks / name).read_bytes() for name in names}
+        _, found = world.export()
+        self.assertEqual({name: (marks / name).read_bytes() if (marks / name).exists() else None for name in names},
+                         kept)
+        for name in ("1", "99999999", "link"):
+            self.assertFalse(os.path.lexists(marks / f"{devstate.TEMPORARY}{name}"))
+        self.assertEqual(target.read_text(), "kept")
+        self.assertEqual((marks / f"{devstate.TEMPORARY}folder" / "inside").read_text(), "kept")
+        self.assertEqual(found["state"], "working")
+        after = sorted(os.listdir(marks))
+        world.export(now=world.now + 30)
+        self.assertEqual(sorted(os.listdir(marks)), after)
 
     def test_at_most_500_commits_are_examined(self):
         world = self.world
@@ -978,7 +1030,12 @@ class Route(unittest.TestCase):
         self.assertEqual(self.serve.dev_state(self.path), empty)
 
     def test_the_route_answers_and_does_not_wake_the_lab(self):
-        self.path.write_text(json.dumps({"state": "resting"}))
+        marks = Path(tempfile.mkdtemp())  # AP-82: the route reads the markers folder, not the results
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(marks)])
+        (marks / "dev-state.json").write_text(json.dumps({"state": "resting"}))
+        environment = mock.patch.dict(os.environ, {"AGENT_PERCENT_DEV_STATE": str(marks)})
+        environment.start()
+        self.addCleanup(environment.stop)
         presence = self.serve.Presence(self.results, every=0.05, story_for=0.3)
 
         class Page(self.serve.Page):
@@ -1042,6 +1099,328 @@ class Documents(unittest.TestCase):
                 text = " ".join(path.read_text().split())
                 self.assertTrue("devstate.py begin" in text, "begin is not named")
                 self.assertTrue("is noted in the record and the stage goes on" in text, "the sentence is missing")
+
+
+
+# ---------------------------------------------------------------------------------------------------------- AP-82
+
+def walk(folder):
+    """Every entry under a folder, links not followed: {relative name: (mode, size, mtime_ns, bytes or None)}."""
+    found = {}
+    for top, folders, files in os.walk(folder):
+        for name in folders + files:
+            path = Path(top) / name
+            status = os.lstat(path)
+            data = path.read_bytes() if os.path.isfile(path) and not os.path.islink(path) else None
+            found[path.relative_to(folder).as_posix()] = (status.st_mode, status.st_size, status.st_mtime_ns, data)
+    return found
+
+
+def exporter_names(folder):
+    """The names in a folder that the exporter writes: its file and its temporaries."""
+    return sorted(name for name in os.listdir(folder) if devstate.own_file(name))
+
+
+BEST = {"id": 3, "time": None, "reached": [["blue key", 26.46]], "better": True}
+
+
+def seed_results(world):
+    """A show's results folder as the deploy meets it: a story whose last event is a rest, the best attempt with its
+    event in the story, a subfolder and the presence file."""
+    (world.results / "story.jsonl").write_text(json.dumps(BEST) + "\n" + json.dumps({"kind": "rest", "why": "away"})
+                                               + "\n")
+    (world.results / "best.json").write_text(json.dumps(BEST))
+    (world.results / "films").mkdir()
+    (world.results / "films" / "a.txt").write_text("a film's notes")
+    (world.results / "watched").write_text("")
+
+
+class Item1Place(unittest.TestCase):
+    """AP-82 item 1: the export writes only into its markers folder and still reads the story from the results."""
+
+    def setUp(self):
+        self.world = World(self)
+        seed_results(self.world)
+
+    def test_an_export_leaves_the_results_as_they_were(self):
+        world = self.world
+        world.export()  # the exporter was already running when the deploy took its snapshot
+        copy = world.box / "snapshot"
+        shutil.copytree(world.results, copy, symlinks=True)
+        before = walk(world.results)
+        _, found = world.export(now=world.now + 30)
+        self.assertEqual(walk(world.results), before, "the export changed the results folder")
+        self.assertEqual(exporter_names(world.results), [])
+        done = subprocess.run([sys.executable, "-B", str(RESULTS_CHECK), str(copy), str(world.results)],
+                              capture_output=True, timeout=60)
+        self.assertEqual(done.returncode, 0, "results-check failed on the folder after an export")
+        self.assertEqual(found["operational"]["state"], "resting")
+        self.assertEqual(exporter_names(world.marks), [devstate.NAME])
+
+    def test_the_story_is_read_with_the_folder_from_the_setting(self):
+        world = self.world
+        before = walk(world.results)
+        with mock.patch.dict(os.environ, {"AGENT_PERCENT_DEV_STATE": str(world.marks)}):
+            devstate.export(**world.given(marks=None))
+        found = json.loads((world.marks / devstate.NAME).read_text())
+        self.assertEqual(found["operational"], {"state": "resting", "line": devstate.OPERATIONAL["away"][1]})
+        self.assertEqual(walk(world.results), before, "the export changed the results folder")
+
+    def test_a_missing_markers_folder_is_made_for_this_user_only(self):
+        world = self.world
+        self.assertFalse(world.marks.exists())
+        world.export()
+        self.assertEqual(os.stat(world.marks).st_mode & 0o777, 0o700)
+        self.assertTrue((world.marks / devstate.NAME).is_file())
+
+    @unittest.skipIf(os.geteuid() == 0, "an administrator may write into any folder")
+    def test_an_unwritable_markers_folder_fails_in_fixed_words_and_leaves_the_results_alone(self):
+        world = self.world
+        world.marks.mkdir(mode=0o700)
+        (world.marks / "export.lock").write_text("")
+        os.chmod(world.marks, 0o500)
+        self.addCleanup(os.chmod, world.marks, 0o700)
+        before = walk(world.results)
+        real = devstate.export
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.object(devstate, "export", lambda: real(**world.given())):
+            code = devstate.main(["export"])
+        self.assertEqual(code, 1)
+        said = [line for line in (out.getvalue() + err.getvalue()).splitlines()
+                if not line.startswith("WARNING: the private list is missing or empty")]  # check_private's fixed line
+        self.assertEqual(said, ["the export failed (PermissionError)"])
+        self.assertEqual(walk(world.results), before, "a failing export changed the results folder")
+        self.assertEqual((exporter_names(world.marks), exporter_names(world.results)), ([], []))
+
+    def test_no_story_still_writes_and_says_the_agent_is_not_known(self):
+        world = self.world
+        (world.results / "story.jsonl").unlink()
+        _, found = world.export()
+        self.assertEqual(found["operational"]["state"], "unknown")
+        _, found = world.export(results=world.box / "no-such-results")
+        self.assertEqual(found["operational"]["state"], "unknown")
+        self.assertFalse((world.box / "no-such-results").exists())
+
+    def test_a_leftover_in_the_results_from_the_old_layout_is_left_alone(self):
+        world = self.world
+        leftover = world.results / f"{devstate.TEMPORARY}77"
+        leftover.write_text("old")
+        world.export()
+        self.assertEqual(leftover.read_text(), "old")
+
+    def test_a_markers_folder_with_spaces_and_other_letters(self):
+        world = self.world
+        odd = world.box / "mark s \u00fc\u00df"
+        devstate.export(**world.given(marks=odd))
+        self.assertTrue((odd / devstate.NAME).is_file())
+        self.assertEqual(exporter_names(world.results), [])
+
+    def test_the_exporters_own_file_is_not_a_marker(self):
+        world = self.world
+        world.session()
+        world.begin()
+        _, first = world.export()
+        (world.marks / f"{devstate.TEMPORARY}5.json").write_text("{}")  # a leftover is not a marker either
+        _, second = world.export(now=world.now + 30)
+        self.assertEqual(second["refused"], first["refused"])
+        self.assertEqual((first["state"], second["state"]), ("working", "working"))
+
+
+class Commands(unittest.TestCase):
+    """AP-82, condition 1 of the plan decision: begin and end only mark; only export writes the file."""
+
+    def test_begin_and_end_only_mark(self):
+        world = World(self)
+        seed_results(world)
+        before = walk(world.results)
+        real = devstate.export
+        exports = mock.Mock(side_effect=lambda: real(**world.given()))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.object(devstate, "export", exports), \
+                mock.patch.dict(os.environ, {"AGENT_PERCENT_DEV_STATE": str(world.marks)}):
+            self.assertEqual(devstate.main(["begin", "AP-900", "build", "developer"]), 0)
+            self.assertEqual(sorted(os.listdir(world.marks)), ["AP-900.build.json"])
+            self.assertEqual(devstate.main(["end", "AP-900", "build"]), 0)
+            self.assertEqual(sorted(os.listdir(world.marks)), [])
+        self.assertEqual(exports.call_count, 0)
+        self.assertEqual(out.getvalue() + err.getvalue(), "")
+        self.assertEqual(walk(world.results), before)
+
+
+class Module(unittest.TestCase):
+    """AP-82, condition 2 of the plan decision: no test reaches the user's markers folder."""
+
+    def test_the_suite_never_reaches_the_users_markers_folder(self):
+        self.assertTrue(devstate.marker_folder().resolve().is_relative_to(UNDER_TEST.resolve()),
+                        "the markers folder of the suite is not its temporary folder")
+
+
+class RouteMarkers(unittest.TestCase):
+    """AP-82 item 2: the page's /dev-state reads the markers folder, with the same safeguards, never the results."""
+
+    EMPTY = {"age": None, "state": None}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.serve = load("devstate_test_serve_markers", REPO / "services" / "web" / "live" / "serve.py")
+
+    def setUp(self):
+        self.box = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.box)])
+        self.marks, self.results = self.box / "marks", self.box / "results"
+        self.marks.mkdir()
+        self.results.mkdir()
+        environment = mock.patch.dict(os.environ, {"AGENT_PERCENT_DEV_STATE": str(self.marks)})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def ask(self):
+        presence = self.serve.Presence(self.results, every=0.05, story_for=0.3)
+
+        class Page(self.serve.Page):
+            results = self.results
+        Page.presence = presence
+        server = self.serve.Server(("127.0.0.1", 0), Page)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            import http.client
+            line = http.client.HTTPConnection(*server.server_address, timeout=5)
+            line.request("GET", "/dev-state", headers={"Host": "127.0.0.1"})
+            answer = line.getresponse()
+            self.assertEqual(answer.status, 200)
+            found = json.loads(answer.read())
+            line.close()
+            return found
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_the_route_reads_the_markers_folder_not_the_results(self):
+        (self.marks / "dev-state.json").write_text(json.dumps({"state": "resting"}))
+        (self.results / "dev-state.json").write_text(json.dumps({"state": "working"}))
+        first, second = self.ask(), self.ask()
+        self.assertEqual(first["state"], {"state": "resting"})
+        self.assertEqual(second["state"], first["state"])
+        (self.marks / "dev-state.json").unlink()
+        self.assertEqual(self.ask(), self.EMPTY, "a file left in the results folder was served")
+
+    def read_in_time(self):
+        """The page's read of the file in the markers folder, which must not wait: None when it waited 3 s."""
+        found = []
+        reader = threading.Thread(target=lambda: found.append(
+            self.serve.dev_state(self.serve.dev_state_folder() / "dev-state.json")), daemon=True)
+        reader.start()
+        reader.join(3)
+        return found[0] if found else None
+
+    def test_every_odd_file_in_the_markers_folder_gives_nothing(self):
+        path = self.marks / "dev-state.json"
+        outside = self.box / "good.json"
+        outside.write_text(json.dumps({"state": "working"}))
+        cases = {
+            "bytes that do not decode": lambda: path.write_bytes(b"\xff\xfe{\x00"),
+            "a JSON list": lambda: path.write_text("[1, 2]"),
+            "an empty file": lambda: path.write_text(""),
+            "a folder": lambda: path.mkdir(),
+            "a pipe": lambda: os.mkfifo(path),
+            "a link to nowhere": lambda: os.symlink(self.box / "nowhere.json", path),
+            "a link to a good file": lambda: os.symlink(outside, path),
+        }
+        for case, make in cases.items():
+            with self.subTest(case=case):
+                subprocess.run(["rm", "-rf", str(path)])
+                make()
+                answer = self.read_in_time()
+                if answer is None and case == "a pipe":  # let the waiting reader go before failing
+                    os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+                self.assertEqual(answer, self.EMPTY)
+        with mock.patch.dict(os.environ, {"AGENT_PERCENT_DEV_STATE": str(self.box / "no-such-folder")}):
+            self.assertEqual(self.read_in_time(), self.EMPTY)
+
+
+class Item3SameFile(unittest.TestCase):
+    """AP-82 item 3: for the same environment the page and the exporter name the same file."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.serve = load("devstate_test_serve_same", REPO / "services" / "web" / "live" / "serve.py")
+
+    def setUp(self):
+        self.world = World(self)
+        self.home = self.world.box / "home"
+        self.home.mkdir()
+
+    def environment(self, **values):
+        return mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.environ.get("PATH", ""), **values},
+                               clear=True)
+
+    def both(self):
+        return devstate.marker_folder() / devstate.NAME, self.serve.dev_state_folder() / "dev-state.json"
+
+    def test_the_page_and_the_exporter_name_the_same_file(self):
+        box = self.world.box
+        cases = {
+            "the setting": {"AGENT_PERCENT_DEV_STATE": str(box / "set")},
+            "the user's state folder": {"XDG_STATE_HOME": str(box / "xdg")},
+            "neither": {},
+            "the setting empty, the user's state folder set": {"AGENT_PERCENT_DEV_STATE": "", "XDG_STATE_HOME":
+                                                               str(box / "xdg2")},
+            "the user's state folder empty": {"XDG_STATE_HOME": ""},
+        }
+        for case, values in cases.items():
+            with self.subTest(case=case), self.environment(**values):
+                exporter, page = self.both()
+                self.assertEqual(exporter, page)
+                written = devstate.export(**self.world.given(marks=None))
+                self.assertTrue(exporter.is_file(), "the export did not write where the exporter names the file")
+                self.assertEqual(self.serve.dev_state(page)["state"], json.loads(written))
+                if case == "neither":
+                    self.assertEqual(page, self.home / ".local" / "state" / "agent-percent-dev" / "dev-state.json")
+
+    def test_a_relative_setting_is_the_same_text_on_both_sides(self):
+        with self.environment(AGENT_PERCENT_DEV_STATE="relative/marks"):
+            exporter, page = self.both()
+        self.assertEqual(exporter, page)
+
+    def test_no_unit_sets_the_markers_folder(self):
+        for unit in sorted(UNITS.glob("*.service")):
+            with self.subTest(unit=unit.name):
+                lines = [line for line in unit.read_text().splitlines() if not line.lstrip().startswith("#")]
+                self.assertFalse(any("AGENT_PERCENT_DEV_STATE=" in line for line in lines),
+                                 "a unit sets the markers folder")
+
+
+FIVE = ("tools/devstate.py", "tools/README.md", "docs/monitoring.md", "infra/prod-server/README.md",
+        "services/web/README.md")
+
+
+def sentences(text):
+    """A text's sentences: split at blank lines, list items and table rows, then at ". "."""
+    found = []
+    for part in re.split(r"\n\s*\n|\n(?=\s*(?:[-*] |\|))", text):
+        found += re.split(r"\.\s", " ".join(part.split()))
+    return found
+
+
+class FiveDocuments(unittest.TestCase):
+    """AP-82 item 5: the five documents name the markers folder as the file's place and never the results folder."""
+
+    def test_the_five_documents_name_the_markers_folder(self):
+        import ast
+        for name in FIVE:
+            with self.subTest(document=name):
+                text = (REPO / name).read_text()
+                if name.endswith(".py"):
+                    text = ast.get_docstring(ast.parse(text))
+                named = "/dev-state" if name == "services/web/README.md" else "dev-state.json"
+                found = sentences(text)
+                self.assertTrue(any(named in one and "markers folder" in one for one in found),
+                                "no sentence names the file and the markers folder")
+                self.assertNotIn("results/dev-state.json", text)
+                self.assertFalse(any("dev-state.json" in one and "results" in one for one in found),
+                                 "a sentence names the file and the results")
 
 
 if __name__ == "__main__":
