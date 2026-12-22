@@ -5,19 +5,27 @@ Finds email addresses, credentials, home directory paths, IP addresses, internat
 the maintainer's private list. A finding names the place and the kind, never the value: this output can end up in a
 public log. Nothing can be marked as allowed inside a file; a test puts its examples together when it runs.
 
-One exception exists: in the worker install script, infra/worker/install-worker.sh, eight general network values may
-stand, each as a whole word: six address ranges that every network uses and the two DNS addresses of the VPN product.
-Path and values are constants in this file, so nothing in the script can widen them; every other address and every
-other kind of finding is refused there as anywhere. Only the maintainer widens it, and
+One exception exists: in the worker install script, infra/worker/install-worker.sh, eleven general network values may
+stand, each as a whole word: six IPv4 and three IPv6 address ranges that every network uses and the two DNS addresses of
+the VPN product. Path and values are constants in this file, so nothing in the script can widen them; every other
+address and every other kind of finding is refused there as anywhere. Only the maintainer widens it, and
 the compliance agent reads every later change of the script whole for personal details
-(docs/decisions/2026-12-21-worker-script-address-exception.md).
+(docs/decisions/2026-12-22-worker-script-ipv6-ranges.md, which supersedes in part
+docs/decisions/2026-12-21-worker-script-address-exception.md).
+
+An IPv6 address with only two colons is refused like any other, unless it lies in the first eighth of the IPv6 space
+(the network of length 3 that starts at zero), which no network gives to a host: every Python slice with a step and every
+short name of hex letters with two colons falls there. An address followed directly by a colon is judged without that
+colon. An installed copy of this file from before AP-67 does not see the two-colon forms: it fails open, so run
+`install` again in every clone; CI checks every pull request with the current copy.
 
 The private list is ~/.config/agent-percent-private/values.txt, outside every repository. Only the maintainer reads
 and writes it. CI does not have it, so CI finds every kind but that one.
 
 What it does not find: a private fact that has no such form and is not on the list, text inside a picture, an archive
-or an encoding like base64, an IP address or a phone number in a file that holds a NUL byte, an IPv6 address written with
-only two colons, a value that is split over two lines, and anything in what a script sends by itself. The compliance agent looks for those.
+or an encoding like base64, an IP address or a phone number in a file that holds a NUL byte, an IPv6 address directly
+after a colon (a key and its value with no space between), a value that is split over two lines, and anything in what a
+script sends by itself. The compliance agent looks for those.
 """
 import argparse
 import bisect
@@ -48,7 +56,9 @@ ADDRESS = re.compile(r"(?<![\w.+\[\]-])[\w.+\[\]-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_
 HOME = re.compile(r"(?<![\w.])/(?:home|Users)/(?!(?:runner|user|someone)\b)[\w.-]+|[A-Z]:\\+Users\\+\w+|"
                   r"(?<!\w)-(?:home|Users)-[^\W\d_]\w*-")
 IP4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
-IP6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){3,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+IP6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+# The first eighth of the IPv6 space: reserved by the IETF, no network gives a host an address there (AP-67).
+NO_HOST = ipaddress.ip_network("::/3")
 INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 DOCUMENTATION = [ipaddress.ip_network(net) for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
                                                        "2001:db8::/32")]
@@ -66,12 +76,14 @@ CREDENTIALS = [re.compile(pattern) for pattern in (
 )]
 
 # The one exception, decided by the maintainer. Only the maintainer adds a value or a path, and every later change of
-# the script is read whole by the compliance agent (docs/decisions/2026-12-21-worker-script-address-exception.md).
+# the script is read whole by the compliance agent (docs/decisions/2026-12-21-worker-script-address-exception.md, with
+# three IPv6 ranges added by docs/decisions/2026-12-22-worker-script-ipv6-ranges.md).
 # The values are written in pieces because this file is checked like any other: written plainly they are refused here.
 EXCEPTED_PATH = "infra/worker/install-worker.sh"
 EXCEPTED = tuple(value.replace(" ", "") for value in (
     "10. 0. 0. 0/8", "172. 16. 0. 0/12", "192. 168. 0. 0/16",  # home and office networks
     "169. 254. 0. 0/16", "100. 64. 0. 0/10", "224. 0. 0. 0/4",  # link-local, the VPN's shared range, multicast
+    "fc00: :/7", "fe80: :/10", "ff00: :/8",  # IPv6 unique-local, link-local, multicast
     "100. 100. 100. 100", "fd7a: 115c: a1e0: :53",  # the VPN's DNS
 ))
 REGULAR = ("100644", "100755")  # the modes Git gives a regular file; a symlink has another one
@@ -122,8 +134,21 @@ def unsafe_ip(text):
         address = ipaddress.ip_address(text)
     except ValueError:
         return False
+    if text.count(":") == 2 and address in NO_HOST:  # a slice with a step or a short name, never a host
+        return False
     return not (address.is_loopback or address.is_unspecified or text == "255.255.255.255"
                 or any(address in net for net in DOCUMENTATION))
+
+
+def address_at(match):
+    """The match; when it ends in a colon and does not parse, the same match without that colon, which is then judged
+    like any other: an address followed directly by a colon, as in prose."""
+    if match[0].endswith(":"):
+        try:
+            ipaddress.ip_address(match[0])
+        except ValueError:
+            return match.re.fullmatch(match.string, match.start(), match.end() - 1) or match
+    return match
 
 
 def exception(name, regular):
@@ -152,7 +177,8 @@ class Scan:
         spots += [(match, "a home directory path") for match in HOME.finditer(text)]
         spots += [(match, "a value from the private list") for pattern in self.private for match in pattern.finditer(text)]
         if not binary:
-            spots += [(match, "an IP address") for pattern in (IP4, IP6) for match in pattern.finditer(text)
+            spots += [(match, "an IP address") for pattern in (IP4, IP6)
+                      for match in map(address_at, pattern.finditer(text))
                       if unsafe_ip(match[0]) and whole_word(text, match) not in allowed]
             spots += [(match, "a phone number") for match in PHONE.finditer(text)]
         breaks = [match.start() for match in re.finditer("\n", text)]

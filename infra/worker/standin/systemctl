@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Stand-in `systemctl --user` (AP-64): `is-active <unit>` and `stop <unit>` on the stand-in's unit book. A unit is
+active while its supervisor lives (pid and start time); `stuck` makes it active for ever. `stop` kills the unit's
+command and supervisor and forgets the unit."""
+import json
+import os
+import signal
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _world as W  # noqa: E402
+
+hostdir = W.host_dir()
+argv = sys.argv[1:]
+W.log(hostdir.parent, {"prog": "systemctl", "host": hostdir.name, "argv": argv})
+if argv[:1] != ["--user"] or len(argv) != 3 or argv[1] not in ("is-active", "stop"):
+    print("stand-in systemctl: only --user is-active|stop <unit>", file=sys.stderr)
+    sys.exit(1)
+entry = hostdir / "units" / f"{argv[2]}.json"
+try:
+    unit = json.loads(entry.read_text())
+except (OSError, ValueError):
+    unit = None
+alive = bool(unit and "supervisor" in unit and W.start_of(unit["supervisor"]) == unit["supervisor_start"])
+if argv[1] == "is-active":
+    if alive or (unit and W.settings(hostdir)["stuck"]):
+        print("active")
+        sys.exit(0)
+    print("inactive")
+    sys.exit(3)
+if unit and "supervisor" in unit:
+    for pid, group in ((unit["child"], True), (unit["supervisor"], False)):
+        try:
+            (os.killpg if group else os.kill)(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+entry.unlink(missing_ok=True)

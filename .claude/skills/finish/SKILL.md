@@ -48,9 +48,10 @@ included, reaches `main` through its own pull request first; never merge such a 
    branch and run `python3 tools/board.py validate`. Then run every tracked `test_*.py` that names a file the branch
    changed: for each path in `git diff --name-only base...HEAD`, search for its base name, not its whole path, since a
    test may join the path from parts (`git grep -l -F -e "$(basename <path>)" -- '*test_*.py'`; exit 1 means no test
-   names it, not a failure), and run every test file found, not only the tests the plan names. A failure is the build's to fix before the push. A `rank` on `main` renames the ticket's file while the branch
-   moves it, which leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the
-   pull request.
+   names it, not a failure), and run every test file found, not only the tests the plan names. A failure is the build's
+   to fix before the push, even one that passes on a second run. Keep each failed test's name and message in the build
+   record, not only the summary line. A `rank` on `main` renames the ticket's file while the branch moves it, which
+   leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the pull request.
    Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate. The prompt of each of
    the three agents in step 2 names the CI run and its conclusion, and each record quotes them under Evidence. A red CI
    is a failed build: fix the kind of fault as in step 2 and push again. No check starts on a commit CI has not

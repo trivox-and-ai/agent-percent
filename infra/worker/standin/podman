@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""Stand-in `podman` (AP-64): logs its argv; `system df --format json` reports the image total of the settings (or of
+the last prune); `image prune -f` halves it, `image prune -a -f` empties it. No containers."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _world as W  # noqa: E402
+
+hostdir = W.host_dir()
+argv = sys.argv[1:]
+W.log(hostdir.parent, {"prog": "podman", "host": hostdir.name, "argv": argv})
+held = hostdir / "podman-images"
+try:
+    images = int(held.read_text())
+except (FileNotFoundError, ValueError):
+    images = W.settings(hostdir)["podman_images"]
+if argv[:2] == ["system", "df"]:
+    print(json.dumps([{"Type": "Images", "Total": 1, "Active": 0, "RawSize": images, "Size": f"{images}B"},
+                      {"Type": "Containers", "Total": 0, "Active": 0, "RawSize": 0, "Size": "0B"}]))
+elif argv[:2] == ["image", "prune"]:
+    held.write_text(str(0 if "-a" in argv else images // 2))
+else:
+    print("stand-in podman: only system df and image prune", file=sys.stderr)
+    sys.exit(125)

@@ -2,7 +2,7 @@
 title: Agent% architecture outline
 status: draft
 owner: the architect
-last_updated: 2026-12-17
+last_updated: 2026-12-22
 ---
 
 # Architecture outline
@@ -26,7 +26,19 @@ A picture to argue with, not a decision. Decisions are ADRs; the stack is AP-4.
 │                            │      │   board (read) · CI/CD status · about     │
 └────────────────────────────┘      └───────────────────────────────────────────┘
       one computer now, isolated from each other; two computers later (ADR-002)
+        │
+        │ SSH only, from the server; nothing back (docs/decisions/2026-12-18-worker-pcs.md)
+        ▼
+  worker PCs, lent by the maintainer: spare capacity that can vanish (infra/worker/)
 ```
+
+**Worker PCs.** Since 2026-12-18 the server may open SSH to the maintainer's worker PCs and to nothing else
+(`docs/decisions/2026-12-18-worker-pcs.md`); a worker cannot reach the server. The worker pool (`infra/worker/pool.py`,
+AP-64) belongs to the development space only: it pushes a job's inputs, starts it detached under the worker's limits,
+pulls the results back over the same connection, and runs the job on the server when no worker answers. A worker gets
+nothing of either space's credentials, so ADR-002's two spaces stand; the pool is a third kind of machine bounded by the
+maintainer's decision, not a new space, and its plan decision recorded that no ADR is needed
+(`runs/AP-64/14-plan-decision.md`). Its notes: `infra/worker/POOL.md`.
 
 ## What each part must be true of
 

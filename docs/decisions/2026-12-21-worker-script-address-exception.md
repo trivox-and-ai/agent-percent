@@ -1,11 +1,14 @@
 ---
 title: The privacy check lets eight general network values pass in the worker install script, and nowhere else
-status: decided
+status: superseded
 owner: the maintainer
 last_updated: 2026-12-21
 ---
 
 # The privacy check lets eight general network values pass in the worker install script, and nowhere else
+
+**Superseded in part** by [three more general IPv6 ranges](2026-12-22-worker-script-ipv6-ranges.md): the exception
+holds eleven values; everything else here stands.
 
 **Decided by:** the maintainer, 2026-12-21, with option (b) of
 [the request](../../admin/requests/2026-12-18-worker-install-script-addresses.md), on the condition that the script

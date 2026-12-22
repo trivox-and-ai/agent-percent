@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Stand-in `ssh` for the pool's tests (AP-64). Logs its argv and pid, maps the host to `<world>/<host>/` and runs the
+remote command with `sh -c` in a new session in that host's home, with an environment of HOME and PATH only (plus a
+variable named by `-o SendEnv=`). It refuses any host outside the documentation ranges, so a mistake cannot reach a real
+machine. Its modes (settings.json) are listed in infra/worker/POOL.md. Encryption, host keys, the VPN and TCP are not
+stood for.
+"""
+import os
+import signal
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _world as W  # noqa: E402
+
+WITH_VALUE = set("BbcDEeFIiJLlmOoPpQRSWw")
+
+
+def parse(argv):
+    options, flags, login, i = [], [], None, 0
+    while i < len(argv) and argv[i].startswith("-") and len(argv[i]) > 1:
+        word = argv[i]
+        if word[1] in WITH_VALUE:
+            value = word[2:] if len(word) > 2 else argv[i + 1]
+            i += 1 if len(word) > 2 else 2
+            options.append((word[1], value))
+            if word[1] == "l":
+                login = value
+        else:
+            flags.append(word)
+            i += 1
+    destination = argv[i] if i < len(argv) else ""
+    user, _, host = destination.rpartition("@")
+    return options, flags, user or login, host, argv[i + 1:]
+
+
+def main():
+    argv = sys.argv[1:]
+    options, flags, user, host, command = parse(argv)
+    where = W.world()
+    if where is None or not W.documentation(host):
+        print("stand-in ssh: refuses a host outside the documentation ranges, or no stand-in world", file=sys.stderr)
+        return 255
+    remote = " ".join(command)
+    sent = {}
+    for letter, value in options:
+        if letter == "o" and value.startswith("SendEnv=") and value[8:] in os.environ:
+            sent[value[8:]] = os.environ[value[8:]]
+    try:
+        stdin_null = os.path.samestat(os.fstat(0), os.stat(os.devnull))
+    except OSError:
+        stdin_null = True
+    W.log(where, {"prog": "ssh", "argv": argv, "host": host, "user": user, "remote": remote, "stdin_null": stdin_null,
+                  "sent": sorted(sent)})
+    W.remember(where, os.getpid())
+    hostdir = where / host
+    (hostdir / "home").mkdir(parents=True, exist_ok=True)
+    settings = W.settings(hostdir)
+    batch = ("o", "BatchMode=yes") in options
+    connect = next((int(v.split("=", 1)[1]) for k, v in options if k == "o" and v.startswith("ConnectTimeout=")), 30)
+    mode = settings["mode"]
+    if settings["rsync_refused"] and remote.split(" ")[0:1] in (["rsync"], ["mkdir"]):
+        mode = "refused"
+    if mode == "silent":  # a child in the same process group holds the pipe, as a hung connection would
+        child = subprocess.Popen(["sleep", "3600"])
+        W.remember(where, child.pid)
+        time.sleep(3600)
+        return 255
+    if mode == "timeout":
+        time.sleep(connect)
+        print(f"ssh: connect to host {host} port 22: Connection timed out", file=sys.stderr)
+        return 255
+    if mode == "refused":
+        if not batch:
+            time.sleep(3600)  # a password or passphrase prompt waits for a person
+        print(f"{user}@{host}: Permission denied (publickey).", file=sys.stderr)
+        return 255
+    if mode == "hostkey":
+        named = settings["hostkey_for"] or host
+        print(f"No ED25519 host key is known for [{named}]:22 and you have requested strict checking.", file=sys.stderr)
+        print("Host key verification failed.", file=sys.stderr)
+        return 255
+    first = remote.split(" ")[0]
+    if settings["stderr_says"] and first not in ("ap-worker-info", "rsync", "mkdir"):
+        print(settings["stderr_says"], file=sys.stderr)
+        return 1
+    env = {"HOME": str(hostdir / "home"), "PATH": f"{W.HERE}:/usr/bin:/bin", **sent}
+    child = subprocess.Popen(["sh", "-c", remote], cwd=env["HOME"], env=env, start_new_session=True)
+    W.remember(where, child.pid)
+    opened = time.monotonic()
+    try:
+        code = child.wait(timeout=settings["cut"])
+        if settings["cut"] and "run.sh" in remote:  # the connection that starts a job drops before its close is seen
+            time.sleep(max(0.0, settings["cut"] - (time.monotonic() - opened)))
+            raise subprocess.TimeoutExpired(remote, settings["cut"])
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait()
+        W.bump(hostdir / "cuts")
+        print(f"Connection to {host} closed by remote host.", file=sys.stderr)
+        return 255
+    if settings["vanish"] and "sha256sum" in remote:
+        found = [p for p in sorted((hostdir / "home" / "jobs").rglob("*")) if p.is_file() and not p.is_symlink()]
+        if found:
+            found[-1].unlink()
+    if settings["corrupt"] and "sha256sum" in remote:
+        jobs = hostdir / "home" / "jobs"
+        for path in sorted(jobs.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                with open(path, "ab") as out:
+                    out.write(b"x")
+                break
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
