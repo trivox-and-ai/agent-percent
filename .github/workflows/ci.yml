@@ -20,8 +20,6 @@ jobs:
         run: python3 tools/check_private.py --self-test
       - name: Usage guard tests
         run: python3 -m unittest discover -s tools/tests -p test_usage_guard.py
-      - name: Show tests
-        run: python3 services/runner/test_show.py
       - name: Resource monitor tests
         run: python3 infra/monitor/test_monitor.py
       - name: Show checkout hook tests
@@ -46,6 +44,14 @@ jobs:
         run: python3 tools/board.py validate
       - name: The board can be exported
         run: python3 tools/board.py export
+
+  show:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show tests, in a job of their own so that the board job keeps its limit (AP-52 retro)
+        run: python3 services/runner/test_show.py
 
   deploy:
     runs-on: ubuntu-latest
