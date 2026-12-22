@@ -89,6 +89,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 - [ ] Whether compliance may look before the first push when a change publishes something under a privacy exception:
       `admin/requests/2026-12-21-compliance-before-the-first-push.md`, the maintainer's.
+- [ ] Whether a job that starts a container or builds an image on a worker PC holds the server's heavy slot:
+      `admin/requests/2026-12-22-worker-jobs-and-the-heavy-slot.md`, the maintainer's. Until it is answered the worker
+      pool (`infra/worker/pool.py`, AP-64) starts such a job nowhere without the slot.
 - [ ] Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's. The first
       worker is registered on the server (`admin/requests/2026-12-18-first-worker.md`, answered).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
@@ -126,6 +129,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - The public show runs only from its own checkout of `main`, `~/show/agent-percent`, brought to a newer `main` by
   `infra/prod-server/show-checkout` (AP-41); the user service starts it from there since the cutover (AP-42).
 - Ticket keys: `AP-n`, next free number in `board/README.md`.
+- Worker PCs are used only through the worker pool, `infra/worker/pool.py` (AP-64; notes in `infra/worker/POOL.md`),
+  which follows the maintainer's guide `infra/worker/README.md`. Its registry and state stay on the server; outputs name
+  a worker by its registry file name only.
 - Releases are rolling: every merge into `main` goes live by itself through `infra/prod-server/deploy auto` (a timer
   every five minutes, health check, rollback); there are no release candidates and no release trains
   (`docs/decisions/2026-12-17-rolling-release.md`). A merge whose deploy fails or rolls back reopens its ticket.

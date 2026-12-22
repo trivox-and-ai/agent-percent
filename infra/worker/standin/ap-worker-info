@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Stand-in `ap-worker-info` (AP-64): prints the format of `install-worker.sh`'s ap-worker-info, `worker.json` spread over
+several lines inside one JSON object, with values from the host's settings, in two writes with a pause between them.
+`loginctl`, `df` and `/proc` are not read: the values are the settings'."""
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _world as W  # noqa: E402
+
+hostdir = W.host_dir()
+where = hostdir.parent
+W.log(where, {"prog": "ap-worker-info", "host": hostdir.name, "argv": sys.argv[1:]})
+s = W.settings(hostdir)
+if s["mode"] == "garbage":
+    if s["garbage_hex"] is not None:
+        sys.stdout.buffer.write(bytes.fromhex(s["garbage_hex"]))
+    else:
+        sys.stdout.write(s["garbage"])
+    sys.exit(0)
+home = os.environ["HOME"]
+worker = f"""{{
+  "schema": 1,
+  "name": {json.dumps(s["name"])},
+  "user": "apworker",
+  "workdir": "{home}/jobs",
+  "cachedir": "{home}/cache",
+  "limits": {{ "disk": "200G", "cpus": {s["cpus"]}, "memory_high": "12G", "memory_max": {json.dumps(s["memory_max"])} }},
+  "runtime": {{ "containers": "podman (rootless)", "gpu": "none", "arch": "x86_64" }},
+  "network": "internet only; no LAN, no VPN peers, no loopback services of this PC",
+  "availability": "best effort",
+  "rules": [
+    "Run long jobs detached: systemd-run --user --unit=<job> ..., never tied to the SSH session."
+  ]{', "padding": "' + "p" * s["padding"] + '"' if s["padding"] else ""}
+}}"""
+free = 1 * W.GIB if s["full"] else s["disk_free"]
+state = (f',"state":{{"enabled":{s["enabled_raw"] or json.dumps(not s["disabled"])},"disk_bytes":{{"size":{s["disk_size"]},'
+         f'"used":{s["disk_size"] - free},"free":{free}}},"mem_available_bytes":{s["mem_available"]},'
+         f'"load":[0.10,0.20,0.30],"uptime_s":1000,"maintainer_at_desk":{json.dumps(bool(s["slow"]))}}}}}\n')
+sys.stdout.write('{"worker":' + worker)
+sys.stdout.flush()
+time.sleep(1.0 if s["slow"] else s["pause"])
+sys.stdout.write(state)
