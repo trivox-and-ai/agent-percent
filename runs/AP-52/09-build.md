@@ -5,7 +5,7 @@ role: developer
 result: done
 commit: 6daa60e76020ee6edf30f984f7fa8ed7536fb03f
 model: opus
-tokens_out:
+tokens_out: total 627494 (274769 first start, 352725 fixture and replays)
 started: 2026-12-22
 ended: 2026-12-22
 ---
