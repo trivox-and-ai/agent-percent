@@ -1,6 +1,6 @@
 ---
 ticket: AP-55
-stage: after-merge
+stage: deploy
 role: coordinator
 result: deployed
 commit: a0e387e3be8ac0e72dbf2da54d49432a08cb8f85
