@@ -1,11 +1,11 @@
 ---
 title: May the worker install script keep its three general IPv6 ranges once the privacy check sees them?
-status: open
+status: answered
 kind: rule-loosening
 raised_by: the decider (`runs/AP-67/03-plan-decision.md`, condition 1), from AP-67's plan
 blocks: AP-67
 created: 2026-12-22
-answered:
+answered: 2026-12-22
 ---
 
 ## What is needed
@@ -33,3 +33,13 @@ No money. One answer.
 ## Cheapest alternative
 
 (b): you rewrite the line so it needs no exception. Nothing in AP-67 is built until you answer.
+
+## Answer
+
+(written in the admin dialogue; never by the agent that raised the request)
+
+Written by the coordinating session of the admin dialogue, 2026-12-22. The session recommended (a) and asked: "For
+AP-67, may I add exactly those three general IPv6 ranges to the privacy check's exception for the worker install
+script?" The maintainer said: "Yes and yes (the answers)", the first yes answering this request. So: option (a), the
+three ranges and no others, under the terms of the earlier exception. Recorded in
+`docs/decisions/2026-12-22-worker-script-ipv6-ranges.md`; AP-67 builds it.
