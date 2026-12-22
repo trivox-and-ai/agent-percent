@@ -16,13 +16,22 @@ Each tool has `--help` and a `--self-test`.
   broken version of the exception into a copy and sees the tests fail (run by hand, a few minutes).
   An IPv6 address with only two colons is refused unless it lies in the first eighth of the IPv6 space, which no network
   gives to a host and where every slice with a step falls (AP-67); one followed directly by a colon is judged without
-  that colon. It does not find an IPv6 address directly after a colon (a key and its value with no space); the compliance
-  agent reads for that. An installed copy from before AP-67 does not see the two-colon forms and fails open: run
+  that colon. An installed copy from before AP-67 does not see the two-colon forms and fails open: run
   `install` again; CI checks every pull request with the current copy. `tests/seen_to_fail_private_short_ipv6.py` sees
   each broken version of that rule fail (run by hand, a few minutes).
+  An IPv6 address directly after the colon of a key (a word, a quote, a bracket or white space, a colon, then the
+  address with no space) is judged as if a space stood there (AP-72); a copy installed before AP-72 fails open for it.
+  Three such forms are still not found, and the compliance agent reads for them: after a key of one to four hex digits
+  when key and address together do not parse (such a key cannot be told from a group of an address, and starting after
+  it would refuse the tails of hex dumps); after a key and two colons (refusing it would refuse namespace paths of
+  hex-letter names in C++ or Rust); and an address followed directly by a colon and a word (a match may not end before
+  a colon that a word follows). `tests/seen_to_fail_private_after_colon.py` sees each broken version of that rule fail,
+  and each refusal case fail with the check of the ref `base` (run by hand, a few minutes).
 - `devstate.py`: the development system's state for the page and the Agentic Lab (AP-25). `begin <KEY> <stage> <role>`
-  before a stage agent starts and `end <KEY> <stage>` after it (a run record of that stage also ends it); `export`
-  writes `services/runner/results/dev-state.json` beside it, which the page reads at `/dev-state`. It says whether
+  before a stage agent starts and `end <KEY> <stage>` after it (a run record of that stage also ends it); both only
+  mark, and the page shows a mark at the next export. `export` writes `dev-state.json` into its markers folder (the
+  user's state folder, `agent-percent-dev`, or `AGENT_PERCENT_DEV_STATE`), which the page reads at `/dev-state` (AP-82).
+  It only reads the show's story, and writes nothing into the show's results folder. The file says whether
   development works (which agent, ticket and stage, the next steps and the expected one), rests, waits for tokens or is
   not known, lists every agent, and carries the monitor's alarm lines. Only enums, keys, times, fixed sentences and
   checked text reach the file; its output is fixed words. It runs from the show's own checkout of `main`, like the
@@ -31,6 +40,8 @@ Each tool has `--help` and a `--self-test`.
   host name from a drop-in of its unit that nobody prints; without it the page says the state is not known. To stop it
   for good: `systemctl --user disable --now agent-percent-devstate.timer` (`infra/prod-server/README.md`, "The
   development state"). A refused or failing `begin` or `end` never stops a stage.
+  `tests/seen_to_fail_devstate_place.py` sees each broken version of AP-82 fail (run by hand, a few minutes; it needs
+  the ref `base`).
 - `check_ci_tests.py`: CI accounts for every committed test file (AP-62). Every tracked `test_*.py` must be run by
   `.github/workflows/ci.yml` or listed with a reason in `.github/ci-not-run.txt`. It is an allow-list of one shape: a
   test counts only when its command is the whole one-line `run:` value of its own step (`python3 [-B] <path>`, the

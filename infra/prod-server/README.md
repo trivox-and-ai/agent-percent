@@ -192,8 +192,12 @@ installs the units of the deploy, the page and its port's socket, the stand-in, 
 and the development state's exporter (AP-77) from the checkout into `~/.config/systemd/user` (the checkout's path and
 the show's port filled in), reloads the manager when one changed and enables the timers of the deploy, the monitor, the
 board status and the development state; a second run changes nothing. A test requires every unit file here to be
-installed, except those `NOT_YET_INSTALLED` in `deploy` names with the open ticket that installs them (none now). Run it
-again after any change to `~/show.env`. These are
+installed, except those `NOT_YET_INSTALLED` in `deploy` names with the open ticket that installs them (none now). The
+exporter writes `dev-state.json` into its markers folder (the user's state folder, `agent-percent-dev`), and the page's
+`/dev-state` finds the same folder by the same rule (AP-82). No live unit, no `~/show.env` and no drop-in sets
+`AGENT_PERCENT_DEV_STATE`: `deploy install` writes only the keys of `SETTINGS_KEYS`, so both take the default. Only a
+test render gives the page and the exporter the same test markers folder (AP-77). Run it again after any change to
+`~/show.env`. These are
 the steps of AP-23's setup script to take over. On this server, in this order:
 
     ~/show/agent-percent/infra/prod-server/show-checkout          # the show's checkout at AP-24's merge; the show restarts and starts its page itself, since no page unit is installed yet
@@ -219,8 +223,8 @@ then remove the unit files and reload.
 ### The development state (AP-25, AP-77)
 
 `agent-percent-devstate.timer` runs `tools/devstate.py export` from the show's checkout every 20 s, a short job
-(`TimeoutStartSec=15`, `Nice=10`, idle I/O) that writes `services/runner/results/dev-state.json`, which the page serves at
-`/dev-state`. The deploy installs both units and switches the timer on once, at the poll after the poll that took the
+(`TimeoutStartSec=15`, `Nice=10`, idle I/O) that writes `dev-state.json` into its markers folder, which the page serves at `/dev-state`;
+nothing it writes is under the show's results. The deploy installs both units and switches the timer on once, at the poll after the poll that took the
 merge of AP-77; that merge restarts nothing (its paths are all of group `nothing`, a test holds them to it).
 
 - **Its settings** live in a drop-in of `agent-percent-devstate.service` that the coordinator writes by hand, mode 600:

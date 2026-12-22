@@ -44,6 +44,7 @@
   .goals li { flex: 1; border-top: 4px solid var(--line); padding-top: 5px; color: var(--quiet); font-size: 14px; margin-right: 4px; }
   .goals li.got { border-color: var(--good); color: var(--text); }
   .goals li.now { border-color: var(--thought); color: var(--thought); }
+  .stuck { color: var(--bad); margin: 0 0 8px; font-weight: 600; }
   canvas { width: 100%; height: 44vh; display: block; background: var(--panel); border-radius: 6px; }
   .key { color: var(--quiet); font-size: 13px; margin: 5px 0 12px; }
   .key i { font-style: normal; }
@@ -182,9 +183,10 @@
   </section>
   <section>
     <ul class="goals" id="goals"></ul>
+    <p class="stuck" id="stuck" role="status" hidden></p>
     <canvas id="map"></canvas>
     <p class="key"><i style="color:var(--way)">●</i> player &nbsp; <i style="color:var(--bad)">✕</i> where attempts ended &nbsp;
-      <i style="color:var(--thought)">◎</i> what the agent looks at</p>
+      <i style="color:var(--thought)">◎</i> what the agent looks at &nbsp; <i style="color:var(--bad)">◌</i> where it is stuck</p>
     <ol class="past" id="past"></ol>
   </section>
 </main>
@@ -585,6 +587,7 @@ async function startCv() {
 const at = id => document.getElementById(id), colour = name => getComputedStyle(document.documentElement).getPropertyValue(name);
 let level = null, next = 0, shift = 0, film = null, ends = [], ways = [], focus = null, target = null, best = null, ideas = [], lastFilm = 0;
 let count = 0, trying = null;  // ideas named so far, by their numbers; the idea being tried now
+let wall = null;  // where the agent is stuck (AP-52), ringed on the map while it is
 
 function say(kind, text, why = "", busy = false) {
   const [a, b, c] = at("mind").children;
@@ -657,6 +660,12 @@ function take(e) {
     lastFilm = e.id; film = { ...e, outcome: last };
     at("label").textContent = e.best ? "Best attempt so far" : e.again ? "Replay of the last attempt" : trying ? `Trying idea ${trying}` : "Best attempt so far";
   }
+  // The agent's own words for a wall it is stuck at, and their end; set as text only, and a bad part is left out.
+  if (e.kind === "stuck" && typeof e.text === "string" && e.text) {
+    at("stuck").textContent = e.text; at("stuck").hidden = false;
+    wall = Array.isArray(e.place) && e.place.length === 2 && e.place.every(Number.isFinite) ? e.place : null;
+  }
+  if (e.kind === "unstuck") { at("stuck").hidden = true; at("stuck").textContent = ""; wall = null; }
   if (e.kind === "stopped") { at("label").textContent = "Picture paused: " + e.why; film = null; }
   if (e.kind === "rest") {
     trying = null;
@@ -716,6 +725,11 @@ function draw() {
       if (over && film.outcome) { at("end").firstElementChild.textContent = ending(film.outcome); at("end").style.color = film.outcome.time ? colour("--good") : film.outcome.died ? colour("--bad") : colour("--text"); }
       at("clock").textContent = shown.toFixed(1);
     } else at("end").hidden = true;
+    if (wall) {
+      const [x, y] = p(...wall);
+      pen.strokeStyle = colour("--bad"); pen.lineWidth = 2; pen.setLineDash([5, 4]); pen.beginPath(); pen.arc(x, y, 22, 0, 7); pen.stroke();
+      pen.setLineDash([]);
+    }
     for (const spot of [focus, target]) if (spot) {
       const [x, y] = p(...spot), beat = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : Math.sin(Date.now() / 250) * 3;
       pen.strokeStyle = colour("--thought"); pen.lineWidth = 2; pen.beginPath(); pen.arc(x, y, 12 + beat, 0, 7); pen.stroke();

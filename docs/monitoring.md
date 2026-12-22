@@ -65,12 +65,12 @@ below the warning level, and the clearing is recorded. A show stopped on purpose
 - **The page.** The monitor writes one plain line per open alarm, for example "disk nearly full: the lab records no new
   films and builds no images", with no figure. The development state's exporter (`tools/devstate.py`, AP-25), which
   runs as a user timer every 20 s since the deploy installs it (`agent-percent-devstate.timer`, AP-77), copies each
-  line into `dev-state.json` only when it is one of the sentences this monitor can write, at most 10, and the
-  Agentic Lab shows them under the development line. Its settings live in a drop-in of its unit that nobody prints;
-  `systemctl --user disable --now agent-percent-devstate.timer` stops it for good (`infra/prod-server/README.md`, "The
-  development state"). A file older than 300 s, or one that cannot be read whole, shows
+  line into `dev-state.json` in the exporter's markers folder only when it is one of the sentences this monitor can
+  write, at most 10, and the Agentic Lab shows them under the development line. Its settings live in a drop-in of its
+  unit that nobody prints; `systemctl --user disable --now agent-percent-devstate.timer` stops it for good
+  (`infra/prod-server/README.md`, "The development state"). A file older than 300 s, or one that cannot be read whole, shows
   as "The resource monitor has not reported lately: alarms may be missing."; a missing file shows nothing. The page
-  never reads the state folder itself, and has no route of its own for alarms.
+  never reads the monitor's state folder itself, and has no route of its own for alarms.
 - **A request for a person.** A condition that needs a person gets one text from `docs/templates/human-request.md`
   (kind `server`) in the monitor's outbox, never a second while it is open; a return adds a "seen again" line. The
   admin session runs `python3 infra/monitor/monitor.py file-requests <checkout>`, which writes the files into
