@@ -2882,7 +2882,7 @@ OWN_CHANGE = ["infra/prod-server/deploy", "infra/prod-server/test_deploy.py", "i
               "infra/prod-server/README.md", "infra/prod-server/test_readme_commands.py",
               "docs/monitoring.md", "tools/README.md", "STATUS.md",
               "board/in-progress/001-AP-77.md", "board/in-review/001-AP-77.md", "board/done/001-AP-77.md",
-              "runs/AP-77/03-build.md"]
+              "runs/AP-77/03-build.md", "runs/AP-77/07-build.md"]
 
 
 class Devstate(unittest.TestCase):
@@ -3052,10 +3052,10 @@ class Devstate(unittest.TestCase):
             settings = module.Settings()
             test = module.render(DEVSTATE[DEV_SERVICE], settings)
             others = [module.render((REPO / module.UNIT_FILES[role]).read_text(), settings)
-                      for role in module.UNIT_FILES if role != "devstate.service"]
+                      for role in module.UNIT_FILES if role not in ("devstate.service", "page.service")]
         self.assertIn(f"\nEnvironment=AGENT_PERCENT_DEV_STATE={world.state / 'dev'}\n", test)
         self.assertEqual(test.count("AGENT_PERCENT_DEV_STATE="), 1)
-        self.assertEqual([t for t in others if "AGENT_PERCENT_DEV_STATE" in t], [], "the exporter's unit only")
+        self.assertEqual([t for t in others if "AGENT_PERCENT_DEV_STATE" in t], [], "the exporter's and the page's units only")
         live_checkout = Path.home() / "show" / "agent-percent"
         with mock.patch.object(module, "CHECKOUT", live_checkout), \
                 mock.patch.dict(os.environ, {"HOME": str(Path.home())}, clear=True):
@@ -3065,6 +3065,29 @@ class Devstate(unittest.TestCase):
         self.assertFalse("AGENT_PERCENT_DEV_STATE" in live, "a live render names no markers folder of its own")
         self.assertTrue(live == DEVSTATE[DEV_SERVICE].replace("@CHECKOUT@", str(live_checkout)),
                         "a live render is the unit with the checkout put in, nothing more")
+
+    def test_a_test_render_gives_the_page_and_the_exporter_the_same_markers_folder_and_a_live_page_none(self):
+        """Item 5: the test page's /dev-state reads the file the test exporter writes, never the live one."""
+        world = World(self, page=False)
+        module = world.load()
+        page_unit = (REPO / module.UNIT_FILES["page.service"]).read_text()
+        self.assertIn("services/web/live/serve.py", page_unit, "the page unit runs the page")
+        with mock.patch.dict(os.environ, world.env, clear=True):
+            settings = module.Settings()
+            page = module.render(page_unit, settings)
+            exporter = module.render(DEVSTATE[DEV_SERVICE], settings)
+
+        def folders(text):
+            return [line.split("=", 2)[2] for line in text.splitlines() if line.startswith("Environment=AGENT_PERCENT_DEV_STATE=")]
+        self.assertEqual(folders(page), [str(world.state / "dev")], "the test page unit names the test markers folder once")
+        self.assertEqual(folders(page), folders(exporter), "the test page and the test exporter name the same folder")
+        live_checkout = Path.home() / "show" / "agent-percent"
+        with mock.patch.object(module, "CHECKOUT", live_checkout), \
+                mock.patch.dict(os.environ, {"HOME": str(Path.home())}, clear=True):
+            settings = module.Settings()
+            self.assertTrue(settings.live_paths(), "the live settings")
+            live = module.render(page_unit, settings)
+        self.assertFalse("AGENT_PERCENT_DEV_STATE" in live, "a live page unit names no markers folder: both take the default")
 
     def test_a_test_copy_names_only_test_units_for_every_unit_the_deploy_installs(self):
         world = World(self, page=False)
@@ -3089,7 +3112,8 @@ class Devstate(unittest.TestCase):
 
     # ----- item 3: the live suite's clean-up names both test units
 
-    def test_the_live_suites_clean_up_disables_stops_and_removes_both_exporter_units(self):
+    @staticmethod
+    def live_suite():
         spec = importlib.util.spec_from_file_location(f"deploy_live_{time.monotonic_ns()}", HERE / "test_deploy_live.py")
         live = importlib.util.module_from_spec(spec)
         writes, sys.dont_write_bytecode = sys.dont_write_bytecode, True
@@ -3097,6 +3121,81 @@ class Devstate(unittest.TestCase):
             spec.loader.exec_module(live)
         finally:
             sys.dont_write_bytecode = writes
+        return live
+
+    @staticmethod
+    def stub_systemctl(calls):
+        def systemctl(*args, timeout=None):
+            calls.append(list(args))
+            if args[0] == "is-active":
+                out = "active\n"
+            elif args[0] == "show" and "--value" not in args:
+                out = "Result=success\nExecMainStatus=0\nExecMainExitTimestampMonotonic=5\nNRestarts=0\n"
+            else:
+                out = ""
+            return subprocess.CompletedProcess(args, 0, out, "")
+        return systemctl
+
+    def test_the_live_suites_step_3b_keeps_the_test_exporter_on_and_finds_its_file_beside_its_markers(self):
+        """Item 5: the timer is not stopped, the file is read from the test markers folder, and a file of the exporter
+        under the test results is a failure."""
+        live = self.live_suite()
+        with tempfile.TemporaryDirectory() as folder:
+            suite = live.Suite(Path(folder))
+            suite.results.mkdir(parents=True)
+            (suite.state / "dev").mkdir(parents=True)
+            (suite.state / "dev" / "export.lock").write_text("")
+            (suite.state / "dev" / "dev-state.json").write_text("{}")
+
+            def step():
+                calls, failures = [], []
+                with mock.patch.object(live, "systemctl", self.stub_systemctl(calls)), \
+                        mock.patch.object(live, "FAILURES", failures), contextlib.redirect_stdout(io.StringIO()):
+                    suite.exporter_runs()
+                return calls, failures
+            calls, failures = step()
+            self.assertEqual(failures, [])
+            self.assertNotIn(["stop", f"{live.P}-devstate.timer"], calls, "the test exporter's timer stays on")
+            self.assertIn(["is-active", f"{live.P}-devstate.timer"], calls)
+            (suite.results / ".dev-state.json.devstate-x").write_text("")
+            self.assertEqual(step()[1], ["3b: the test exporter wrote nothing into the test checkout's results"])
+            (suite.results / ".dev-state.json.devstate-x").unlink()
+            (suite.state / "dev" / "dev-state.json").rename(suite.results / "dev-state.json")
+            self.assertEqual(step()[1], ["the test exporter wrote its file beside its own markers",
+                                         "3b: the test exporter wrote nothing into the test checkout's results"])
+
+    def test_the_live_suites_show_and_page_deploys_require_results_check_ok_with_the_exporter_on(self):
+        live = self.live_suite()
+
+        class Fast:
+            samples = [("00:00:00", "updating"), ("00:00:01", "page")]
+
+            def longest_gap(self):
+                return 0
+        with tempfile.TemporaryDirectory() as folder:
+            suite = live.Suite(Path(folder))
+            suite.results.mkdir(parents=True)
+            for word in ("ok", "failed", "not-run", None):
+                for step, name, group in ((suite.show_deploy, "the show deploy's results check is ok", "show"),
+                                          (suite.page_deploy, "the page deploy's results check is ok", "page")):
+                    record = {"result": "deployed", "target": "t", "group": group, "health": {"a": "pass"},
+                              "checks": {} if word is None else {"results_check": word}}
+                    calls, failures = [], []
+                    with mock.patch.object(live, "systemctl", self.stub_systemctl(calls)), \
+                            mock.patch.object(live, "FAILURES", failures), \
+                            mock.patch.object(live, "answer", lambda *a, **k: (200, "page")), \
+                            mock.patch.object(live, "version", lambda: {"head": "t", "started": "t"}), \
+                            mock.patch.object(live.time, "sleep", lambda seconds: None), \
+                            mock.patch.object(suite, "commit", lambda *a: "t", create=True), \
+                            mock.patch.object(suite, "head", lambda: "t", create=True), \
+                            mock.patch.object(suite, "deploy_unit", lambda *a, **k: (Fast(), record)), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        step()
+                    self.assertEqual(name in failures, word != "ok", (group, word))
+                    self.assertIn(["is-active", f"{live.P}-devstate.timer"], calls, group)
+
+    def test_the_live_suites_clean_up_disables_stops_and_removes_both_exporter_units(self):
+        live = self.live_suite()
         with tempfile.TemporaryDirectory() as folder:
             units, base = Path(folder) / "units", Path(folder) / "base"
             units.mkdir()

@@ -589,6 +589,8 @@ def render(text, settings):
         extra.append(f"Environment=HOME={settings.monitor_home}")
     if "tools/devstate.py export" in text:  # the exporter's own unit only: its markers and lock, never the live ones (AP-77)
         extra.append(f"Environment=AGENT_PERCENT_DEV_STATE={settings.state / 'dev'}")
+    if "services/web/live/serve.py" in text:  # the page's own unit: /dev-state reads the test exporter's folder (AP-77)
+        extra.append(f"Environment=AGENT_PERCENT_DEV_STATE={settings.state / 'dev'}")
     for line in extra:
         if any(c in line for c in "\n\r\"'\\ ") or "%" in line:
             raise Refused("a test path holds a character a unit file cannot carry")

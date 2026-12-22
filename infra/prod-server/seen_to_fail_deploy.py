@@ -568,7 +568,7 @@ MUTATIONS = [
        "        due = [timer for timer in TIMERS if timer not in BY_HAND")],
      DV + "test_a_timer_a_person_turned_off_stays_off_also_when_a_merge_changes_it"),
     ("AP-77 item 2: the change holds one comment line in the exporter's timer", "infra/prod-server/test_deploy.py",
-     [('"runs/AP-77/03-build.md"]', '"runs/AP-77/03-build.md", DEV_TIMER]')],
+     [('"runs/AP-77/07-build.md"]', '"runs/AP-77/07-build.md", DEV_TIMER]')],
      DV + "test_this_changes_own_paths_restart_nothing_and_a_changed_exporter_unit_restarts_the_show"),
     ("AP-77 item 3: no markers folder of its own for the test copy", D,
      [('    if "tools/devstate.py export" in text:  # the exporter\'s own unit only: its markers and lock, never the live ones (AP-77)\n'
@@ -594,6 +594,39 @@ MUTATIONS = [
     ("AP-77 item 3: the live clean-up does not stop devstate.service", LIVE,
      [('"fixture.service",\n                     "devstate.service"):', '"fixture.service"):')],
      DV + "test_the_live_suites_clean_up_disables_stops_and_removes_both_exporter_units"),
+    # ----- AP-77 item 5 (runs/AP-77/04-decision.md, condition 3): the page and the exporter share the test folder
+    ("AP-77 item 5: the page unit has no test markers line", D,
+     [('    if "services/web/live/serve.py" in text:  # the page\'s own unit: /dev-state reads the test exporter\'s folder (AP-77)\n'
+       "        extra.append(f\"Environment=AGENT_PERCENT_DEV_STATE={settings.state / 'dev'}\")\n", "")],
+     DV + "test_a_test_render_gives_the_page_and_the_exporter_the_same_markers_folder_and_a_live_page_none"),
+    ("AP-77 item 5: the page unit has a markers line in a live render", D,
+     [("    if settings.live_paths():\n        return text\n",
+       '    if settings.live_paths():\n        return (text.replace("[Service]\\n", "[Service]\\nEnvironment=AGENT_PERCENT_DEV_STATE=/x\\n", 1)\n'
+       '                if "services/web/live/serve.py" in text else text)\n')],
+     DV + "test_a_test_render_gives_the_page_and_the_exporter_the_same_markers_folder_and_a_live_page_none"),
+    ("AP-77 item 2: a change to the page added to this change's own paths", "infra/prod-server/test_deploy.py",
+     [('"runs/AP-77/07-build.md"]', '"runs/AP-77/07-build.md", "services/web/live/serve.py"]')],
+     DV + "test_this_changes_own_paths_restart_nothing_and_a_changed_exporter_unit_restarts_the_show"),
+    ("AP-77 item 5: step 3b stops the test exporter's timer", LIVE,
+     [("            time.sleep(1)\n        shown =", '            time.sleep(1)\n        systemctl("stop", f"{P}-devstate.timer")\n        shown =')],
+     DV + "test_the_live_suites_step_3b_keeps_the_test_exporter_on_and_finds_its_file_beside_its_markers"),
+    ("AP-77 item 5: step 3b looks for the file in the test results", LIVE,
+     [('(self.state / "dev" / "dev-state.json").is_file()', '(self.results / "dev-state.json").is_file()')],
+     DV + "test_the_live_suites_step_3b_keeps_the_test_exporter_on_and_finds_its_file_beside_its_markers"),
+    ("AP-77 item 5: the exporter's files under the test results not looked for", LIVE,
+     [('not [name for name in os.listdir(self.results) if "dev-state" in name]', "True")],
+     DV + "test_the_live_suites_step_3b_keeps_the_test_exporter_on_and_finds_its_file_beside_its_markers"),
+    ("AP-77 item 5: the show deploy's results check not required ok", LIVE,
+     [('check("the show deploy\'s results check is ok", record.get("checks", {}).get("results_check") == "ok",',
+       'check("the show deploy\'s results check is ok", record.get("checks", {}).get("results_check") != "failed",')],
+     DV + "test_the_live_suites_show_and_page_deploys_require_results_check_ok_with_the_exporter_on"),
+    ("AP-77 item 5: the page deploy's results check not required ok", LIVE,
+     [('check("the page deploy\'s results check is ok", record.get("checks", {}).get("results_check") == "ok",',
+       'check("the page deploy\'s results check is ok", True,')],
+     DV + "test_the_live_suites_show_and_page_deploys_require_results_check_ok_with_the_exporter_on"),
+    ("AP-77 item 5: the exporter's timer not looked at in step 6", LIVE,
+     [('        self.exporter_on("6")\n', "")],
+     DV + "test_the_live_suites_show_and_page_deploys_require_results_check_ok_with_the_exporter_on"),
     # ----- L5: the monitor's cost
     ("L5: a round that burns 1.5 s", "infra/monitor/monitor.py",
      [("    def measure(self, state, now, costly):\n",
@@ -635,6 +668,11 @@ NOT_MUTATED = [
     ("AP-77 item 3: the live suite's test exporter ran by its timer with result success",
      "only the real user manager runs the unit: test_deploy_live.py step 3b reads Result, ExecMainStatus and NRestarts "
      "of its test copy (heavy step H1, the coordinator's); a broken copy there would need a second heavy run"),
+    ("AP-77 item 5: results_check ok on the real manager with the test exporter writing",
+     "only the live suite (heavy step H1) runs the deploys with the exporter's timer on; the offline mutation 'AP-77 item 5: "
+     "the show deploy's results check not required ok' and its page twin show the suite's check failing on another word, "
+     "and AP-82's own seen-to-fail script shows results-check passing over an export; a live broken run would need a "
+     "second heavy turn (runs/AP-77/04-decision.md)"),
 ]
 
 # No bytecode: a cache of the unchanged file could stand in for the broken one (AP-68).
