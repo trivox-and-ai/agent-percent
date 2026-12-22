@@ -5,7 +5,7 @@ role: developer
 result: done
 commit: 80202a705a727a70ba9e5379ecad0db3212d1186
 model: opus
-tokens_out:
+tokens_out: total 122102
 started: 2026-12-22
 ended: 2026-12-22
 ---
@@ -84,3 +84,8 @@ server, so names and streets were not checked.
 
 - `test_cv_live.py`'s `test_nowhere` fails at random under load, the same way AP-71 describes for the pool. A finish
   step 1 that hits it on an unrelated branch can teach a rerun.
+
+## Coordinator note
+
+The random failure of `test_cv_live.py` is filed as AP-80 (P2), in its own commit on this branch, so it is not lost to
+a rerun. The `test_pool.py` error is one AP-71 already names.
