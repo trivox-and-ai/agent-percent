@@ -227,3 +227,36 @@ missing in this clone, so names were not checked. This record names no person.
   first look, and clean a moment later. A builder that had read it in that window could have read a draft.
 - A broken version can pass because its test stops on another check first: here the route check came before the wall
   check. `seen_to_fail_stuck.py` caught it because it requires each broken version's own words.
+
+## After the build (coordinator, finish step 1)
+
+The branch was replayed onto `main` as `agent/AP-52-stuck-agent`, without the old merge 5c9d27b (AP-67's retro,
+proposal 3). Every file it changes is the same as on `agent/AP-52-stuck-search`, and `check_private.py commits
+origin/main..HEAD` exits 0. Then every tracked `test_*.py` whose text names a changed file's base name ran alone, one at
+a time, with each file's full output kept:
+
+| File | Tests | Result |
+|---|---|---|
+| `infra/monitor/test_monitor.py` | 73 | OK |
+| `infra/prod-server/test_board_lag.py` | 41 | OK |
+| `infra/prod-server/test_checks.py` | 58 | OK |
+| `infra/prod-server/test_cv_live.py` | 35 | OK |
+| `infra/prod-server/test_deploy.py` | 136 | OK (628 s) |
+| `infra/prod-server/test_readme_commands.py` | 8 | OK |
+| `infra/prod-server/test_show_checkout.py` | 24 | OK |
+| `infra/worker/test_pool.py` | 178 | OK (385 s) |
+| `services/runner/test_show.py` | 352 | OK |
+| `tools/tests/test_board.py` | 42 | OK |
+| `tools/tests/test_check_private.py` | 118 | OK |
+| `tools/tests/test_devstate.py` | 74 | OK |
+| `tools/tests/test_show_checkout_hook.py` | 10 | OK |
+| `tools/tests/test_usage_guard.py` | 16 | OK |
+| `infra/prod-server/test_deploy_live.py` | live run, heavy slot held | 1 check failed: "no leftover" |
+
+The live suite's one failure is not this ticket's. It failed on "leftovers: 2 unit files, 2 loaded units, 0 containers,
+0 images of the test lab, 2 labelled images, 0 files in the folder: 6 in all". The units are the test copy of the
+board-status service and timer: the deploy installs them since AP-61 and AP-68, and the suite's clean-up list does not
+name them. The labelled images are the live lab's own `latest` and `previous`, which carry the label the suite counts.
+AP-52 changes neither the suite nor the deploy, and every other check passed, among them "the live show's unit and lab
+are unchanged". It is filed as AP-74, in its own commit on this branch. The coordinator removed the two test units by
+hand (`agent-percent-t24-*` only); the live show and the live board-status timer stayed active.
