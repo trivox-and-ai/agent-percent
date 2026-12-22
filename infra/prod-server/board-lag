@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""The time from a pushed move of a ticket to the live page's board showing it (AP-63).
+
+Read-only. It asks the board status's timer whether it is active and enabled, then reads the live page on loopback every
+30 seconds: the page's own HTML (so the Lab script that is rendered is the one a viewer is served) and `/board`. It
+renders that answer through the Lab script under `node`, with the hand-made DOM of `LAB_NODE` in
+services/runner/test_show.py (read by `ast`, never imported), and looks for the ticket's row. The column counts only when
+the rendered row names it and the answer says `statuses.source: branches`. The page goes to `node` through an inherited
+pipe: the check writes no file, starts nothing that lasts, and stops nothing.
+
+    board-lag <KEY> <in-progress|in-review> <pushed-at, UTC, YYYY-MM-DDTHH:MM:SSZ>
+    board-lag --look <KEY> <in-progress|in-review>
+
+Exit 0: shown within 900 s of the push (or, with --look, shown now); 1: not shown, or the timer is not active and
+enabled; 2: it cannot measure (bad arguments, `node` missing, the harness unreadable, a Lab script `LAB_NODE` no longer
+fits, any other error). It prints fixed words, numbers, the column words, the key and a commit hash only: never a title,
+the page's text, the output of `node` or `systemctl`, or a host name.
+
+The settings for tests can only make the check stricter: --limit, --poll, --request and --render may only be lowered,
+and a value above today's is refused. --port changes the port only. Its limits are in infra/prod-server/README.md.
+"""
+import ast
+import datetime
+import http.client
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HARNESS = ROOT / "services" / "runner" / "test_show.py"
+UNIT = "agent-percent-board-status.timer"
+PORT = 8018
+LIMIT = 900  # seconds from the push to the row: the ticket's 15 minutes
+POLL = 30  # seconds between two reads: the page's own rhythm (LAB_POLL)
+REQUEST = 10  # seconds for both reads of one poll, the whole answers
+RENDER = 30  # seconds for one render under node
+SYSTEMCTL = 10  # seconds for each question to the user manager
+FUTURE = 5 * 60  # a pushed-at further ahead than this is refused
+CAP = 1024 * 1024  # bytes of one answer, and of the harness file
+KEY = re.compile(r"AP-[0-9]{1,6}")
+STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+HEX = re.compile(r"[0-9a-f]{40}")
+COLUMNS = {"in-progress": "in progress", "in-review": "in review"}
+ACTIVE = ("active", "inactive", "failed", "activating", "deactivating", "reloading", "unknown")
+ENABLED = ("enabled", "disabled", "static", "masked", "linked", "indirect", "generated", "transient", "not-found")
+USAGE = "usage: board-lag <AP-n> <in-progress|in-review> <YYYY-MM-DDTHH:MM:SSZ> | board-lag --look <AP-n> <in-progress|in-review>"
+
+
+class CannotRender(Exception):
+    """The Lab script could not be rendered: no measurement, never a pass or a fail of the board status."""
+
+
+def say(line):
+    print(line, flush=True)
+
+
+def bounded(command, seconds, data=None, reader=None, feed=None):
+    """(exit code, stdout) of a command in a session of its own, stopped as a whole at the deadline; None on a timeout
+    or when it cannot start. Its error output goes nowhere. `reader` is a pipe's end it inherits, and `feed` writes the
+    other end in a thread of its own, which owns that end and closes it."""
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   pass_fds=() if reader is None else (reader,), start_new_session=True)
+    except OSError:
+        process = None
+    finally:
+        if reader is not None:
+            os.close(reader)
+    if feed is not None:
+        threading.Thread(target=feed, daemon=True).start()  # with no reader left it ends at once
+    if process is None:
+        return None
+    try:
+        out, _ = process.communicate(data, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        with_group(process)
+        return None
+    return process.returncode, out
+
+
+def with_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        process.communicate(timeout=5)
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        pass
+
+
+def timer_words():
+    """The timer's two states, each mapped to a closed word; `other` for anything else, `unreadable` when no answer."""
+    words = []
+    for question, known in (("is-active", ACTIVE), ("is-enabled", ENABLED)):
+        done = bounded(["systemctl", "--user", question, UNIT], SYSTEMCTL)
+        if done is None:
+            words.append("unreadable")
+            continue
+        word = done[1].decode("ascii", "replace").strip()
+        words.append(word if word in known else "other")
+    return words
+
+
+def harness():
+    """LAB_NODE from the harness file: a regular file, not a link, at most CAP bytes, never waited on."""
+    try:
+        descriptor = os.open(HARNESS, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        raise CannotRender() from None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise CannotRender()
+        data = bytearray()
+        while len(data) <= CAP:
+            piece = os.read(descriptor, CAP + 1 - len(data))
+            if not piece:
+                break
+            data += piece
+    except OSError:
+        raise CannotRender() from None
+    finally:
+        os.close(descriptor)
+    if len(data) > CAP:
+        raise CannotRender()
+    try:
+        tree = ast.parse(bytes(data).decode("utf-8"))
+    except (UnicodeDecodeError, SyntaxError, ValueError, RecursionError):
+        raise CannotRender() from None
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "LAB_NODE"):
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                return node.value.value
+            raise CannotRender()
+    raise CannotRender()
+
+
+class Kept(http.client.HTTPConnection):
+    """A connection whose socket stays open while its answer is read, so that each read has the time that is left."""
+
+    def close(self):
+        pass
+
+    def shut(self):
+        super().close()
+
+
+def get(port, path, deadline):
+    """The body of a 200 answer from the page on loopback, or None: any other status, too large, too slow, refused."""
+    connection = Kept("127.0.0.1", port, timeout=max(0.01, deadline - time.monotonic()))
+    try:
+        connection.putrequest("GET", path, skip_host=True, skip_accept_encoding=True)
+        connection.putheader("Host", "127.0.0.1")
+        connection.endheaders()
+        answer = connection.getresponse()
+        if answer.status != 200:
+            return None
+        data = bytearray()
+        while len(data) <= CAP:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            connection.sock.settimeout(left)
+            piece = answer.read1(CAP + 1 - len(data))  # read() would wait for all of it
+            if not piece:
+                break
+            data += piece
+        if len(data) > CAP:
+            return None
+        return bytes(data)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    finally:
+        connection.shut()
+
+
+def render(code, node, page, board, seconds):
+    """The Lab's rows ({key: state cell}) as the page's own script draws them from the board's answer."""
+    steps = json.dumps([{"do": "start", "respond": [{"status": 200, "body": board}]}]).encode()
+    reader, writer = os.pipe()
+
+    def feed():
+        try:
+            with os.fdopen(writer, "wb") as pipe:
+                pipe.write(page)
+        except OSError:
+            pass
+
+    done = bounded([node, "-e", code, f"/dev/fd/{reader}"], seconds, steps, reader=reader, feed=feed)
+    if done is None:
+        raise CannotRender()
+    if done[0] != 0 or len(done[1]) > 8 * CAP:
+        raise CannotRender()
+    try:
+        seen = json.loads(done[1])[-1]
+        rows = seen["list"] + seen["closed"]
+        found = {}
+        for row in rows:
+            cells = row["cells"]
+            if not (isinstance(cells, list) and len(cells) == 7 and all(isinstance(c, str) for c in cells)):
+                raise CannotRender()
+            found.setdefault(cells[1], cells[6])
+        return found
+    except (ValueError, TypeError, KeyError, IndexError):
+        raise CannotRender() from None
+
+
+def state_word(cell):
+    """The state cell as a closed word; the column counts when the cell is its words, or its words and a blocker."""
+    if cell is None:
+        return "no row"
+    for shown in COLUMNS.values():
+        if cell == shown or cell.startswith(shown + " · "):
+            return shown
+    return "other"
+
+
+class Page:
+    def __init__(self, port, request, render_seconds, code, node):
+        self.port, self.request, self.render_seconds, self.code, self.node = port, request, render_seconds, code, node
+
+    def head(self):
+        body = get(self.port, "/version", time.monotonic() + self.request)
+        try:
+            head = json.loads(body)["head"]
+        except (TypeError, ValueError, KeyError):
+            return "unknown"
+        return head if isinstance(head, str) and HEX.fullmatch(head) else "unknown"
+
+    def look(self, key):
+        """(state word, source word, age) of one poll; `no page` when the page or its answer is not the page's."""
+        deadline = time.monotonic() + self.request
+        page = get(self.port, "/", deadline)
+        board = get(self.port, "/board", deadline) if page is not None else None
+        if page is None or board is None or b"function startLab()" not in page:
+            return "no page", "other", None
+        try:
+            answer = json.loads(board)
+        except (ValueError, RecursionError):
+            return "no page", "other", None
+        if not isinstance(answer, dict) or not isinstance(answer.get("items"), list):
+            return "no page", "other", None
+        statuses = answer.get("statuses") if isinstance(answer.get("statuses"), dict) else {}
+        source = statuses.get("source") if statuses.get("source") in ("branches", "main") else "other"
+        age = statuses.get("age")
+        age = age if isinstance(age, int) and not isinstance(age, bool) else None
+        rows = render(self.code, self.node, page, answer, self.render_seconds)
+        return state_word(rows.get(key)), source, age
+
+
+def line(word, source, age):
+    return f"{word}, source {source}, " + (f"columns {age} s old" if age is not None else "columns age unknown")
+
+
+def number(text, cap, name):
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        raise SystemExit(f"cannot measure: bad {name}") from None
+    if not 0 < value <= cap:
+        raise SystemExit(f"cannot measure: {name} above {cap} or not above 0")
+    return value
+
+
+def arguments(argv):
+    args, options = [], {"--port": str(PORT), "--limit": str(LIMIT), "--poll": str(POLL), "--request": str(REQUEST),
+                         "--render": str(RENDER)}
+    look = False
+    words = list(argv)
+    while words:
+        word = words.pop(0)
+        if word == "--look":
+            look = True
+        elif word in options and words:
+            options[word] = words.pop(0)
+        elif word.startswith("--"):
+            raise SystemExit("cannot measure: " + USAGE)
+        else:
+            args.append(word)
+    if len(args) != (2 if look else 3) or not KEY.fullmatch(args[0]) or args[1] not in COLUMNS:
+        raise SystemExit("cannot measure: " + USAGE)
+    if not look and not STAMP.fullmatch(args[2]):
+        raise SystemExit("cannot measure: " + USAGE)
+    if not re.fullmatch(r"[0-9]{1,5}", options["--port"]) or not 0 < int(options["--port"]) < 65536:
+        raise SystemExit("cannot measure: bad port")
+    return {"look": look, "key": args[0], "column": args[1], "pushed": None if look else args[2],
+            "port": int(options["--port"]), "limit": number(options["--limit"], LIMIT, "limit"),
+            "poll": number(options["--poll"], POLL, "poll"), "request": number(options["--request"], REQUEST, "request"),
+            "render": number(options["--render"], RENDER, "render")}
+
+
+def measure(argv):
+    setting = arguments(argv)
+    if not setting["look"]:
+        try:
+            pushed = datetime.datetime.strptime(setting["pushed"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=datetime.timezone.utc).timestamp()
+        except ValueError:
+            raise SystemExit("cannot measure: " + USAGE) from None
+        offset = time.time() - pushed  # the wall clock, read once; then only the monotonic clock counts
+        began = time.monotonic()
+        if offset < -FUTURE:
+            say("cannot measure: pushed-at in the future")
+            return 2
+    active, enabled = timer_words()
+    say(f"timer: {active}, {enabled}")
+    if (active, enabled) != ("active", "enabled"):
+        return 1
+    node = shutil.which("node")
+    try:
+        if node is None:
+            raise CannotRender()
+        page = Page(setting["port"], setting["request"], setting["render"], harness(), node)
+    except CannotRender:
+        say("cannot render")
+        return 2
+    say(f"page: head {page.head()}")
+    key, column = setting["key"], setting["column"]
+    words = COLUMNS[column]
+    if setting["look"]:
+        try:
+            word, source, age = page.look(key)
+        except CannotRender:
+            say("cannot render")
+            return 2
+        say("look: " + line(word, source, age))
+        shown = word == words and source == "branches"
+        say(f"shown {key} {words}" if shown else f"not shown {key} {words}")
+        return 0 if shown else 1
+    limit = setting["limit"]
+
+    def passed():
+        return offset + time.monotonic() - began
+
+    while True:
+        if passed() > limit:
+            break
+        try:
+            word, source, age = page.look(key)
+        except CannotRender:
+            say("cannot render")
+            return 2
+        elapsed = max(0.0, passed())
+        say(f"+{elapsed:.0f} s: " + line(word, source, age))
+        if word == words and source == "branches" and elapsed <= limit:
+            say(f"shown {key} {words} after {elapsed:.0f} s")
+            return 0
+        rest = limit - passed()
+        if rest <= 0:
+            break
+        time.sleep(min(setting["poll"], rest))
+    say(f"not shown within {limit:.0f} s")
+    return 1
+
+
+def main(argv):
+    try:
+        return measure(argv)
+    except SystemExit as stop:
+        if isinstance(stop.code, str):
+            say(stop.code)
+            return 2
+        raise
+    except Exception:  # anything else: a fixed phrase, never a traceback (it would name paths of the machine)
+        say("cannot measure: error")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

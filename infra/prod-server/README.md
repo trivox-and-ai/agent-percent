@@ -151,7 +151,7 @@ Starting values; a change names its reason in a run record. Inputs the deploy di
 | L10 the public record | 288 polls a day, a long hold | no record for nothing new; one per hold; 1 MB with two old copies; 50 on the page |
 | L11 only the project's images pruned | tagged, unlabelled or used images | `docker image prune --filter label=agent-percent.project=1`, never `-a` |
 | L12 the stand-in, a server viewers reach | slow clients, long requests, odd paths (outside) | 5 s and 8 KB for a request head, 1 KB for its line, 64 at once; fixed routes; nothing echoed |
-| L13 the board status: a pushed move on the page within 15 minutes, and nothing but the column (AP-61) | GitHub's interface or the repository slow, refusing (403, 429) or answering garbage (outside); many branches; a dead timer; a clock step | a run every 5 min, a deadline of 120 s for the whole run (30 s list, 60 s fetch, 10 s for each wait and 30 MiB a call, 30 pull requests in each, so that the longest descriptions fit); at most 3 calls a run and, after a refusal, none until it is allowed, at most an hour; names only, matched in full; any failure writes a failed file at once, and the board tool ignores a file that is failed, older than 12 min, from the future or of any other word; the store is made again above 64 MB; `known.json`, at most 1,000 branches and 256 KB, remembers each branch's pull request, and one that cannot be used counts as empty (AP-69). Not held: the first run, or one after a lost memory, needs one run for each old branch, new branches first; a third new branch pushed at once can pass 15 minutes; while outsiders keep both lists turning over faster than a run, the same first branch can take the question every time and the others show `main`'s column |
+| L13 the board status: a pushed move on the page within 15 minutes, and nothing but the column (AP-61) | GitHub's interface or the repository slow, refusing (403, 429) or answering garbage (outside); many branches; a dead timer; a clock step | a run every 5 min, a deadline of 120 s for the whole run (30 s list, 60 s fetch, 10 s for each wait and 30 MiB a call, 30 pull requests in each, so that the longest descriptions fit); at most 3 calls a run and, after a refusal, none until it is allowed, at most an hour; names only, matched in full; any failure writes a failed file at once, and the board tool ignores a file that is failed, older than 12 min, from the future or of any other word; the store is made again above 64 MB; `known.json`, at most 1,000 branches and 256 KB, remembers each branch's pull request, and one that cannot be used counts as empty (AP-69). Not held: the first run, or one after a lost memory, needs one run for each old branch, new branches first; a third new branch pushed at once can pass 15 minutes; while outsiders keep both lists turning over faster than a run, the same first branch can take the question every time and the others show `main`'s column. Measured on the live page, one push at a time, by board-lag (AP-63) |
 | L14 a unit that a merge adds is in place, its timer on, in the first run after the deploy that took it (AP-68) | a script that knows only the units of its own commit; a unit folder that cannot be written, a reload or an enable that fails or hangs (outside); a run killed half-way; a lost or damaged `units.json`; a person who turned a timer off | every run looks at the units before anything else; 20 s for the reload and for each timer; a failure ends the run with 1 whatever else it did, leaves one record and one alarm per commit, and every poll tries again; nothing is restarted or rolled back for it |
 
 ### How a unit that a merge adds gets installed and enabled (AP-68)
@@ -230,6 +230,22 @@ each branch's pull request (AP-69, `docs/decisions/2026-12-21-board-status-remem
 any time: the job then asks about the old branches again, one a run. The rule and its numbers are in
 `docs/decisions/2026-12-18-board-columns-from-pushed-branches.md`; its limit is L13. Its first install restarts the show once, because its units are under this folder
 (the decider's ruling 1).
+
+#### Measuring the lag (AP-63)
+
+The script board-lag beside this file times one pushed move of a ticket to the live page's board. It is read-only and
+light: it asks the user manager whether `agent-percent-board-status.timer` is active and enabled, then reads the page
+on loopback every 30 seconds, its own HTML and `/board`, and renders that answer with the page's own Lab script under
+`node`, with the hand-made DOM that the show's tests use (`LAB_NODE` in `services/runner/test_show.py`, read, never
+imported). The page reaches `node` through an inherited pipe, so the check writes no file. The ticket counts only when
+its rendered row names the column and the answer says the columns come from the branches. It fails above 15 minutes
+from the push time it is given, and it prints fixed words, numbers, the key and a commit hash only. One read with no
+time is its `--look` form. Its tests, with each case seen to fail, are `test_board_lag.py` and `runs/AP-63/seen_to_fail.py`.
+
+Its limits: it measures one push, not a lasting watch; a third new ticket branch pushed in the same minutes can pass
+15 minutes (L13), so a measurement is made when no other ticket branch is pushed and nothing is merged; and a Lab
+script that `LAB_NODE` no longer fits gives "cannot render" with exit 2, which is no result at all, neither a pass nor
+a fail of the board status.
 
 ## Checks that print no public name and no home path (AP-43)
 
