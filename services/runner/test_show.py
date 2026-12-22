@@ -7,6 +7,7 @@ import inspect
 import io
 import ipaddress
 import json
+import math
 import os
 import re
 import shutil
@@ -1522,7 +1523,7 @@ class Ideas(unittest.TestCase):
         lesson = dict(self.WONDER, lesson="The lift was too slow.")
         gone = agent.Stop("The agent stops: the game does not answer.")
         found, _ = self.run_agent(results, [(self.WONDER, 1), (self.IDEA, 1), (lesson, 1), (self.IDEA, 1)],
-                                  [dict(self.RESULT), dict(self.RESULT, better=False), gone], 2)
+                                  [dict(self.RESULT), dict(self.RESULT, better=False, end="the level was not left"), gone], 2)
         kept, _ = agent.lines(results / "ideas.jsonl")
         self.assertEqual([(idea["number"], idea.get("lesson"), idea["end"]) for idea in kept[3:]],
                          [(4, "The lift was too slow.", "done"), (5, None, "abandoned")])
@@ -4545,6 +4546,835 @@ class CvPage(unittest.TestCase):
     def test_a_picture_that_fails_to_load_is_replaced_by_the_words(self):
         seen = self.play([{"do": "start", "respond": self.ready()}, {"do": "error"}])[-1]
         self.assertEqual([(kid["tag"], kid["text"]) for kid in seen["email"]["kids"]], [("p", "Email address not available just now")])
+
+
+
+# The stuck agent (AP-52): the rule, the change of search, the refusal of repeats, the cost of a run, the page.
+WALL_AT = (654, -2928)
+HEAD = "level 2\nstart 608 48 270\n"
+KEYS = ["blue key", "red key", "yellow key"]
+BEST_ORDERS = [f"go {600 + n} {-20 * n}" for n in range(1, 116)]
+BEST = {"route": HEAD + "\n".join(BEST_ORDERS) + "\n", "done": 109, "orders": 115, "length": 50.0, "place": [654, -2900, 0],
+        "end": "died at order 109 (go), (654, -2900, 0)", "reached": [["blue key", 10.0], ["red key", 40.0]], "left": 6024,
+        "times": [f"{n}: go 1 1 -> done at {n * 0.5:.1f} s at ({600 + n}, {-20 * n})" for n in range(1, 110)],
+        "better": True, "died": True, "time": None, "tried": 1, "film_seconds": 0, "score": [2, -6024]}
+SWITCHES = ["a door (group 3, the part near (1, 1)): at (1, 1)", "a lift (group 17, the part near (2, 2)): at (2, 2)",
+            "a door (group 32, the part near (3, 3)): at (3, 3)", "a switch (group 40, the part near ?): at (4, 4)"]
+
+
+def end_words(how, order, at):
+    return {"died": f"died at order {order} (go), ({at[0]}, {at[1]}, 0)", "stood": f"order {order} (go) not done at "
+            f"({at[0]}, {at[1]}, 0)", "ended": "the level was not left", "finished": "the level is finished"}[how]
+
+
+def done_idea(number, at=WALL_AT, keys=2, left=6024, better=False, how="died", order=109, route=None, search=0, **more):
+    names = KEYS[:keys]
+    return {"number": number, "end": "done", "idea": f"Idea {number}.", "better": better, "left": left,
+            "reached": [[name, 1.0] for name in names], "route": route or f"{HEAD}go {600 + number} -300\n", "search": search,
+            "result": f"Died, no further than before. It ended: {end_words(how, order, at)}, reached {names}, {left} units left.",
+            "end_at": list(at), **more}
+
+
+def flight(route, at=WALL_AT, keys=2, left=6100, better=False, how="died", order=109):
+    return {"route": route, "done": 3, "orders": 3, "length": 10.0, "place": [at[0], at[1], 0], "end": end_words(how, order, at),
+            "reached": [[name, 1.0] for name in KEYS[:keys]], "left": left, "times": [], "better": better,
+            "died": how == "died", "time": None, "tried": 1, "film_seconds": 0, "score": [keys, -left]}
+
+
+def near_cells(count):
+    """Places within 200 units of the wall, each in a square of its own and none in the wall's."""
+    found, own = [], (WALL_AT[0] // agent.CELL, WALL_AT[1] // agent.CELL)
+    for dx in range(-190, 191, 20):
+        for dy in range(-190, 191, 20):
+            at = (WALL_AT[0] + dx, WALL_AT[1] + dy)
+            cell = (at[0] // agent.CELL, at[1] // agent.CELL)
+            if math.dist(at, WALL_AT) <= 200 and cell != own and cell not in [c for _, c in found]:
+                found.append((at, cell))
+    return [at for at, _ in found][:count]
+
+
+class StandInLab:
+    """The lab, by hand: every order is logged; a try dies at the first order that the idea changed, at the next of
+    `places`; a try of the code (changed 0) runs out of orders. A look finds a way only with the groups `way_with`."""
+
+    def __init__(self, log, places=(), better=(), way_with=None):
+        self.log, self.places, self.better, self.way_with = log, list(places), set(better), way_with
+        self.tries, self.looks = [], []
+
+    def __call__(self, **order):
+        if order["do"] == "look":
+            self.looks.append(order)
+            self.log.append(("look", order.get("opened")))
+            if self.way_with is not None and sorted(order.get("opened", [])) == sorted(self.way_with):
+                return {"found": ["a way of 900 units through these corners: (700, -2800) (900, -2500)"]}
+            return {"found": ["there is no way with these keys and opened groups; the nearest place ..."]}
+        self.tries.append(order)
+        self.log.append(("try", order.get("changed", 0)))
+        if len(self.tries) == 1:
+            return dict(BEST, route=order["route"])
+        changed = order.get("changed", 0)
+        at = self.places.pop(0) if self.places else WALL_AT
+        how = "died" if changed else "ended"
+        return flight(order["route"], at=at, how=how, order=changed + 1, better=len(self.tries) in self.better)
+
+
+class StandInModel:
+    """The model, by hand: the question asks for nothing; each idea appends one new order; every thought is logged."""
+
+    def __init__(self, log, ideas=None, offset=0):
+        self.log, self.ideas, self.prompts, self.thoughts, self.offset = log, list(ideas or []), [], 0, offset
+
+    def __call__(self, prompt, schema):
+        self.thoughts += 1
+        self.prompts.append(prompt)
+        self.log.append(("think", schema is agent.IDEA))
+        if schema is agent.WONDER:
+            return {"lesson": "", "question": "Where does it end?", "look": []}, 10
+        if self.ideas:
+            return self.ideas.pop(0), 20
+        return {"idea": "I try a new corner.", "reason": "It may pass.", "base": "best", "replace_from": 200,
+                "replace_to": 200, "orders": [f"go {700 + self.offset + self.thoughts} -2900"], "search_seconds": 0, "x": 1, "y": 2}, 20
+
+
+def stuck_results(test, ideas, best=True):
+    folder = tempfile.TemporaryDirectory()
+    test.addCleanup(folder.cleanup)
+    path = Path(folder.name)
+    for name in ("in", "out"):
+        (path / name).mkdir()
+    (path / "level.json").write_text(json.dumps({"switches": SWITCHES, "versions": ["freedoom 0.13.0-2"]}))
+    (path / "ideas.jsonl").write_text("".join(json.dumps(idea) + "\n" for idea in ideas))
+    if best:
+        (path / "best.json").write_text(json.dumps({"route": BEST["route"]}))
+    return path
+
+
+def story(results):
+    return [json.loads(line) for line in (results / "story.jsonl").read_text().splitlines()]
+
+
+class Stuck(unittest.TestCase):
+    """The rule in code, what the agent does while stuck, the refusal of repeats and the cost of a run (AP-52)."""
+
+    WALL = [done_idea(n) for n in range(1, 11)]
+
+    def run_agent(self, results, limit, places=(), better=(), way_with=None, ideas=None, clock=time.time, offset=0):
+        log = []
+        self.lab, self.model = StandInLab(log, places, better, way_with), StandInModel(log, ideas, offset)
+        with mock.patch.object(agent, "time", mock.Mock(time=clock)):
+            found = agent.Agent(results)
+            with mock.patch("agent.think", side_effect=self.model), mock.patch.object(found, "lab", side_effect=self.lab):
+                with self.assertRaises(agent.Stop):
+                    found.run(limit)
+        self.log = log
+        return found
+
+    # DoD 1: the rule
+    def test_ten_ideas_at_one_place_are_stuck(self):
+        wall, _ = agent.spell(self.WALL)
+        self.assertIsNotNone(wall)
+        self.assertEqual((wall["keys"], wall["at"], wall["order"], wall["since"]), (2, list(WALL_AT), 109, 1))
+        self.assertEqual(agent.place_name(wall["at"], 2), "near the red key, on the way to the yellow key")
+
+    def test_given_up_ideas_count_neither_way(self):
+        ideas = self.WALL[:9] + [{"number": 10, "end": "abandoned", "why": "Cut off."}]
+        self.assertIsNone(agent.spell(ideas)[0])
+
+    def test_nine_ideas_or_ten_far_apart_are_not_stuck(self):
+        self.assertIsNone(agent.spell(self.WALL[:9])[0])
+        apart = [done_idea(n, at=(n * 300, -2928)) for n in range(1, 11)]
+        self.assertIsNone(agent.spell(apart)[0])
+
+    def test_a_better_attempt_more_keys_or_a_new_place_further_along_end_the_spell(self):
+        for last in (done_idea(11, better=True), done_idea(11, keys=3, at=(2000, 500)),
+                     done_idea(11, at=(WALL_AT[0] + 400, WALL_AT[1]), left=3000)):
+            self.assertIsNone(agent.spell(self.WALL + [last])[0], last)
+        self.assertEqual(agent.spell(self.WALL + [done_idea(11, at=(WALL_AT[0] + 400, WALL_AT[1]), left=3000)])[1], [(11, "place")])
+
+    def test_a_place_far_away_in_a_higher_band_is_not_further_along(self):
+        # Condition 17: the judge's order, not the distance alone; a way through closed doors or none is never further.
+        for left in (53341, 99999):
+            last = done_idea(11, at=(WALL_AT[0] + 400, WALL_AT[1]), left=left)
+            self.assertIsNotNone(agent.spell(self.WALL + [last])[0], left)
+
+    def test_the_readme_states_every_number_of_the_rule_and_the_search(self):
+        readme = (HERE / "README.md").read_text()
+        for name in ("STUCK_IDEAS", "WALL_IDEAS", "WALL_RADIUS", "CELL", "MODE_IDEAS", "REFLIES", "STEP_BACK", "STUCK_CAP",
+                     "WAY_CAP"):
+            said = re.findall(rf"`{name} = (\d+)`", readme)
+            self.assertEqual(said, [str(getattr(agent, name))], name)
+
+    # DoD 2: the change of search, told on the page
+    def test_the_modes_go_again_back_around_and_again_flies_the_furthest_first(self):
+        results = stuck_results(self, self.WALL)
+        found = self.run_agent(results, 9, places=near_cells(12), way_with=agent.USED)
+        modes = [(idea["mode"], idea["step"]) for idea in found.ideas[10:]]
+        self.assertEqual(modes, [("again", 0)] * 3 + [("back", 1)] * 3 + [("around", 2)] * 3)
+        # Before the first thought, the routes of the three furthest ideas are flown again, without a model.
+        self.assertEqual(self.log[:5], [("try", 0)] * 4 + [("think", False)])
+        self.assertEqual(found.ideas[10]["reflown"], [10, 9, 8])
+        self.assertEqual(self.model.thoughts, 18)
+        self.assertEqual(len(self.lab.tries), 1 + 3 + 9)
+
+    def test_back_replaces_the_best_from_ten_orders_before_the_wall(self):
+        results = stuck_results(self, self.WALL + [done_idea(n, step=0, mode="again", at=at)
+                                                   for n, at in zip((11, 12, 13), near_cells(3))])
+        found = self.run_agent(results, 1, places=near_cells(6)[3:])
+        self.assertEqual(found.ideas[-1]["mode"], "back")
+        order = self.lab.tries[1]
+        self.assertEqual(order["changed"], 109 - 10 - 1)
+        self.assertEqual(order["route"].splitlines()[2:], BEST_ORDERS[:98] + ["go 702 -2900"])
+
+    def test_an_attempt_flown_again_that_is_better_becomes_the_best_and_ends_the_spell(self):
+        results = stuck_results(self, self.WALL)
+        found = self.run_agent(results, 1, places=near_cells(5), better={3})
+        kept = json.loads((results / "best.json").read_text())
+        self.assertEqual(kept["route"], self.WALL[8]["route"])  # the second flown again: idea 9
+        again = found.ideas[10]
+        self.assertEqual((again["again"], again["tokens"], again["better"], again["end"]), (9, 0, True, "done"))
+        self.assertNotIn("mode", found.ideas[11])
+        kinds = [event["kind"] for event in story(results)]
+        self.assertLess(kinds.index("stuck"), kinds.index("unstuck"))
+
+    def test_the_story_says_where_it_is_stuck_and_what_it_tries(self):
+        results = stuck_results(self, self.WALL)
+        self.run_agent(results, 4, places=near_cells(8))
+        told = [event for event in story(results) if event["kind"] in ("stuck", "unstuck")]
+        self.assertEqual([event["mode"] for event in told], ["again", "back"])
+        self.assertEqual(told[0]["text"], "I am stuck near the red key, on the way to the yellow key: 10 of my ideas "
+                                          "ended there. Now I try my attempts that got furthest again.")
+        self.assertEqual((told[0]["place"], told[0]["ideas"]), (list(WALL_AT), 10))
+
+    def test_around_asks_with_the_labs_groups_first(self):
+        self.assertIs(agent.USED, lab.USED)
+        history = self.WALL + [done_idea(n, step=s, mode=m, at=at) for (n, s, m), at in
+                               zip(((11, 0, "again"), (12, 0, "again"), (13, 0, "again"), (14, 1, "back"), (15, 1, "back"),
+                                    (16, 1, "back")), near_cells(6))]
+        results = stuck_results(self, history)
+        self.run_agent(results, 1, places=near_cells(8)[6:], way_with=lab.USED)
+        self.assertEqual([look["opened"] for look in self.lab.looks], [list(lab.USED)])
+        self.assertIn("a way of 900 units", self.model.prompts[-1])
+        results = stuck_results(self, history)
+        self.run_agent(results, 1, places=near_cells(8)[6:], way_with=[3, 17, 32, 40])
+        self.assertEqual([look["opened"] for look in self.lab.looks], [list(lab.USED), [3, 17, 32, 40]])
+        self.assertIn("with every door opened", self.model.prompts[-1])
+
+    # DoD 3: no repeats
+    def repeats(self, how="died", search=0):
+        orders = ["go 1 1", "go 2 2", "go 3 3", "go 4 4", "go 5 5"]
+        found = agent.Agent(stuck_results(self, [done_idea(1, how=how, order=3, route=HEAD + "\n".join(orders) + "\n",
+                                                           search=search)]))
+        return lambda changed, seconds=0: found.repeat(HEAD + "\n".join(changed) + "\n", seconds), orders
+
+    def test_a_route_with_the_same_orders_up_to_a_death_is_refused(self):
+        repeat, orders = self.repeats()
+        self.assertEqual(repeat(orders[:3] + ["go 9 9"]), (1, "died"))
+        self.assertEqual(repeat(orders[:3] + ["go 9 9", "go 8 8"]), (1, "died"))
+
+    def test_a_route_that_differs_at_or_before_the_stop_is_flown(self):
+        repeat, orders = self.repeats()
+        self.assertIsNone(repeat(orders[:2] + ["go 9 9"] + orders[3:]))
+        self.assertIsNone(repeat(orders[:2]))
+
+    def test_a_route_that_stood_at_an_order_is_refused(self):
+        repeat, orders = self.repeats(how="stood")
+        self.assertEqual(repeat(orders[:3] + ["go 9 9"]), (1, "stood"))
+
+    def test_a_route_that_ran_out_of_orders_or_finished_is_never_refused(self):
+        for how in ("ended", "finished"):
+            repeat, orders = self.repeats(how=how)
+            self.assertIsNone(repeat(orders + ["go 9 9"]), how)
+
+    def test_a_longer_search_than_the_one_that_died_is_flown(self):
+        repeat, orders = self.repeats(search=0)
+        self.assertIsNone(repeat(orders[:3] + ["go 9 9"], 10))
+        repeat, orders = self.repeats(search=20)
+        self.assertEqual(repeat(orders[:3] + ["go 9 9"], 10), (1, "died"))
+
+    def model_answer(self, *orders, replace_from=4):
+        return {"idea": "I change the end.", "reason": "Why not.", "base": "best", "replace_from": replace_from,
+                "replace_to": 200, "orders": list(orders), "search_seconds": 0, "x": 1, "y": 2}
+
+    def test_a_repeat_is_not_flown_and_the_model_is_asked_again(self):
+        orders = BEST_ORDERS[:3]
+        results = stuck_results(self, [done_idea(1, order=3, route=HEAD + "\n".join(orders + ["go 9 9"]) + "\n")])
+        found = self.run_agent(results, 1, ideas=[self.model_answer("go 8 8"), self.model_answer("go 7 7", replace_from=3)])
+        self.assertEqual(self.model.thoughts, 3)
+        self.assertEqual(len(self.lab.tries), 2)  # the start, and the second answer
+        self.assertEqual(found.ideas[-1]["tokens"], 10 + 20 + 20)
+        self.assertIn("the same as idea 1 up to where that one died", self.model.prompts[-1])
+
+    def test_three_repeats_give_the_idea_up_without_an_attempt_and_the_next_follows(self):
+        orders = BEST_ORDERS[:3]
+        results = stuck_results(self, [done_idea(1, order=3, route=HEAD + "\n".join(orders + ["go 9 9"]) + "\n")])
+        found = self.run_agent(results, 2, ideas=[self.model_answer("go 8 8")] * 3 + [self.model_answer("go 7 7", replace_from=3)])
+        given = found.ideas[1]
+        self.assertEqual((given["end"], given["tokens"]), ("abandoned", 10 + 3 * 20))
+        self.assertEqual(given["why"], "Every route it wrote repeated idea 1 up to where that one ended.")
+        self.assertEqual(found.ideas[2]["end"], "done")
+        self.assertEqual(self.model.thoughts, 4 + 2)
+        self.assertEqual(len(self.lab.tries), 2)  # the start and the second idea; none for the one given up
+
+    def test_an_end_already_seen_in_the_spell_ends_the_mode_at_once(self):
+        wall, _ = agent.spell(self.WALL + [done_idea(11, step=0)])
+        self.assertEqual(agent.next_step(self.WALL + [done_idea(11, step=0)], wall), 1)
+        at = near_cells(1)[0]
+        self.assertEqual(agent.next_step(self.WALL + [done_idea(11, step=0, at=at)], wall), 0)
+
+    # DoD 4: the cost of a run
+    def test_each_run_has_a_number_and_its_rest_carries_its_own_tokens(self):
+        results = stuck_results(self, [])
+        seconds = iter([1000.0] * 40 + [1500.0] * 5 + [1000.0] * 40)  # the clock steps back between the two runs
+        clock = lambda: next(seconds, 1000.0)  # noqa: E731
+        first = self.run_agent(results, 2, clock=clock)
+        self.assertEqual(first.totals()["tokens"], 2 * 30)
+        second = self.run_agent(results, 1, clock=clock, offset=100)
+        self.assertEqual([idea["run"] for idea in second.ideas], [1, 1, 2])
+        self.assertEqual({key: second.totals()[key] for key in ("tokens", "uncounted", "ideas", "better")},
+                         {"tokens": 30, "uncounted": 0, "ideas": 1, "better": 0})
+
+    def test_the_rest_event_of_a_run_carries_its_totals(self):
+        results = stuck_results(self, self.WALL)
+        log = []
+        with mock.patch.object(agent, "RESULTS", results), mock.patch.object(sys, "argv", ["agent.py", "--ideas", "2"]), \
+                mock.patch("agent.signal.signal"), mock.patch("agent.think", side_effect=StandInModel(log)), \
+                mock.patch.object(agent.Agent, "lab", side_effect=StandInLab(log, near_cells(6))), \
+                mock.patch.object(agent, "time", mock.Mock(time=time.time)), contextlib.redirect_stdout(io.StringIO()):
+            agent.main()
+        rest = story(results)[-1]
+        self.assertEqual({key: rest.get(key) for key in ("kind", "tokens", "ideas", "stuck", "modes")},
+                         {"kind": "rest", "tokens": 60, "ideas": 2, "stuck": 2, "modes": ["again"]})
+
+    def test_a_new_run_goes_on_where_the_last_one_stopped(self):
+        history = self.WALL + [done_idea(n, step=1, mode="back", depth=10, run=1) for n in range(11, 26)]
+        results = stuck_results(self, history)
+        found = self.run_agent(results, 1, places=near_cells(3), way_with=agent.USED)
+        self.assertEqual((found.ideas[-1]["mode"], found.ideas[-1]["step"], found.ideas[-1]["run"]), ("around", 2, 2))
+
+    def prompts(self, history, off=False):
+        results = stuck_results(self, history)
+        if off:
+            with mock.patch("agent.spell", return_value=(None, [])):
+                self.run_agent(results, 1, places=near_cells(9)[6:], way_with=agent.USED)
+        else:
+            self.run_agent(results, 1, places=near_cells(9)[6:], way_with=agent.USED)
+        return sum(len(prompt) for prompt in self.model.prompts)
+
+    def test_a_stuck_ideas_prompts_grow_by_at_most_1500_characters(self):
+        long = [dict(idea, idea="I go round the pillar on the left and wait for the lift. " * 4) for idea in self.WALL]
+        again = [done_idea(n, step=0, mode="again", at=at) for n, at in zip((11, 12, 13), near_cells(3))]
+        back = [done_idea(n, step=1, mode="back", at=at) for n, at in zip((14, 15, 16), near_cells(6)[3:])]
+        for history in (long + again, long + again + back):
+            grown = self.prompts(history) - self.prompts(history, off=True)
+            self.assertGreater(grown, 0)
+            self.assertLessEqual(grown, 1500)
+
+    def test_the_stuck_block_keeps_its_cap_with_many_ideas_at_the_wall(self):
+        wall, _ = agent.spell([done_idea(n) for n in range(1, 401)])
+        self.assertEqual(len(wall["there"]), 400)
+        for mode in agent.MODES:
+            block = agent.Agent.stuck_block(None, {"wall": wall, "mode": mode, "cut": 99}, "near the red key")
+            self.assertLessEqual(len(block), agent.STUCK_CAP)
+            self.assertTrue(block.startswith("STUCK: you are stuck near the red key: 400 of your ideas ended there."))
+
+
+class StuckFiles(unittest.TestCase):
+    """Every file the agent reads, fed the shapes of the finish skill: missing, never a crash or a wait (AP-52)."""
+
+    def odd(self, folder, name, shape):
+        path = Path(folder) / name
+        if shape == "folder":
+            path.mkdir()
+        elif shape == "pipe":
+            os.mkfifo(path)
+        elif shape == "link":
+            path.symlink_to(Path(folder) / "nowhere")
+        elif shape == "bytes":
+            path.write_bytes(b"\xff\xfe\x00{\n")
+        return path
+
+    def test_a_history_that_is_not_a_regular_file_is_no_history(self):
+        code = ("import sys; sys.path[:0] = sys.argv[2:4]; import agent; from pathlib import Path; "
+                "print(agent.lines(Path(sys.argv[1])))")
+        for shape in ("folder", "pipe", "link", "bytes"):
+            with tempfile.TemporaryDirectory() as folder:
+                path = self.odd(folder, "ideas.jsonl", shape)
+                try:
+                    done = subprocess.run([sys.executable, "-B", "-c", code, str(path), str(HERE / "agent"),
+                                           str(HERE / "lab")], capture_output=True, text=True, timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.fail(f"{shape}: the reading waited")
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, "([], [1])" if shape == "bytes" else "([], [])"), shape)
+
+    def test_a_best_that_cannot_be_read_gives_the_first_route(self):
+        for shape in ("folder", "pipe", "link", "bytes", '{"route": 5}', '{"route": ["go 1 1"]}', "[1]"):
+            with tempfile.TemporaryDirectory() as folder:
+                results = Path(folder)
+                for name in ("in", "out"):
+                    (results / name).mkdir()
+                (results / "level.json").write_text(json.dumps({"switches": [], "versions": []}))
+                if shape.startswith(("{", "[")):
+                    (results / "best.json").write_text(shape)
+                else:
+                    self.odd(folder, "best.json", shape)
+                found = agent.Agent(results)
+                flown = []
+                with mock.patch.object(found, "lab", side_effect=lambda **order: flown.append(order) or dict(BEST)), \
+                        contextlib.redirect_stderr(io.StringIO()), self.assertRaises(agent.Stop):
+                    found.run(0)
+                self.assertEqual(flown[0]["route"], agent.FIRST_ROUTE, shape)
+
+    def test_an_answer_of_the_lab_that_cannot_be_read_is_an_error(self):
+        for shape in ("folder", "pipe", "link", "bytes", "[1]", '{"better": true}', '{"found": [1]}'):
+            with tempfile.TemporaryDirectory() as folder:
+                results = Path(folder)
+                for name in ("in", "out"):
+                    (results / name).mkdir()
+                (results / "level.json").write_text(json.dumps({"switches": [], "versions": []}))
+                found = agent.Agent(results)
+                if shape.startswith(("{", "[")):
+                    (results / "out" / "1.json").write_text(shape)
+                else:
+                    self.odd(results / "out", "1.json", shape)
+                do = "look" if "found" in shape else "try"
+                self.assertEqual(found.lab(do=do), {"error": "the answer of the game could not be read"}, shape)
+
+    def test_an_end_that_cannot_be_read_is_no_stop(self):
+        good = done_idea(1)
+        self.assertEqual(agent.stop_of(good)["at"], list(WALL_AT))
+        for bad in (dict(good, result="Not better."), dict(good, result="It ended: somewhere, reached [], 3 units left."),
+                    dict(good, result=5), dict(good, end="abandoned"),
+                    dict(done_idea(1, how="ended"), result=done_idea(1, how="ended")["result"].replace("was not left", "was gone"))):
+            self.assertIsNone(agent.stop_of(bad), bad)
+        ended = done_idea(1, how="ended")
+        self.assertIsNotNone(agent.stop_of(ended))
+        for at in (None, [1], ["a", 2], [True, float("nan")]):
+            self.assertIsNone(agent.stop_of(dict(ended, end_at=at)), at)
+        for left in (None, "6024", True):
+            self.assertIsNone(agent.score_of(agent.stop_of(dict(good, left=left))), left)
+        self.assertIsNotNone(agent.spell(Stuck.WALL + [dict(good, number=True), {"number": 12, "end": "done", "result": 5}])[0])
+
+
+STUCK_NODE = r"""
+const vm = require("vm"), fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const code = html.split("<script>").map(b => b.split("</script>")[0]).find(b => b.includes("function startLive()"));
+const make = () => { const e = { textContent: "", hidden: false, style: {}, className: "", children: [], clientWidth: 0,
+  clientHeight: 0, classList: { toggle() {} }, replaceChildren(...c) { e.children = c; }, append(...c) { e.children.push(...c); },
+  getContext: () => new Proxy({}, { get: () => () => {} }) }; return e; };
+const elements = {}, mind = make(); mind.children = [make(), make(), make()]; elements.mind = mind;
+elements.stuck = make(); elements.stuck.hidden = true;
+const context = { document: { getElementById: id => elements[id] ||= make(), createElement: make, documentElement: {},
+    querySelectorAll: () => [], addEventListener() {} }, addEventListener() {}, history: {},
+  getComputedStyle: () => ({ getPropertyValue: () => "" }), requestAnimationFrame: () => 0, setTimeout: () => 0,
+  fetch: () => new Promise(() => {}), devicePixelRatio: 1, location: {} };
+vm.createContext(context);
+vm.runInContext(code + "\nglobalThis.feed = take; globalThis.look = () => ({ text: at('stuck').textContent, hidden: at('stuck').hidden, wall });", context);
+console.log(JSON.stringify(JSON.parse(fs.readFileSync(0, "utf8")).map(e => { context.feed(e); return JSON.parse(JSON.stringify(context.look())); })));
+"""
+
+
+class StuckPage(unittest.TestCase):
+    """The line under the goals and the ring on the map (AP-52). These checks fail when node is missing."""
+
+    PAGE = HERE.parent / "web" / "live" / "index.html"
+
+    def feed(self, events):
+        self.assertIsNotNone(shutil.which("node"), "node is needed for the page's checks")
+        done = subprocess.run(["node", "-e", STUCK_NODE, str(self.PAGE)], input=json.dumps(events), capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        return json.loads(done.stdout)
+
+    def test_the_line_is_under_the_goals_and_hidden_at_first(self):
+        page = self.PAGE.read_text()
+        self.assertRegex(page, r'<ul class="goals" id="goals"></ul>\s*<p class="stuck" id="stuck" role="status" hidden></p>\s*'
+                               r'<canvas id="map">')
+
+    def test_the_line_says_where_it_is_stuck_and_goes_when_it_is_out(self):
+        text = "I am stuck near the red key: 10 of my ideas ended there. Now I go back to an earlier point."
+        seen = self.feed([{"kind": "stuck", "text": text, "place": [654, -2928], "ideas": 10, "mode": "back"},
+                          {"kind": "unstuck", "text": "Out of the wall: I got further."}])
+        self.assertEqual(seen[0], {"text": text, "hidden": False, "wall": [654, -2928]})
+        self.assertEqual(seen[1], {"text": "", "hidden": True, "wall": None})
+
+    def test_a_stuck_event_without_text_or_with_markup_shows_no_markup(self):
+        seen = self.feed([{"kind": "stuck", "place": [1, 2], "mode": "back"}, {"kind": "unstuck"},
+                          {"kind": "stuck", "text": "<b>x</b>", "place": ["a", 2]}])
+        self.assertEqual(seen[0], {"text": "", "hidden": True, "wall": None})
+        self.assertEqual(seen[1], {"text": "", "hidden": True, "wall": None})
+        self.assertEqual(seen[2], {"text": "<b>x</b>", "hidden": False, "wall": None})
+
+
+def load_replay():
+    spec = importlib.util.spec_from_file_location("replay_fixture", HERE / "replay_fixture.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ReplayFixture(unittest.TestCase):
+    """The script that counts the live attempts and makes and seeds the replay's fixture (AP-52 conditions 13 and 15):
+    it reads only regular files, never through a link, never waits, and writes only where it is told."""
+
+    def setUp(self):
+        self.replay = load_replay()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def live(self, path):
+        try:
+            done = subprocess.run([sys.executable, "-B", str(HERE / "replay_fixture.py"), "live", str(path)],
+                                  capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            self.fail(f"{path.name}: the reading waited")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_live_counts_only_attempts_since_the_deploy(self):
+        since = self.replay.SINCE
+        events = [{"kind": "attempt", "at": since - 1, "left": 99999, "reached": [1, 2], "id": 1},
+                  {"kind": "attempt", "at": since, "left": 6024, "reached": [1, 2], "better": True, "id": 2},
+                  {"kind": "attempt", "at": since + 5, "left": 53341, "reached": [1, 2], "id": 3, "route": "go 1 1"},
+                  {"kind": "attempt", "at": since + 6, "left": 99999, "reached": [1], "id": 4, "text": "secret words"},
+                  {"kind": "attempt", "at": since + 7, "left": None, "reached": [], "id": 5, "withdrawn": True},
+                  {"kind": "attempt", "at": since + 8, "left": 0, "time": 54.0, "reached": [1, 2, 3, 4], "id": 6},
+                  {"kind": "idea", "at": since + 9, "text": "secret words"}]
+        path = self.folder / "story.jsonl"
+        path.write_text("".join(json.dumps(event) + "\n" for event in events) + "not json\n[1]\n")
+        said = self.live(path)
+        self.assertEqual(said.splitlines(), [
+            f"attempts since {since} : 4", "unreadable lines (whole file): 2", "keys 1, left 99999: 1",
+            "keys 2, left 50000-99998: 1", "keys 2, left <=49999: 1", "keys finished, left <=49999: 1", "better true: 1",
+            "ids with left 99999: [4]", f"latest at: {since + 8}"])
+        self.assertNotIn("secret", said)
+        self.assertNotIn("go 1 1", said)
+
+    def test_live_counts_a_file_that_cannot_be_read_as_missing(self):
+        for shape in ("folder", "pipe", "link", "link to a file"):
+            path = self.folder / shape.replace(" ", "-")
+            if shape == "folder":
+                path.mkdir()
+            elif shape == "pipe":
+                os.mkfifo(path)
+            elif shape == "link":
+                path.symlink_to(self.folder / "nowhere")
+            else:
+                (self.folder / "real").write_text(json.dumps({"kind": "attempt", "at": 1797936200, "left": 1}) + "\n")
+                path.symlink_to(self.folder / "real")
+            said = self.live(path)
+            self.assertTrue(said.startswith("the file cannot be read: counted as missing\n"), shape)
+            self.assertIn(f"attempts since {self.replay.SINCE} : 0", said)
+        path = self.folder / "bytes"
+        path.write_bytes(b"\xff\xfe\n" + json.dumps({"kind": "attempt", "at": 1797936200, "left": 1, "reached": []}).encode())
+        self.assertIn("keys 0, left <=49999: 1", self.live(path))
+
+    def test_the_fixture_keeps_only_its_fields_and_the_best_before_it(self):
+        ideas = [{"number": n, "end": "done", "result": "r", "route": f"route {n}", "reached": [], "left": 1, "died": True,
+                  "tokens": 9, "idea": "i", "better": n in (2, 5, 9), "reason": "private", "place": [1, 2], "lesson": "l"}
+                 for n in range(1, 10)]
+        source = self.folder / "ideas.jsonl"
+        source.write_text("".join(json.dumps(idea) + "\n" for idea in ideas))
+        with mock.patch.object(self.replay, "FIXTURE", self.folder / "fixture"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.replay.fixture(str(source), 4, 7), 0)
+        kept = [json.loads(line) for line in (self.folder / "fixture" / "ideas.jsonl").read_text().splitlines()]
+        self.assertEqual([idea["number"] for idea in kept], [4, 5, 6, 7])
+        self.assertEqual({key for idea in kept for key in idea}, set(self.replay.FIELDS))
+        self.assertEqual(json.loads((self.folder / "fixture" / "best.json").read_text()), {"route": "route 5"})
+
+    def test_the_fixture_is_not_written_from_a_file_that_cannot_be_read(self):
+        for shape in ("folder", "pipe", "link"):
+            path = self.folder / shape
+            {"folder": path.mkdir, "pipe": lambda: os.mkfifo(path), "link": lambda: path.symlink_to(self.folder / "x")}[shape]()
+            with mock.patch.object(self.replay, "FIXTURE", self.folder / "fixture"), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.replay.fixture(str(path), 1, 9), 1, shape)
+            self.assertFalse((self.folder / "fixture").exists())
+
+    def fixture(self, ideas, best):
+        folder = self.folder / "fixture"
+        folder.mkdir(exist_ok=True)
+        (folder / "ideas.jsonl").write_text(ideas)
+        (folder / "best.json").write_text(best)
+        return folder
+
+    def test_seed_makes_fresh_results_from_the_fixture_only(self):
+        idea = {"number": 4, "end": "done", "route": "r", "result": "x", "reached": [], "left": 1, "better": False}
+        folder = self.fixture(json.dumps(idea) + "\n", json.dumps({"route": "r"}))
+        results = self.folder / "results"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.replay.seed(folder, results), 0)
+            self.assertEqual(json.loads((results / "ideas.jsonl").read_text()), idea)
+            self.assertEqual(json.loads((results / "best.json").read_text()), {"route": "r"})
+            self.assertEqual(self.replay.seed(folder, results), 1)  # never over what an earlier run left
+
+    def test_seed_refuses_a_fixture_of_another_shape(self):
+        idea = {"number": 4, "end": "done", "route": "r", "result": "x", "reached": [], "left": 1, "better": False}
+        for ideas, best in ((json.dumps(dict(idea, route=5)) + "\n", '{"route": "r"}'), (json.dumps(idea) + "\n", "[1]"),
+                            ("\xff\n", '{"route": "r"}'), ("", '{"route": "r"}'), (json.dumps(idea) + "\n", "{")):
+            folder = self.fixture(ideas, best)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.replay.seed(folder, self.folder / "results"), 1, (ideas, best))
+            self.assertFalse((self.folder / "results").exists())
+        for shape in ("folder", "pipe", "link"):
+            folder = self.folder / f"odd-{shape}"
+            folder.mkdir()
+            path = folder / "ideas.jsonl"
+            {"folder": path.mkdir, "pipe": lambda: os.mkfifo(path), "link": lambda: path.symlink_to(folder / "x")}[shape]()
+            (folder / "best.json").write_text('{"route": "r"}')
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.replay.seed(folder, self.folder / "results"), 1, shape)
+
+
+class StandInModelProgram(unittest.TestCase):
+    """The stand-in for the model of the replay answers only the agent's thoughts and counts (AP-52 condition 10)."""
+
+    def call(self, arguments, folder):
+        environment = os.environ | {"STAND_IN_COUNTS": str(folder / "counts.json"), "STAND_IN_ANSWERS": str(folder / "answers.jsonl")}
+        return subprocess.run([str(HERE / "stand_in" / "claude"), *arguments], input="the prompt", capture_output=True,
+                              text=True, timeout=10, env=environment)
+
+    def test_it_answers_thoughts_in_turn_and_refuses_every_other_call(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            answers = [{"idea": "one"}, {"idea": "two"}]
+            (folder / "answers.jsonl").write_text("".join(json.dumps(answer) + "\n" for answer in answers))
+            wonder = self.call(["-p", "--json-schema", json.dumps(agent.WONDER)], folder)
+            self.assertEqual(json.loads(wonder.stdout)["structured_output"]["look"], [])
+            got = [json.loads(self.call(["-p", "--json-schema", json.dumps(agent.IDEA)], folder).stdout) for _ in range(3)]
+            self.assertEqual([answer["structured_output"]["idea"] for answer in got], ["one", "two", "one"])
+            self.assertEqual(got[0]["usage"], {"input_tokens": 0, "output_tokens": 0})
+            for other in (["-p", "--model", "haiku"], [], ["--json-schema"]):
+                refused = self.call(other, folder)
+                self.assertEqual((refused.returncode, refused.stdout), (1, ""), other)
+            self.assertEqual(json.loads((folder / "counts.json").read_text()),
+                             {"ideas": 3, "thoughts": 4, "refused_other": 3})
+
+    def test_the_guards_question_is_counted_apart_from_any_other_refused_call(self):
+        """Condition 24: the guard's own question, imported from the hook, is `refused_guard`; any other is not."""
+        hooks = str(HERE.parents[1] / ".claude" / "hooks")
+        sys.path.insert(0, hooks)
+        try:
+            import usage_guard
+        finally:
+            sys.path.remove(hooks)
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            guard = self.call(usage_guard.PROBE[1:], folder)
+            self.assertEqual((guard.returncode, guard.stdout), (1, ""))
+            self.assertEqual(json.loads((folder / "counts.json").read_text()), {"refused_guard": 1})
+            for other in (usage_guard.PROBE[1:-1], ["-p", "Reply with: ok"], ["--json-schema", "not json", "-p"]):
+                self.assertEqual(self.call(other, folder).returncode, 1, other)
+            self.assertEqual(json.loads((folder / "counts.json").read_text()), {"refused_guard": 1, "refused_other": 3})
+        text = (HERE / "stand_in" / "claude").read_text()
+        for switch in usage_guard.SWITCHES:
+            self.assertNotIn(switch, text)
+
+    def odd(self, path, shape):
+        if shape == "folder":
+            path.mkdir()
+        elif shape == "pipe":
+            os.mkfifo(path)
+        elif shape == "link":
+            path.symlink_to(path.parent / "nowhere")
+        elif shape == "bytes":
+            path.write_bytes(b"\xff\xfe{\n")
+        else:
+            path.write_text(shape)
+
+    def test_answers_and_counts_that_cannot_be_read_count_as_missing_and_never_wait(self):
+        """Condition 23: each file of the stand-in fed the bad shapes; it says so, never crashes, never waits."""
+        idea = ["-p", "--json-schema", json.dumps(agent.IDEA)]
+        good = json.dumps({"idea": "one"}) + "\n"
+        for shape in ("folder", "pipe", "link", "bytes", "[1]\n", "not json\n5\n", ""):
+            with tempfile.TemporaryDirectory() as name:
+                folder = Path(name)
+                self.odd(folder / "answers.jsonl", shape)
+                try:
+                    done = self.call(idea, folder)
+                except subprocess.TimeoutExpired:
+                    self.fail(f"answers {shape!r}: the reading waited")
+                self.assertNotIn("Traceback", done.stderr, shape)
+                self.assertEqual((done.returncode, done.stdout), (1, ""), shape)
+                self.assertIn("stand-in: ", done.stderr, shape)
+                self.assertEqual(json.loads((folder / "counts.json").read_text()), {"unanswered": 1}, shape)
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            (folder / "answers.jsonl").write_bytes(b"\xff\n[1]\n" + good.encode())
+            done = self.call(idea, folder)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertEqual(json.loads(done.stdout)["structured_output"], {"idea": "one"})
+            self.assertIn("2 lines of the answers of another shape skipped", done.stderr)
+        for shape in ("folder", "pipe", "link", "bytes", "[1]", '{"ideas": "3", "thoughts": true, "refused_other": 2}', "{"):
+            with tempfile.TemporaryDirectory() as name:
+                folder = Path(name)
+                (folder / "answers.jsonl").write_text(good)
+                self.odd(folder / "counts.json", shape)
+                try:
+                    done = self.call(idea, folder)
+                except subprocess.TimeoutExpired:
+                    self.fail(f"counts {shape!r}: the reading waited")
+                self.assertNotIn("Traceback", done.stderr, shape)
+                self.assertEqual((done.returncode, json.loads(done.stdout)["structured_output"]), (0, {"idea": "one"}), shape)
+                if shape in ("folder", "pipe", "link"):
+                    self.assertIn("the counts cannot be written", done.stderr, shape)
+                elif shape.startswith('{"ideas"'):
+                    self.assertEqual(json.loads((folder / "counts.json").read_text()),
+                                     {"refused_other": 2, "ideas": 1, "thoughts": 1}, shape)
+                else:
+                    self.assertIn("the counts are of another shape", done.stderr, shape)
+                    self.assertEqual(json.loads((folder / "counts.json").read_text()), {"ideas": 1, "thoughts": 1}, shape)
+
+
+REPLAY_CALL = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import replay_fixture as r; "
+               "r.FIXTURE = Path(sys.argv[2]); r.RESULTS = Path(sys.argv[3]); sys.exit(r.main(sys.argv[4:]))")
+
+
+class ReplayShapes(unittest.TestCase):
+    """Condition 23 of runs/AP-52/10-plan-decision.md: every file each mode of replay_fixture.py reads, fed bytes that do
+    not decode, JSON of another shape, a folder, a pipe and a link to nowhere, and a fixture with no wall: each counts
+    as missing or is skipped, is said so, and nothing crashes or waits (10 s, as StuckFiles)."""
+
+    IDEA = {"number": 4, "end": "done", "route": HEAD, "result": "x", "reached": [], "left": 1, "better": False}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.fixture = self.folder / "fixture"
+        self.fixture.mkdir()
+        self.results = self.folder / "results"
+
+    def mode(self, label, *arguments):
+        try:
+            done = subprocess.run([sys.executable, "-B", "-c", REPLAY_CALL, str(HERE), str(self.fixture), str(self.results),
+                                   *arguments], capture_output=True, text=True, timeout=10,
+                                  env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+        except subprocess.TimeoutExpired:
+            self.fail(f"{label}: the reading waited")
+        self.assertNotIn("Traceback", done.stderr, f"{label}: {done.stderr[-300:]}")
+        return done.returncode, done.stdout
+
+    def put(self, path, shape):
+        """A file of a bad shape: a kind of file, bytes that do not decode, or a text as it is."""
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            path.unlink()
+        if shape == "folder":
+            path.mkdir()
+        elif shape == "pipe":
+            os.mkfifo(path)
+        elif shape == "link":
+            path.symlink_to(path.parent / "nowhere")
+        elif shape == "bytes":
+            path.write_bytes(b"\xff\xfe{\n")
+        else:
+            path.write_text(shape)
+
+    def lines(self, *ideas):
+        return "".join(json.dumps(idea) + "\n" for idea in ideas)
+
+    def bad_ideas(self):
+        idea = self.IDEA
+        return ["folder", "pipe", "link", "bytes", "[1]\n", self.lines({k: v for k, v in idea.items() if k != "number"}),
+                self.lines({k: v for k, v in idea.items() if k != "end"}), self.lines({k: v for k, v in idea.items() if k != "route"}),
+                self.lines(dict(idea, number="4")), self.lines(dict(idea, end=5)), self.lines(dict(idea, route=5))]
+
+    def test_live_skips_lines_and_fields_of_another_shape(self):
+        import replay_fixture
+        since = replay_fixture.SINCE
+        story = self.folder / "story.jsonl"
+        story.write_bytes(b"\xff\xfe{\n[1]\nnot json\n" + self.lines(
+            {"kind": "attempt", "at": "x", "left": 1}, {"kind": "attempt", "at": [since], "left": 1},
+            {"kind": "attempt", "at": since + 1, "reached": "ab", "left": "5", "id": "z", "better": "yes", "time": "1"}).encode())
+        code, said = self.mode("story", "live", str(story))
+        self.assertEqual(code, 0)
+        self.assertIn(f"attempts since {since} : 1", said)
+        self.assertIn("unreadable lines (whole file): 3", said)
+        self.assertIn("keys ?, left no measure: 1", said)
+
+    def test_fixture_skips_ideas_of_another_shape_and_says_so(self):
+        ideas = [dict(self.IDEA, number=n, route=f"route {n}", better=n == 2) for n in (1, 2, 3)]
+        source = self.folder / "source.jsonl"
+        source.write_bytes(b"\xff\xfe{\n[1]\n" + "".join(self.bad_ideas()[5:]).encode() + self.lines(*ideas).encode()
+                           + self.lines(dict(self.IDEA, number=7, route=5, better=True)).encode())
+        code, said = self.mode("source", "fixture", str(source), "1", "9")
+        self.assertEqual(code, 0, said)
+        self.assertIn("7 ideas of another shape skipped", said)
+        self.assertIn("2 unreadable lines skipped", said)
+        kept = [json.loads(line) for line in (self.fixture / "ideas.jsonl").read_text().splitlines()]
+        self.assertEqual([idea["number"] for idea in kept], [1, 2, 3])
+        self.assertEqual(json.loads((self.fixture / "best.json").read_text()), {"route": "route 2"})
+
+    def test_seed_answers_and_report_count_a_fixture_of_another_shape_as_missing(self):
+        (self.folder / "done").mkdir()
+        for mode in (["seed"], ["answers"], ["report", str(self.folder / "done")]):
+            for ideas in self.bad_ideas():
+                self.put(self.fixture / "ideas.jsonl", ideas)
+                self.put(self.fixture / "best.json", '{"route": "r"}')
+                code, said = self.mode(f"{mode[0]} ideas {ideas!r}", *mode)
+                self.assertEqual(code, 1, (mode, ideas, said))
+                self.assertIn("not of its shape", said, (mode, ideas))
+            for best in ("folder", "pipe", "link", "bytes", "[1]", "{", '{"route": 5}'):
+                self.put(self.fixture / "ideas.jsonl", self.lines(self.IDEA))
+                self.put(self.fixture / "best.json", best)
+                code, said = self.mode(f"{mode[0]} best {best!r}", *mode)
+                self.assertEqual(code, 1, (mode, best, said))
+                self.assertIn("best.json has no route", said, (mode, best))
+            self.assertFalse(self.results.exists())
+            self.assertFalse((self.fixture / "answers.jsonl").exists())
+
+    def wall_fixture(self, best=f"{HEAD}go 600 -300\n"):
+        ideas = [done_idea(n) for n in range(1, 11)]
+        self.put(self.fixture / "ideas.jsonl", self.lines(*ideas))
+        self.put(self.fixture / "best.json", json.dumps({"route": best}))
+
+    def test_answers_and_report_on_a_fixture_with_no_wall_or_a_route_that_cannot_be_read(self):
+        self.put(self.fixture / "ideas.jsonl", self.lines(done_idea(4)))
+        self.put(self.fixture / "best.json", json.dumps({"route": f"{HEAD}go 600 -300\n"}))
+        code, said = self.mode("no wall", "answers")
+        self.assertEqual((code, said.strip()), (1, "the fixture has no wall; no answers are written"))
+        self.results.mkdir()
+        self.put(self.results / "ideas.jsonl", self.lines(dict(done_idea(61), run=1)))
+        code, said = self.mode("no wall", "report", str(self.results))
+        self.assertEqual(code, 0)
+        self.assertIn("the fixture has no wall", said)
+        self.assertIn("idea 61: done", said)
+        self.assertIn("None units from the wall", said)
+        self.wall_fixture(best="not a route")
+        code, said = self.mode("best route", "answers")
+        self.assertEqual((code, said.strip()), (1, "the best route cannot be read; no answers are written"))
+        self.wall_fixture()
+        lines = (self.fixture / "ideas.jsonl").read_text().splitlines()
+        lines[0] = json.dumps(dict(json.loads(lines[0]), route="not a route"))
+        self.put(self.fixture / "ideas.jsonl", "\n".join(lines) + "\n")
+        code, said = self.mode("idea route", "answers")
+        self.assertEqual(code, 0, said)
+        self.assertIn("left out [1", said)
+
+    def test_report_skips_results_of_another_shape_and_says_so(self):
+        self.wall_fixture()
+        self.results.mkdir()
+        odd = [{"run": 1, "left": 5}, {"run": 1, "end": "done"}, {"run": 1, "number": "5", "end": "done"},
+               {"run": 1, "number": 6}, {"run": 1, "number": 7, "end": 5}]
+        self.put(self.results / "ideas.jsonl", "\ufffd{\n[1]\n" + self.lines(*odd, dict(done_idea(8), run=1)))
+        self.put(self.results / "story.jsonl", "[1]\nnot json\n" + self.lines({"kind": "rest", "why": 5, "ideas": "x"}))
+        self.put(self.results / "stand-in-counts.json", "[1]")
+        code, said = self.mode("results", "report", str(self.results))
+        self.assertEqual(code, 0, said)
+        self.assertIn("ideas.jsonl: 2 unreadable lines and 5 ideas of another shape (number or end) skipped", said)
+        self.assertIn("idea 8: done", said)
+        self.assertIn("story.jsonl: 2 unreadable lines skipped", said)
+        self.assertIn("stand-in-counts.json is of another shape: counted as missing", said)
+        for name in ("ideas.jsonl", "story.jsonl", "stand-in-counts.json"):
+            for shape in ("folder", "pipe", "link", "bytes"):
+                self.put(self.results / name, shape)
+                code, said = self.mode(f"{name} {shape}", "report", str(self.results))
+                self.assertEqual(code, 0, said)
+                if shape != "bytes":
+                    self.assertIn(f"{name} cannot be read: counted as missing", said, shape)
+                self.put(self.results / name, "")
 
 
 if __name__ == "__main__":
