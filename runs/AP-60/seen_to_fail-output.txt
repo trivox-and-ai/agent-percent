@@ -1,0 +1,42 @@
+# python3 -B runs/AP-60/seen_to_fail.py 1/2
+unchanged copy: 15 tests, OK
+caught | A / c2 | the bar removed | test_a_the_view_bar_names_the_backlog_and_comes_right_before_the_board | AssertionError: Regex didn't match: '<div id="lab-views">\\s*<h3 id="lab-view">Backlog</h3>\\s*</div>\\s*<div id="board">' not found in '<section data-screen="lab">\n  <h2>Agentic Lab</h2>\n  <div id=
+caught | A / c2 | the bar put back inside #board | test_a_the_view_bar_names_the_backlog_and_comes_right_before_the_board | AssertionError: Regex didn't match: '<div id="lab-views">\\s*<h3 id="lab-view">Backlog</h3>\\s*</div>\\s*<div id="board">' not found in '<section data-screen="lab">\n  <h2>Agentic Lab</h2>\n  <div id=
+caught | B | the table laid out by its content | test_b_the_board_is_two_tables_with_the_seven_columns_in_order | AssertionError: Tuples differ: ('auto', '100%') != ('fixed', '100%')
+caught | B | a cell omitted for blocked tickets | test_b_a_ticket_is_one_row_of_seven_cells_and_a_hidden_detail_row | AssertionError: Lists differ: ['td', 'td', 'td', 'td', 'td', 'td'] != ['td', 'td', 'td', 'td', 'td', 'td', 'td']
+caught | C / c17 | at_work ignored | test_the_speedrun_agent_and_odd_entries_mark_nothing_and_throw_nothing | (case='not at work') AssertionError: Tuples differ: ('b-row b-work', ['in progress', 'stage: build', 'agent: developer']) != ('b-row', [''])
+caught | E / c9 | Story and Task swapped | test_e_the_type_colours_are_the_named_ones_and_meet_the_contrast | (type='story') AssertionError: '#5aa9ff' != '#5fcf6f'
+caught | E | the Story word set to --line | test_e_the_type_colours_are_the_named_ones_and_meet_the_contrast | (type='story', background='ordinary row') AssertionError: 1.4962390657720575 not greater than or equal to 4.5
+caught | G | in work by the board's column only | test_g_h1_a_row_in_work_by_the_board_or_by_the_file_and_an_ordinary_row | AssertionError: Lists differ: [True, False, False] != [True, True, False]
+caught | H / c18 | an invented agent when none is named | test_h2_h3_without_a_fresh_file_the_status_is_shown_and_no_agent_invented | (file='no file') AssertionError: Lists differ: ['in progress', 'agent: developer'] != ['in progress']
+caught | H | the name rule replaced by any string | test_h6_a_name_not_shaped_like_a_role_is_dropped_and_makes_no_element | (kind='markup') AssertionError: False is not true : markup: the row's lines differ
+caught | H(8) | the hook called before the updating return | test_h8_an_updating_answer_leaves_the_last_state_shown | AssertionError: Lists differ: [] != ['stage: build', 'agent: developer']
+caught | c18 | the cap removed | test_seven_agents_on_one_ticket_show_five_names_and_and_2_more | AssertionError: 'agen[14 chars]r, decider, developer, compliance, reviewer, tester and 2 more' != 'agen[14 chars]r, decider, developer, compliance and 2 more'
+caught | c5 | no expiry | test_c5_a_fresh_answer_then_90_s_without_another_marks_nothing_at_the_next_poll | AssertionError: Lists differ: [False, True, True, True] != [False, True, True, False]
+caught | c5 | no expiry | test_c5_updating_answers_past_90_s_mark_nothing | AssertionError: Lists differ: [False, True, True, True, True] != [False, True, True, True, False]
+caught | c6 / c16 | close removed from the stages | test_c16_the_pages_stages_are_the_writers_and_each_has_one_of_the_two_words | AssertionError: Items in the second set but not the first:
+caught | c6 | the file applied to the closed table | test_the_closed_table_is_never_marked_from_the_file | AssertionError: Tuples differ: ('AP-4', 'b-row b-work', ['done', 'stage: build', 'agent: developer']) != ('AP-4', 'b-row', ['done'])
+caught | I | innerHTML for the Work cell | test_no_html_sink_anywhere_in_the_page | AssertionError: 'innerHTML' unexpectedly found in '<!DOCTYPE html>\n<html lang="en">\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Agent% live</
+16 broken versions, 0 not caught
+
+# python3 -B runs/AP-60/seen_to_fail.py 2/2
+unchanged copy: 18 tests, OK
+caught | A / c2 | the bar made a nav | test_a_the_view_bar_names_the_backlog_and_comes_right_before_the_board | AssertionError: Regex didn't match: '<div id="lab-views">\\s*<h3 id="lab-view">Backlog</h3>\\s*</div>\\s*<div id="board">' not found in '<section data-screen="lab">\n  <h2>Agentic Lab</h2>\n  <div id=
+caught | A / c2 | the bar made a nav | test_every_screen_has_a_link_to_all_three | AssertionError: 2 != 1
+caught | c3 | the shared selector widened for both | test_c3_the_lab_is_64rem_wide_and_the_cv_keeps_46rem | AssertionError: '64rem' != '46rem'
+caught | B | the header names Title before Type | test_b_the_board_is_two_tables_with_the_seven_columns_in_order | AssertionError: Lists differ: ['#', 'Key', 'Title', 'Type', 'Priority', 'Side', 'Work'] != ['#', 'Key', 'Type', 'Title', 'Priority', 'Side', 'Work']
+caught | C / c17 | the ticket read from the agent entry, not from its work items | test_c17a_a_build_by_the_developer | AssertionError: 'b-work' not found in 'b-row'
+caught | C / c17 | the ticket read from the agent entry, not from its work items | test_c17b_compliance_review_and_test_at_once | AssertionError: Lists differ: [''] != ['in review', 'stages: review, test, compli[41 chars]nce']
+caught | C / c17, H(9) / c18 | tokens treated like working | test_c17d_waiting_for_tokens_with_a_marker_open_marks_nothing_from_the_file | AssertionError: Tuples differ: ('b-row b-work', ['in progress', 'stage: build', 'agent: developer']) != ('b-row', [''])
+caught | C / c17, H(9) / c18 | tokens treated like working | test_h9_waiting_for_tokens_names_no_stage_and_no_agent | AssertionError: Lists differ: ['in progress', 'stage: build', 'agent: developer'] != ['in progress']
+caught | E | Story set to #2e6b36 (2.93:1) | test_e_the_type_colours_are_the_named_ones_and_meet_the_contrast | (type='story') AssertionError: '#2e6b36' != '#5fcf6f'
+caught | F | the type word dropped (mark only) | test_f_each_type_has_its_word_and_a_hidden_mark_of_its_own | (type='Story') AssertionError: '' != 'Story'
+caught | G | the edge removed | test_g_a_row_in_work_has_its_own_background_and_an_edge_mark | AssertionError: unexpectedly None : 
+caught | H | the freshness test removed | test_h2_h3_without_a_fresh_file_the_status_is_shown_and_no_agent_invented | (file='a file 120 s old') AssertionError: Lists differ: ['in progress', 'stage: build', 'agent: developer'] != ['in progress']
+caught | H(7) | any stage shown | test_h7_a_stage_outside_the_list_is_not_known | (stage='deploying') AssertionError: Lists differ: ['in progress', 'stage: deploying', 'agent: developer'] != ['in progress', 'stage: stage not known', 'agent: developer']
+caught | H(8) | the hook removed | test_h8_an_updating_answer_leaves_the_last_state_shown | AssertionError: Lists differ: [] != ['stage: build', 'agent: developer']
+caught | c18 | the Array.isArray guard removed | test_the_speedrun_agent_and_odd_entries_mark_nothing_and_throw_nothing | (case='work not a list') AssertionError: 1 != 0 : ypeError: agent[LAB_DEV.work] is not iterable
+caught | c5 | an unconditional re-render | test_c5_the_same_answer_twice_makes_no_element_the_second_time | AssertionError: 61 != 40
+caught | c16 | decision mapped to a third word | test_c16_the_pages_stages_are_the_writers_and_each_has_one_of_the_two_words | AssertionError: False is not true : ['in decision', 'in progress', 'in review']
+caught | I | the file's re-render forgets the open tickets | test_i_an_open_ticket_stays_open_when_the_file_rebuilds_the_rows | AssertionError: Tuples differ: (False, 'false', True) != (True, 'true', True)
+15 broken versions, 0 not caught

@@ -3300,13 +3300,16 @@ class BoardStatusPath(BoardStatusFixture):
 LAB_NODE = r"""
 const vm = require("vm"), fs = require("fs");
 const html = fs.readFileSync(process.argv[1], "utf8");
-const code = html.split("<script>").map(b => b.split("</script>")[0]).find(b => b.includes("function startLab()"));
+const blocks = html.split("<script>").map(b => b.split("</script>")[0]);
+// The Lab's list and AP-25's development block, which hands the list its /dev-state answers (AP-60); neither is started
+// unless a step says so.
+const code = blocks.find(b => b.includes("function startLab()")) + "\n" + blocks.find(b => b.includes("function startDev()"));
 const created = [], requests = [], timers = [], ids = {}, pending = [];
 let clock = 0, hidden = false;
 class Part {
   constructor(tag, track = true) {
     if (track) created.push(tag);
-    Object.assign(this, { tag, children: [], dataset: {}, className: "", hidden: false, listeners: {}, open: false, checked: false });
+    Object.assign(this, { tag, children: [], dataset: {}, className: "", hidden: false, listeners: {}, open: false, checked: false, attrs: {} });
     this.text = "";
   }
   set textContent(value) { this.text = String(value); this.children = []; }
@@ -3316,6 +3319,8 @@ class Part {
   replaceChildren(...c) { this.children = c; this.text = ""; }
   addEventListener(name, f) { (this.listeners[name] ||= []).push(f); }
   fire(name) { (this.listeners[name] || []).forEach(f => f()); }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null; }
 }
 const flat = n => typeof n === "string" ? n : n.text + n.children.map(flat).join(" ");
 const context = { document: { getElementById: id => ids[id] ||= new Part(id, false), createElement: t => new Part(t),
@@ -3328,27 +3333,43 @@ const context = { document: { getElementById: id => ids[id] ||= new Part(id, fal
     return { ok: r.status === 200, status: r.status, json: async () => { if (r.text !== undefined) throw new SyntaxError("not json"); return r.body; } };
   } };
 vm.createContext(context);
-vm.runInContext(code + "\nglobalThis.labNow = () => globalThis.__clock; globalThis.__clock = 0;", context);
+vm.runInContext(code + "\nglobalThis.labNow = () => globalThis.__clock; globalThis.__clock = 0;" +
+                 "\nglobalThis.labClock = () => globalThis.__mono; globalThis.__mono = 0;", context);
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
-const rows = list => (ids[list] ? ids[list].children : []).map(li => {
-  const [details] = li.children, [head, body] = details.children, [links, more] = body.children;
-  return { cls: li.className, open: details.open, cells: head.children.map(c => c.text),
-           links: links.children.filter(c => typeof c !== "string").map(c => ({ text: c.text, href: c.href, rel: c.rel })), more: flat(more) };
-});
+// AP-60: a ticket is a tr.b-row of seven cells followed by its tr.b-more, the detail row (meta line, links, texts).
+const part = c => typeof c === "string" ? c : { tag: c.tag, cls: c.className, text: c.text, attrs: c.attrs, parts: c.children.map(part) };
+const rows = list => {
+  const all = ids[list] ? ids[list].children : [], out = [];
+  all.forEach((tr, i) => {
+    if (!/\bb-row\b/.test(tr.className)) return;
+    const more = all[i + 1], [cell] = more.children, [meta, links, text] = cell.children, button = tr.children[3].children[0];
+    out.push({ cls: tr.className, tag: tr.tag, moreTag: more.tag, moreCls: more.className, moreId: more.id || "",
+               open: !more.hidden, colspan: cell.getAttribute("colspan"),
+               expanded: button.getAttribute("aria-expanded"), controls: button.getAttribute("aria-controls"),
+               cells: tr.children.map(c => flat(c).trim()), parts: tr.children.map(part), meta: flat(meta),
+               links: links.children.filter(c => typeof c !== "string").map(c => ({ text: c.text, href: c.href, rel: c.rel })), more: flat(text) });
+  });
+  return out;
+};
 const id = name => ids[name] ||= new Part(name, false);
 const look = () => ({ state: id("board-state").text, list: rows("board-list"), closed: rows("board-closed"),
-  closedTitleHidden: id("board-closed-title").hidden, count: id("board-count").text, requests: requests.slice(), created: created.slice(),
+  closedTitleHidden: id("board-closed-title").hidden, closedFrameHidden: id("board-closed-frame").hidden,
+  count: id("board-count").text, requests: requests.slice(), created: created.slice(),
   timers: timers.map(t => t.ms) });
 (async () => {
   const out = [];
   for (const step of JSON.parse(fs.readFileSync(0, "utf8"))) {
     pending.push(...(step.respond || []));
     if (step.clock !== undefined) context.__clock = step.clock;
+    if (step.mono !== undefined) context.__mono = step.mono;
+    if (step.do === "value") { out.push(JSON.parse(JSON.stringify(vm.runInContext(step.expr, context)))); continue; }
     if (step.hidden !== undefined) hidden = step.hidden;
     if (step.do === "start") vm.runInContext("startLab()", context);
     if (step.do === "tick") { const t = timers.shift(); if (t) t.f(); }
-    if (step.do === "open") { const li = ids["board-list"].children.concat(ids["board-closed"].children)
-      .find(li => li.children[0].children[0].children[1].text === step.key); const d = li.children[0]; d.open = true; d.fire("toggle"); }
+    if (step.do === "open") { const tr = ids["board-list"].children.concat(ids["board-closed"].children)
+      .find(tr => /\bb-row\b/.test(tr.className) && tr.children[1].text === step.key); tr.children[3].children[0].fire("click"); }
+    if (step.do === "dev") { context.__answer = step.answer; vm.runInContext("labDev(globalThis.__answer)", context); }
+    if (step.do === "devread") vm.runInContext("devRead()", context);
     if (step.do === "check") { ids["board-done"].checked = step.on; ids["board-done"].fire("change"); }
     await settle();
     out.push(JSON.parse(JSON.stringify(look())));
@@ -3388,9 +3409,9 @@ class LabPage(unittest.TestCase):
             {"done": True, "text": "</script>"}], "comments": "[x](javascript:alert(1))"}}
         seen = self.play([{"do": "start", "respond": [self.listing(self.item(title=titles[0]), self.item(key="AP-2", title=titles[1]))]},
                           {"do": "open", "key": "AP-1", "respond": [text]}])[-1]
-        self.assertEqual([row["cells"][2] for row in seen["list"]], titles)
+        self.assertEqual([row["cells"][3] for row in seen["list"]], titles)  # AP-60: the title is the fourth cell
         self.assertEqual(seen["requests"], ["/board", "/board?key=AP-1"])
-        self.assertTrue(set(seen["created"]) <= {"li", "details", "summary", "span", "b", "div", "p", "a", "h3", "ul"}, seen["created"])
+        self.assertTrue(set(seen["created"]) <= {"tr", "td", "button", "li", "span", "div", "p", "a", "h3", "ul"}, seen["created"])
         self.assertIn("javascript:alert(1)", seen["list"][0]["more"])  # as written, as text
         self.assertIn("[x] </script>", seen["list"][0]["more"])
         self.assertEqual([link["href"] for row in seen["list"] for link in row["links"]],
@@ -3414,9 +3435,10 @@ class LabPage(unittest.TestCase):
         self.assertEqual([row["cells"][6] for row in seen["list"]],
                          ["in review", "in progress", "blocked by AP-30, a request", "", ""])
         self.assertEqual([("b-work" in row["cls"]) for row in seen["list"]], [True, True, False, False, False])
-        for row in seen["list"]:  # a line: rank, key, title, type, side, priority, state
+        for row in seen["list"]:  # a line (AP-60): rank, key, type, title, priority, side, work
             self.assertEqual(len(row["cells"]), 7)
-        self.assertEqual(seen["list"][2]["cells"][3:6], ["Task", "no epic", "P1"])
+        cells = seen["list"][2]["cells"]
+        self.assertEqual([cells[2], cells[5], cells[4]], ["Task", "no epic", "P1"])
         self.assertEqual(seen["state"], "")
         self.assertNotIn("nothing", seen["state"].lower())
 
@@ -3513,6 +3535,429 @@ class LabPage(unittest.TestCase):
         self.assertEqual(len(seen[3]["requests"]), len(seen[2]["requests"]))  # hidden tab: no read
         self.assertEqual(len(seen[4]["requests"]), len(seen[2]["requests"]) + 1)
         self.assertEqual(len(seen[4]["timers"]), 1)
+
+
+# AP-60: the Lab's backlog as a table (runs/AP-60/04-plan.md with 06- and 09-plan-decision.md). Static checks of the
+# page's markup and styles, then the renderer run by node with the hand-made DOM above, then the contract with AP-25's
+# real writer. Every check here was seen to fail: runs/AP-60/seen_to_fail.py.
+TYPE_COLOURS = {"story": "#5fcf6f", "task": "#5aa9ff", "bug": "#ff5f56", "epic": "#b98cff"}  # condition 9
+
+
+def css_rules(page):
+    """[(selector, {property: value}, inside a media rule)] of the page's one <style>, in order."""
+    style = page.split("<style>")[1].split("</style>")[0]
+    found, depth, start, media = [], 0, 0, False
+    for at, char in enumerate(style):
+        if char == "{":
+            head = style[start:at].strip()
+            if head.startswith("@media"):
+                media = True
+            else:
+                selector = head
+            depth += 1
+            start = at + 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0 and media and not style[start:at].strip():
+                media = False
+            elif style[start:at].strip() or depth >= 0:
+                body = style[start:at]
+                if not body.strip().startswith("@") and "{" not in body:
+                    declarations = dict((name.strip(), value.strip()) for name, _, value in
+                                        (part.partition(":") for part in body.split(";") if ":" in part))
+                    found.append((selector, declarations, depth > 0))
+                if depth == 0:
+                    media = False
+            start = at + 1
+    return found
+
+
+def css_top(page, selector):
+    """The declarations of the top-level rules whose selector list holds `selector` exactly, merged in order."""
+    merged = {}
+    for selectors, declarations, media in css_rules(page):
+        if not media and selector in [part.strip() for part in selectors.split(",")]:
+            merged.update(declarations)
+    return merged
+
+
+def luminance(colour):
+    value = colour.lstrip("#")
+    channels = [int(value[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(one, two):
+    high, low = sorted((luminance(one), luminance(two)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+class LabTable(unittest.TestCase):
+    """The view bar, the table, the widths and the colours, read from the page as it is served (checks A, B, E, G and
+    conditions 2, 3 and 9, static part)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.page = (HERE.parent / "web" / "live" / "index.html").read_text()
+        start = cls.page.index('<section data-screen="lab">')
+        cls.lab = cls.page[start:cls.page.index("</section>", start)]
+
+    def variables(self):
+        found = {}
+        for selector in (":root", "#board"):
+            found.update({name: value for name, value in css_top(self.page, selector).items() if name.startswith("--")})
+        return found
+
+    def resolve(self, value):
+        variables = self.variables()
+        while value.startswith("var("):
+            value = variables[value[4:-1].strip()]
+        return value.lower()
+
+    def test_a_the_view_bar_names_the_backlog_and_comes_right_before_the_board(self):
+        self.assertRegex(self.lab, r'<div id="lab-views">\s*<h3 id="lab-view">Backlog</h3>\s*</div>\s*<div id="board">')
+        self.assertEqual(self.page.count('id="lab-views"'), 1)
+        self.assertLess(self.lab.index('id="dev"'), self.lab.index('id="lab-views"'))
+        self.assertLess(self.lab.index('id="lab-agents"'), self.lab.index('id="lab-views"'))
+        self.assertEqual(len(re.findall(r"<nav\b", self.page)), 1)
+        rules = [selectors for selectors, _, _ in css_rules(self.page) if "lab-views" in selectors]
+        self.assertTrue(rules)
+        for selectors in rules:
+            for selector in selectors.split(","):
+                self.assertTrue(selector.strip().startswith("#lab-views"), selector)
+
+    def test_b_the_board_is_two_tables_with_the_seven_columns_in_order(self):
+        heads = re.findall(r"<thead><tr>(.*?)</tr></thead>", self.lab)
+        self.assertEqual(len(heads), 2)  # the open tickets, and the done and cancelled ones
+        for head in heads:
+            self.assertEqual(re.findall(r"<th[^>]*>([^<]*)</th>", head), ["#", "Key", "Type", "Title", "Priority", "Side", "Work"])
+            self.assertEqual(re.findall(r'<th scope="col" class="b-wide">(\w+)</th>', head), ["Priority", "Side"])
+        self.assertEqual(len(re.findall(r'<tbody id="board-list"></tbody>', self.lab)), 1)
+        self.assertEqual(len(re.findall(r'<tbody id="board-closed"></tbody>', self.lab)), 1)
+        for colgroup in re.findall(r"<colgroup>(.*?)</colgroup>", self.lab):
+            self.assertEqual(len(re.findall(r"<col\b", colgroup)), 7)
+        table = css_top(self.page, "#board .b-table")
+        self.assertEqual((table.get("table-layout"), table.get("width")), ("fixed", "100%"))
+        self.assertEqual(css_top(self.page, "#board .b-frame").get("overflow-x"), "auto")
+
+    def test_c3_the_lab_is_64rem_wide_and_the_cv_keeps_46rem(self):
+        self.assertEqual(css_top(self.page, 'section[data-screen="lab"]').get("max-width"), "64rem")
+        self.assertEqual(css_top(self.page, 'section[data-screen="cv"]').get("max-width"), "46rem")
+
+    def test_e_the_type_colours_are_the_named_ones_and_meet_the_contrast(self):
+        variables = self.variables()
+        for kind, colour in TYPE_COLOURS.items():
+            with self.subTest(type=kind):
+                self.assertEqual(variables.get(f"--t-{kind}", "").lower(), colour)
+        rows = {"ordinary row": self.resolve("var(--ground)"), "panel": self.resolve("var(--panel)"),
+                "row in work": self.resolve(css_top(self.page, "#board .b-row.b-work")["background"])}
+        for kind in TYPE_COLOURS:
+            word = self.resolve(css_top(self.page, f"#board .b-{kind}")["color"])
+            mark = css_top(self.page, f"#board .b-mark.b-{kind}")
+            self.assertEqual(mark.get("background"), "currentColor")  # the mark is the word's colour
+            for name, background in rows.items():
+                with self.subTest(type=kind, background=name):
+                    self.assertGreaterEqual(contrast(word, background), 4.5)  # the type word, and the mark (3:1) with it
+        self.assertEqual(css_top(self.page, "#board .b-mark").get("border"), "1px solid currentColor")
+
+    def test_g_a_row_in_work_has_its_own_background_and_an_edge_mark(self):
+        edge = css_top(self.page, "#board .b-row.b-work > td:first-child").get("box-shadow", "")
+        found = re.fullmatch(r"inset (\d+)px 0 0 (var\(--[a-z-]+\))", edge)
+        self.assertIsNotNone(found, edge)
+        self.assertGreaterEqual(int(found[1]), 3)
+        ground = self.resolve("var(--ground)")
+        self.assertGreaterEqual(contrast(self.resolve(found[2]), ground), 3)
+        self.assertNotEqual(self.resolve(css_top(self.page, "#board .b-row.b-work")["background"]), ground)
+
+
+def devstate_tests():
+    """AP-25's own tests as a module, for its fixture `World` (condition 17); loaded under a name of its own."""
+    path = HERE.parents[1] / "tools" / "tests" / "test_devstate.py"
+    spec = importlib.util.spec_from_file_location("ap60_test_devstate", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class LabWork(unittest.TestCase):
+    """The ticket in work, its type and its row (checks C, F, G, H and I; conditions 5, 14 to 18), run by node."""
+
+    PAGE, ITEM = LabPage.PAGE, LabPage.ITEM
+    item, play, listing = LabPage.item, LabPage.play, LabPage.listing
+
+    @staticmethod
+    def agent(name, *jobs, at_work=True):
+        return {"name": name, "at_work": at_work, "work": [{"ticket": key, "stage": stage} for key, stage in jobs]}
+
+    @staticmethod
+    def dev(*agents, state="working", age=0):
+        return {"age": age, "state": {"state": state, "agents": list(agents)}}
+
+    @staticmethod
+    def work(row):
+        """The Work cell's lines, as shown."""
+        return [part["text"] for part in row["parts"][6]["parts"]]
+
+    def board(self, *items):
+        return self.listing(*(items or (self.item(key="AP-5", status="backlog"),)))
+
+    def shown(self, answer, *items, before=()):
+        seen = self.play([*before, {"do": "start", "respond": [self.board(*items)]}, {"do": "dev", "answer": answer}])
+        return {row["cells"][1]: row for row in seen[-1]["list"]}, seen
+
+    # F: the type in colour and shape, never by colour alone
+    def test_f_each_type_has_its_word_and_a_hidden_mark_of_its_own(self):
+        items = [self.item(key=f"AP-{n}", type=kind) for n, kind in enumerate(("Story", "Task", "Bug", "Epic", "Odd"), 1)]
+        seen = self.play([{"do": "start", "respond": [self.listing(*items)]}])[-1]
+        for row, kind in zip(seen["list"], ("Story", "Task", "Bug", "Epic", "Odd")):
+            with self.subTest(type=kind):
+                self.assertEqual(row["cells"][2], kind)  # the type in words, whatever its colour
+                self.assertEqual(len(row["parts"][2]["parts"]), 2, "a mark and a word")
+                mark, word = row["parts"][2]["parts"]
+                self.assertEqual((mark["tag"], mark["text"], mark["attrs"].get("aria-hidden")), ("span", "", "true"))
+                self.assertEqual((word["tag"], word["text"]), ("span", kind))
+                shape = {"Story": "b-story", "Task": "b-task", "Bug": "b-bug", "Epic": "b-epic"}.get(kind)
+                self.assertEqual(mark["cls"], "b-mark" + (" " + shape if shape else ""))
+                self.assertEqual(word["cls"], "b-word" + (" " + shape if shape else ""))
+
+    # B, renderer: one row of seven cells and its detail row
+    def test_b_a_ticket_is_one_row_of_seven_cells_and_a_hidden_detail_row(self):
+        blocked = self.item(key="AP-3", blocked_by=["AP-1"], blocked_by_request=True, side="")
+        seen = self.play([{"do": "start", "respond": [self.listing(self.item(), self.item(key="javascript:1"), blocked)]},
+                          {"do": "open", "key": "AP-1", "respond": [{"status": 404, "text": "x"}]}])
+        first, second, third = seen[0]["list"]
+        for row in seen[0]["list"]:  # every row, a blocked one too, has the seven cells of the header
+            self.assertEqual([part["tag"] for part in row["parts"]], ["td"] * 7, row["cells"][1])
+        self.assertEqual(third["cells"][5:], ["no epic", "blocked by AP-1, a request"])
+        self.assertEqual((first["tag"], first["moreTag"], first["moreCls"], first["colspan"]), ("tr", "tr", "b-more", "7"))
+        self.assertEqual([part["tag"] for part in first["parts"]], ["td"] * 7)
+        self.assertEqual((first["open"], first["expanded"], first["controls"], first["moreId"]),
+                         (False, "false", "board-more-AP-1", "board-more-AP-1"))
+        self.assertEqual((second["controls"], second["moreId"]), (None, ""))  # an id only from a key of the right shape
+        self.assertEqual(first["meta"], "Priority P2 · product")  # the cells dropped on a phone, in the detail row
+        self.assertEqual((seen[1]["list"][0]["open"], seen[1]["list"][0]["expanded"]), (True, "true"))
+
+    # G and H(1): the board and the file each mark a row in work
+    def test_g_h1_a_row_in_work_by_the_board_or_by_the_file_and_an_ordinary_row(self):
+        rows, _ = self.shown(self.dev(self.agent("developer", ("AP-5", "build"))),
+                             self.item(key="AP-3", status="in-progress"), self.item(key="AP-5", status="backlog"),
+                             self.item(key="AP-7", status="todo"))
+        self.assertEqual(self.work(rows["AP-3"]), ["in progress"])
+        self.assertEqual(self.work(rows["AP-5"]), ["in progress", "stage: build", "agent: developer"])
+        self.assertEqual(self.work(rows["AP-7"]), [""])
+        self.assertEqual([("b-work" in rows[key]["cls"]) for key in ("AP-3", "AP-5", "AP-7")], [True, True, False])
+
+    def test_h1_the_board_word_wins_and_the_file_adds_stage_and_agent(self):
+        rows, _ = self.shown(self.dev(self.agent("tester", ("AP-5", "test"))), self.item(key="AP-5", status="in-progress"))
+        self.assertEqual(self.work(rows["AP-5"]), ["in progress", "stage: test", "agent: tester"])
+
+    def test_h2_h3_without_a_fresh_file_the_status_is_shown_and_no_agent_invented(self):
+        for name, answer in (("no file", {"age": None, "state": None}), ("no answer", None),
+                             ("a file 120 s old", self.dev(self.agent("developer", ("AP-5", "build")), age=120)),
+                             ("a file from the future", self.dev(self.agent("developer", ("AP-5", "build")), age=-30))):
+            with self.subTest(file=name):
+                rows, _ = self.shown(answer, self.item(key="AP-5", status="in-progress"), self.item(key="AP-6", status="todo"))
+                self.assertEqual(self.work(rows["AP-5"]), ["in progress"])
+                self.assertNotIn("developer", json.dumps(rows))
+                self.assertNotIn("agent", " ".join(self.work(rows["AP-5"])))
+                self.assertNotIn("b-work", rows["AP-6"]["cls"])
+
+    def test_h4_a_resting_file_marks_nothing(self):
+        rows, _ = self.shown(self.dev(self.agent("developer", ("AP-5", "build")), state="resting"))
+        self.assertEqual((rows["AP-5"]["cls"], self.work(rows["AP-5"])), ("b-row", [""]))
+
+    def test_h5_several_agents_on_one_ticket_show_all_stages_and_agents_in_the_files_order(self):
+        answer = self.dev(self.agent("compliance", ("AP-5", "compliance")), self.agent("reviewer", ("AP-5", "review")),
+                          self.agent("developer", ("AP-9", "build")), self.agent("tester", ("AP-5", "test")))
+        rows, _ = self.shown(answer)
+        self.assertEqual(self.work(rows["AP-5"]),
+                         ["in review", "stages: compliance, review, test", "agents: compliance, reviewer, tester"])
+
+    def test_h5_one_agent_at_two_stages_of_one_ticket_shows_both_stages_and_one_name(self):
+        rows, _ = self.shown(self.dev(self.agent("developer", ("AP-5", "plan"), ("AP-5", "build"))))
+        self.assertEqual(self.work(rows["AP-5"]), ["in progress", "stages: plan, build", "agent: developer"])
+
+    def test_h6_a_name_not_shaped_like_a_role_is_dropped_and_makes_no_element(self):
+        hostile = {"markup": "<img src=x onerror=alert(1)>", "an email address": "dev.leak" + "@" + "qzmail.zz",
+                   "a dotted host name": "devhost" + "." + "example" + "." + "zz", "a path": "srv" + "/" + "x",
+                   "a word of 41 letters": "a" * 41, "upper case": "Developer", "a number": 31337, "nothing": None}
+        for kind, name in hostile.items():
+            with self.subTest(kind=kind):
+                rows, seen = self.shown(self.dev(self.agent(name, ("AP-5", "build"))))
+                self.assertTrue(self.work(rows["AP-5"]) == ["in progress", "stage: build"], f"{kind}: the row's lines differ")
+                self.assertFalse(str(name) in json.dumps(seen[-1]["list"]), f"{kind} reached the row")
+                self.assertNotIn("img", seen[-1]["created"])
+
+    def test_h6_a_plain_word_is_shown_by_its_shape_and_the_writer_is_the_gate_for_roles(self):
+        word = "qz" + "word"  # not a role: the page checks the shape only; AP-25's writer refuses any marker of it
+        rows, _ = self.shown(self.dev(self.agent(word, ("AP-5", "build"))))
+        self.assertEqual(self.work(rows["AP-5"])[2], "agent: " + word)
+        devstate = devstate_tests().devstate
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse(devstate.begin("AP-5", "build", word, folder=folder))
+            self.assertTrue(devstate.begin("AP-5", "build", "developer", folder=folder))
+
+    def test_h7_a_stage_outside_the_list_is_not_known(self):
+        for stage in ("deploying", "<b>x</b>", None, 3):
+            with self.subTest(stage=str(stage)):
+                answer = self.dev({"name": "developer", "at_work": True, "work": [{"ticket": "AP-5", "stage": stage}]})
+                rows, _ = self.shown(answer)
+                self.assertEqual(self.work(rows["AP-5"]), ["in progress", "stage: stage not known", "agent: developer"])
+
+    def test_h8_an_updating_answer_leaves_the_last_state_shown(self):
+        fresh = {"status": 200, "body": self.dev(self.agent("developer", ("AP-5", "build")))}
+        seen = self.play([{"do": "start", "respond": [self.board()]}, {"do": "devread", "respond": [fresh]},
+                          {"do": "devread", "respond": [{"status": 200, "body": {"updating": True}}], "mono": 30000}])
+        self.assertEqual(self.work(seen[1]["list"][0])[1:], ["stage: build", "agent: developer"])
+        self.assertEqual(self.work(seen[2]["list"][0])[1:], ["stage: build", "agent: developer"])
+        self.assertEqual(seen[2]["requests"], ["/board", "/dev-state", "/dev-state"])
+
+    def test_h9_waiting_for_tokens_names_no_stage_and_no_agent(self):
+        answer = self.dev(self.agent("developer", ("AP-5", "build"), ("AP-3", "build")), state="tokens")
+        rows, _ = self.shown(answer, self.item(key="AP-3", status="in-progress"), self.item(key="AP-5", status="backlog"))
+        self.assertEqual(self.work(rows["AP-3"]), ["in progress"])
+        self.assertEqual((rows["AP-5"]["cls"], self.work(rows["AP-5"])), ("b-row", [""]))
+
+    def test_the_speedrun_agent_and_odd_entries_mark_nothing_and_throw_nothing(self):
+        cases = {"the speedrun agent at work with no work": {"name": "speedrun-agent", "at_work": True, "work": []},
+                 "work not a list": {"name": "developer", "at_work": True, "work": {"ticket": "AP-5", "stage": "build"}},
+                 "work missing": {"name": "developer", "at_work": True, "ticket": "AP-5", "stage": "build"},
+                 "an item that is not an object": {"name": "developer", "at_work": True, "work": ["AP-5", None, 5]},
+                 "another ticket": {"name": "developer", "at_work": True, "work": [{"ticket": "AP-55", "stage": "build"}]},
+                 "a ticket of another shape": {"name": "developer", "at_work": True, "work": [{"ticket": " AP-5", "stage": "build"}]},
+                 "not at work": {"name": "developer", "at_work": False, "work": [{"ticket": "AP-5", "stage": "build"}]},
+                 "at work as a word": {"name": "developer", "at_work": "true", "work": [{"ticket": "AP-5", "stage": "build"}]},
+                 "an entry that is not an object": "developer"}
+        for name, entry in cases.items():
+            with self.subTest(case=name):
+                rows, _ = self.shown(self.dev(entry))
+                self.assertEqual((rows["AP-5"]["cls"], self.work(rows["AP-5"])), ("b-row", [""]))
+        rows, _ = self.shown({"age": 0, "state": {"state": "working", "agents": "developer"}})
+        self.assertEqual(rows["AP-5"]["cls"], "b-row")
+
+    def test_seven_agents_on_one_ticket_show_five_names_and_and_2_more(self):
+        names = ["pm", "planner", "decider", "developer", "compliance", "reviewer", "tester"]
+        rows, _ = self.shown(self.dev(*[self.agent(name, ("AP-5", "build")) for name in names]))
+        self.assertEqual(self.work(rows["AP-5"])[2], "agents: pm, planner, decider, developer, compliance and 2 more")
+
+    def test_the_closed_table_is_never_marked_from_the_file(self):
+        answer = self.dev(self.agent("developer", ("AP-4", "build")))
+        seen = self.play([{"do": "start", "respond": [self.board()]}, {"do": "dev", "answer": answer},
+                          {"do": "check", "on": True, "respond": [self.board(self.item(key="AP-5", status="backlog"),
+                                                                             self.item(key="AP-4", status="done"))]}])
+        closed = seen[-1]["closed"][0]
+        self.assertEqual((closed["cells"][1], closed["cls"], self.work(closed)), ("AP-4", "b-row", ["done"]))
+
+    # Condition 5: the stored answer expires on the page's monotonic clock; rows are rebuilt only on a change
+    def test_c5_a_fresh_answer_then_90_s_without_another_marks_nothing_at_the_next_poll(self):
+        answer = self.dev(self.agent("developer", ("AP-5", "build")), age=10)
+        seen = self.play([{"do": "start", "respond": [self.board()], "mono": 1000}, {"do": "dev", "answer": answer},
+                          {"do": "tick", "respond": [self.board()], "mono": 80900},
+                          {"do": "tick", "respond": [self.board()], "mono": 81000}])
+        self.assertEqual([("b-work" in step["list"][0]["cls"]) for step in seen], [False, True, True, False])
+
+    def test_c5_updating_answers_past_90_s_mark_nothing(self):
+        fresh = {"status": 200, "body": self.dev(self.agent("developer", ("AP-5", "build")))}
+        updating = {"status": 200, "body": {"updating": True}}
+        seen = self.play([{"do": "start", "respond": [self.board()]}, {"do": "devread", "respond": [fresh]},
+                          {"do": "devread", "respond": [updating], "mono": 60000},
+                          {"do": "devread", "respond": [updating], "mono": 95000},
+                          {"do": "tick", "respond": [{"status": 503, "text": ""}]}])
+        self.assertEqual([("b-work" in step["list"][0]["cls"]) for step in seen], [False, True, True, True, False])
+
+    def test_c5_the_same_answer_twice_makes_no_element_the_second_time(self):
+        answer = self.dev(self.agent("developer", ("AP-5", "build")))
+        seen = self.play([{"do": "start", "respond": [self.board()]}, {"do": "dev", "answer": answer},
+                          {"do": "dev", "answer": answer, "mono": 5000},
+                          {"do": "dev", "answer": self.dev(self.agent("reviewer", ("AP-5", "review"))), "mono": 6000}])
+        self.assertGreater(len(seen[1]["created"]), len(seen[0]["created"]))
+        self.assertEqual(len(seen[2]["created"]), len(seen[1]["created"]))
+        self.assertGreater(len(seen[3]["created"]), len(seen[2]["created"]))
+
+    def test_i_an_open_ticket_stays_open_when_the_file_rebuilds_the_rows(self):
+        text = {"status": 200, "body": {"key": "AP-5", "problem": "p", "related": "", "definition_of_done": [], "comments": ""}}
+        seen = self.play([{"do": "start", "respond": [self.board()]}, {"do": "open", "key": "AP-5", "respond": [text]},
+                          {"do": "dev", "answer": self.dev(self.agent("developer", ("AP-5", "build"))), "respond": [text]}])
+        row = seen[-1]["list"][0]
+        self.assertEqual((row["open"], row["expanded"], "b-work" in row["cls"]), (True, "true", True))
+        self.assertIn("p", row["more"])
+
+    # Condition 16: the page knows exactly the writer's stages, each with one of the two words
+    def test_c16_the_pages_stages_are_the_writers_and_each_has_one_of_the_two_words(self):
+        stages = self.play([{"do": "value", "expr": "LAB_STAGES"}])[0]
+        writer = devstate_tests().devstate.STAGES
+        self.assertEqual(set(stages), set(writer))
+        self.assertEqual(len(stages), len(writer))
+        self.assertTrue(set(stages.values()) <= {"in progress", "in review"}, sorted(set(stages.values())))
+        print(f"\ncondition 16: page stages == devstate.STAGES as a set ({len(writer)}): {set(stages) == set(writer)}",
+              file=sys.stderr)
+
+    # Check C (condition 17): a state file written by AP-25's own writer on a made-up repository
+    def written(self, prepare):
+        world = devstate_tests().World(self)
+        prepare(world)
+        found = world.state()
+        devstate = devstate_tests().devstate
+        devstate.publish(found, world.results, now=world.now)
+        return json.loads((world.results / devstate.NAME).read_text())
+
+    def through_the_page(self, file, *items):
+        rows, _ = self.shown({"age": 0, "state": file}, *items)
+        return rows
+
+    def test_c17a_a_build_by_the_developer(self):
+        def prepare(world):
+            world.session()
+            world.begin("AP-900", "build", "developer")
+        file = self.written(prepare)
+        self.assertEqual(file["state"], "working")
+        rows = self.through_the_page(file, self.item(key="AP-900", status="backlog"))
+        self.assertIn("b-work", rows["AP-900"]["cls"])
+        self.assertEqual(self.work(rows["AP-900"]), ["in progress", "stage: build", "agent: developer"])
+
+    def test_c17b_compliance_review_and_test_at_once(self):
+        def prepare(world):
+            world.session()
+            for stage, role in (("compliance", "compliance"), ("review", "reviewer"), ("test", "tester")):
+                world.begin("AP-900", stage, role)
+        file = self.written(prepare)
+        order = [(agent["name"], job["stage"]) for agent in file["agents"] if agent["at_work"] for job in agent["work"]
+                 if job["ticket"] == "AP-900"]
+        self.assertEqual(len(order), 3)
+        rows = self.through_the_page(file, self.item(key="AP-900", status="backlog"))
+        self.assertEqual(self.work(rows["AP-900"]), ["in review", "stages: " + ", ".join(stage for _, stage in order),
+                                                     "agents: " + ", ".join(name for name, _ in order)])
+
+    def test_c17c_one_role_on_two_tickets_marks_both(self):
+        def prepare(world):
+            world.session()
+            world.begin("AP-900", "build", "developer")
+            world.begin("AP-901", "plan", "developer")
+        rows = self.through_the_page(self.written(prepare), self.item(key="AP-900", status="backlog"),
+                                     self.item(key="AP-901", status="todo"))
+        self.assertEqual(self.work(rows["AP-900"]), ["in progress", "stage: build", "agent: developer"])
+        self.assertEqual(self.work(rows["AP-901"]), ["in progress", "stage: plan", "agent: developer"])
+
+    def test_c17d_waiting_for_tokens_with_a_marker_open_marks_nothing_from_the_file(self):
+        def prepare(world):
+            world.session()
+            world.begin("AP-900", "build", "developer")
+            world.usage(90)
+        file = self.written(prepare)
+        self.assertEqual(file["state"], "tokens")
+        self.assertTrue(any(agent["at_work"] for agent in file["agents"]))  # the writer keeps the work while waiting
+        rows = self.through_the_page(file, self.item(key="AP-900", status="backlog"), self.item(key="AP-3", status="in-progress"))
+        self.assertEqual((rows["AP-900"]["cls"], self.work(rows["AP-900"])), ("b-row", [""]))
+        self.assertEqual(self.work(rows["AP-3"]), ["in progress"])
+
+    def test_c17e_no_session_marks_nothing(self):
+        def prepare(world):
+            world.begin("AP-900", "build", "developer")
+        file = self.written(prepare)
+        self.assertEqual(file["state"], "resting")
+        rows = self.through_the_page(file, self.item(key="AP-900", status="backlog"))
+        self.assertEqual((rows["AP-900"]["cls"], self.work(rows["AP-900"])), ("b-row", [""]))
 
 
 # The CV screen (AP-33). Every contact value below is made up and put together when the tests run, so that this file holds

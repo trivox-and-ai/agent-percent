@@ -60,24 +60,53 @@
           border: 1px solid var(--quiet); white-space: nowrap; }
   nav a[aria-current] { color: var(--ground); background: var(--thought); border-color: var(--thought); }
   nav a:hover:not([aria-current]) { color: var(--text); }
-  section[data-screen="lab"], section[data-screen="cv"] { max-width: 46rem; min-width: 0; }
+  section[data-screen="lab"] { max-width: 64rem; min-width: 0; }
+  section[data-screen="cv"] { max-width: 46rem; min-width: 0; }
   section[data-screen] h2 { font-size: 22px; margin-bottom: 8px; }
   section[data-screen] p { margin-bottom: 10px; }
   section[data-screen] a { color: var(--way); }
+  #lab-views { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; border-bottom: 1px solid var(--line);
+               margin: 6px 0 10px; }
+  #lab-views h3 { font-size: 18px; margin: 0 0 6px; }
+  #board { --t-story: #5fcf6f; --t-task: #5aa9ff; --t-bug: #ff5f56; --t-epic: #b98cff; --work-row: #2a2015; }
   #board .b-note, #board .b-state { color: var(--quiet); }
   #board .b-switch { display: inline-flex; gap: 8px; align-items: center; margin: 2px 0 8px; color: var(--quiet); }
-  #board ol { list-style: none; padding: 0; margin: 0 0 16px; }
-  #board .b-ticket { border-top: 1px solid var(--line); border-left: 3px solid transparent; }
-  #board .b-work { border-left-color: var(--thought); background: var(--panel); }
-  #board summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 8px 6px; cursor: pointer; }
-  #board .b-rank { min-width: 2ch; text-align: right; color: var(--quiet); font-variant-numeric: tabular-nums; }
-  #board .b-key { font-weight: 600; }
-  #board .b-title { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
-  #board details:not([open]) .b-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #board .b-chip { color: var(--quiet); font-size: 14px; }
   #board .b-state { font-size: 14px; }
-  #board .b-work .b-state { color: var(--thought); font-weight: 600; }
-  #board .b-body { padding: 2px 8px 12px 34px; }
+  #board .b-frame { overflow-x: auto; max-width: 100%; margin: 0 0 16px; }
+  #board .b-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+  #board .b-c-rank { width: 2.5rem; }
+  #board .b-c-key { width: 4.5rem; }
+  #board .b-c-type { width: 5.5rem; }
+  #board .b-c-prio { width: 6rem; }
+  #board .b-c-side { width: 5.5rem; }
+  #board .b-c-work { width: 11rem; }
+  #board th, #board td { padding: 7px 6px; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
+  #board th { color: var(--quiet); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
+              border-bottom: 1px solid var(--line); }
+  #board .b-row > td { border-top: 1px solid var(--line); }
+  #board .b-rank { text-align: right; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  #board .b-key { font-weight: 600; white-space: nowrap; }
+  #board .b-type { color: var(--quiet); white-space: nowrap; }
+  #board .b-mark { display: inline-block; width: .7em; height: .7em; margin-right: .35em; border: 1px solid currentColor; }
+  #board .b-mark.b-story { background: currentColor; }
+  #board .b-mark.b-task { background: currentColor; border-radius: 50%; }
+  #board .b-mark.b-bug { background: currentColor; border: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  #board .b-mark.b-epic { background: currentColor; transform: rotate(45deg) scale(.8); }
+  #board .b-story { color: var(--t-story); }
+  #board .b-task { color: var(--t-task); }
+  #board .b-bug { color: var(--t-bug); }
+  #board .b-epic { color: var(--t-epic); }
+  #board .b-open { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit;
+                   text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #board .b-open[aria-expanded="true"] { white-space: normal; overflow-wrap: anywhere; }
+  #board .b-open:focus-visible { outline: 2px solid var(--way); outline-offset: 2px; }
+  #board .b-status, #board .b-line { display: block; }
+  #board .b-line { color: var(--quiet); font-size: 14px; }
+  #board .b-row.b-work { background: var(--work-row); }
+  #board .b-row.b-work > td:first-child { box-shadow: inset 4px 0 0 var(--thought); }
+  #board .b-row.b-work .b-status { color: var(--thought); font-weight: 600; }
+  #board .b-more > td { background: var(--panel); padding: 4px 10px 12px 2.5rem; }
+  #board .b-meta { color: var(--quiet); font-size: 14px; margin: 4px 0; }
   #board .b-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   #board h3 { font-size: 16px; margin: 12px 0 4px; }
   #board .b-done { padding-left: 1.2em; list-style: none; }
@@ -103,6 +132,11 @@
   #cv .cv-mail { display: block; max-width: 100%; height: auto; image-rendering: pixelated; }
   @media (max-width: 1360px) { h1, header .numbers { position: static; justify-self: center; } header .numbers { order: 1; }
                                #statement ul { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+  @media (max-width: 760px) { #board .b-c-work { width: 8.5rem; } }
+  @media (max-width: 600px) { #board .b-wide { display: none; } #board .b-table { font-size: 14px; }
+                              #board .b-c-rank { width: 1.75rem; } #board .b-c-key { width: 3.75rem; }
+                              #board .b-c-type { width: 4.5rem; } #board .b-c-work { width: 6rem; }
+                              #board .b-open { white-space: normal; overflow-wrap: anywhere; } }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } canvas { height: 52vw; } ol.past { max-height: none; } }
   @media (prefers-reduced-motion: reduce) { .mind.busy .kind::after { animation: none; content: "..."; } }
 </style>
@@ -165,13 +199,26 @@
     <ul id="dev-alarms"></ul>
   </div>
   <div id="lab-agents"></div>
+  <div id="lab-views"><h3 id="lab-view">Backlog</h3></div>
   <div id="board">
     <p class="b-note">Open tickets, in the order they are taken: in review, in progress, to do, backlog, each by rank.</p>
     <label class="b-switch"><input type="checkbox" id="board-done"> Show done and cancelled <span id="board-count"></span></label>
     <p class="b-state" id="board-state" role="status">Reading the board...</p>
-    <ol id="board-list"></ol>
+    <div class="b-frame">
+      <table class="b-table" id="board-table">
+        <colgroup><col class="b-c-rank"><col class="b-c-key"><col class="b-c-type"><col class="b-c-title"><col class="b-c-prio b-wide"><col class="b-c-side b-wide"><col class="b-c-work"></colgroup>
+        <thead><tr><th scope="col">#</th><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Title</th><th scope="col" class="b-wide">Priority</th><th scope="col" class="b-wide">Side</th><th scope="col">Work</th></tr></thead>
+        <tbody id="board-list"></tbody>
+      </table>
+    </div>
     <h3 id="board-closed-title" hidden>Done and cancelled</h3>
-    <ol id="board-closed"></ol>
+    <div class="b-frame" id="board-closed-frame" hidden>
+      <table class="b-table">
+        <colgroup><col class="b-c-rank"><col class="b-c-key"><col class="b-c-type"><col class="b-c-title"><col class="b-c-prio b-wide"><col class="b-c-side b-wide"><col class="b-c-work"></colgroup>
+        <thead><tr><th scope="col">#</th><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Title</th><th scope="col" class="b-wide">Priority</th><th scope="col" class="b-wide">Side</th><th scope="col">Work</th></tr></thead>
+        <tbody id="board-closed"></tbody>
+      </table>
+    </div>
   </div>
 </section>
 
@@ -203,9 +250,26 @@ const LAB_CLOSED = ["done", "cancelled"];
 // AP-61: when the columns of pushed branches cannot be read, the server's answer says `statuses.source` is "main".
 const LAB_LAG = "Ticket statuses may lag: only merged moves are shown just now.";
 const LAB_KINDS = { ticket: labTicket };  // a new kind of line (a release, AP-38) is one more entry here
-const lab = { started: false, busy: false, again: false, good: null, done: false, open: new Set() };
+const LAB_TYPES = { Story: "b-story", Task: "b-task", Bug: "b-bug", Epic: "b-epic" };  // colour and shape of each type
+// AP-60: the ticket in work, stage and agent, read from AP-25's /dev-state answer, which AP-25's block below fetches and
+// hands over by labDev(). The answer is used while fresh: its age by the server's clock when it came, plus the time
+// since on this page's monotonic clock, below LAB_DEV_STALE; the wall clock decides nothing. Only state "working" names
+// work (AP-25's contract for its readers: waiting for tokens names no agent).
+const LAB_DEV = { agents: "agents", atWork: "at_work", work: "work", ticket: "ticket", stage: "stage", name: "name" };
+const LAB_DEV_STALE = 90;
+const LAB_ROLE = /^[a-z][a-z0-9-]{0,39}$/;  // a name is shown only in the shape of a role name
+const LAB_FEW = 5;  // stages or agents shown on one row; more read "and N more"
+// Every stage of tools/devstate.py (STAGES), and the status word of a ticket that only the state file names.
+const LAB_STAGES = {
+  "product-review": "in progress", "architecture": "in progress", "design": "in progress", "test-intent": "in progress",
+  "plan": "in progress", "compliance-plan": "in progress", "plan-decision": "in progress", "decision": "in progress",
+  "build": "in progress", "compliance": "in review", "review": "in review", "test": "in review", "deploy": "in review",
+  "retro": "in review", "close": "in review",
+};
+const lab = { started: false, busy: false, again: false, good: null, done: false, open: new Set(), last: null, dev: null, drawn: "" };
 
 function labNow() { return Date.now(); }
+function labClock() { return performance.now(); }
 function labId(id) { return document.getElementById(id); }
 function labEl(tag, className, text) {
   const part = document.createElement(tag);
@@ -220,34 +284,87 @@ function labLink(text, address) {
 }
 function labSay(text) { labId("board-state").textContent = text; }
 function labAge(seconds) { return seconds < 90 ? Math.max(0, Math.round(seconds)) + " s" : Math.round(seconds / 60) + " min"; }
+function labFew(words) { return words.slice(0, LAB_FEW).join(", ") + (words.length > LAB_FEW ? " and " + (words.length - LAB_FEW) + " more" : ""); }
 
-function labState(item) {
+// The state file while it is fresh and says "working", else null.
+function labDevState() {
+  const answer = lab.dev ? lab.dev.answer : null;
+  const found = answer && answer.state && typeof answer.state === "object" ? answer.state : null;
+  const age = answer && typeof answer.age === "number" && Number.isFinite(answer.age) ? answer.age : null;
+  if (!found || age === null || age < -5) return null;
+  if (age + (labClock() - lab.dev.at) / 1000 >= LAB_DEV_STALE) return null;
+  return found.state === "working" ? found : null;
+}
+// Whether a ticket is in work, from the board's column and the state file: {status, stages, agents}, or null.
+function labWork(item, found) {
+  const board = item.status === "in-progress" || item.status === "in-review" ? item.status.replace("-", " ") : "";
+  const stages = [], agents = [];
+  let named = false, review = false;
+  const agentsOf = found && Array.isArray(found[LAB_DEV.agents]) ? found[LAB_DEV.agents] : [];
+  if (LAB_KEY.test(item.key) && !LAB_CLOSED.includes(item.status)) {
+    for (const agent of agentsOf) {
+      if (!agent || typeof agent !== "object" || agent[LAB_DEV.atWork] !== true || !Array.isArray(agent[LAB_DEV.work])) continue;
+      for (const job of agent[LAB_DEV.work]) {
+        if (!job || typeof job !== "object" || job[LAB_DEV.ticket] !== item.key) continue;
+        named = true;
+        const stage = typeof job[LAB_DEV.stage] === "string" && Object.hasOwn(LAB_STAGES, job[LAB_DEV.stage]) ? job[LAB_DEV.stage] : "";
+        if (stage && LAB_STAGES[stage] === "in review") review = true;
+        const said = stage || "stage not known";
+        if (!stages.includes(said)) stages.push(said);
+        const name = agent[LAB_DEV.name];
+        if (typeof name === "string" && LAB_ROLE.test(name) && !agents.includes(name)) agents.push(name);
+      }
+    }
+  }
+  if (!board && !named) return null;
+  return { status: board || (review ? "in review" : "in progress"), stages, agents };
+}
+
+function labState(item, work) {
   if (LAB_CLOSED.includes(item.status)) return item.status;
   const words = [];
-  if (item.status === "in-progress" || item.status === "in-review") words.push(item.status.replace("-", " "));
+  if (work) words.push(work.status);
   const by = (Array.isArray(item.blocked_by) ? item.blocked_by : []).filter(key => LAB_KEY.test(key));
   if (item.blocked_by_request) by.push("a request");
   if (by.length) words.push("blocked by " + by.join(", "));
   return words.join(" · ");
 }
-function labTicket(item, rank) {
-  const inWork = item.status === "in-progress" || item.status === "in-review";
-  const row = labEl("li", inWork ? "b-ticket b-work" : "b-ticket"), more = labEl("details"), head = labEl("summary");
-  head.append(labEl("span", "b-rank", rank || ""), labEl("b", "b-key", item.key), labEl("span", "b-title", item.title),
-    labEl("span", "b-chip", item.type), labEl("span", "b-chip", item.side || "no epic"), labEl("span", "b-chip", item.priority),
-    labEl("span", "b-state", labState(item)));
-  const body = labEl("div", "b-body"), links = labEl("p", "b-links"), text = labEl("div", "b-more");
+function labType(type) {
+  const kind = typeof type === "string" && Object.hasOwn(LAB_TYPES, type) ? " " + LAB_TYPES[type] : "";
+  const cell = labEl("td", "b-type"), mark = labEl("span", "b-mark" + kind);
+  mark.setAttribute("aria-hidden", "true");
+  cell.append(mark, labEl("span", "b-word" + kind, typeof type === "string" ? type : ""));
+  return cell;
+}
+function labTicket(item, rank, found) {
+  const work = labWork(item, found);
+  const row = labEl("tr", work ? "b-row b-work" : "b-row"), more = labEl("tr", "b-more");
+  const open = labEl("button", "b-open", item.title);
+  open.type = "button";
+  if (LAB_KEY.test(item.key)) { more.id = "board-more-" + item.key; open.setAttribute("aria-controls", more.id); }
+  const title = labEl("td", "b-title");
+  title.append(open);
+  const state = labEl("td", "b-state-cell");
+  state.append(labEl("span", "b-status", labState(item, work)));
+  if (work && work.stages.length) state.append(labEl("span", "b-line", (work.stages.length > 1 ? "stages: " : "stage: ") + labFew(work.stages)));
+  if (work && work.agents.length) state.append(labEl("span", "b-line", (work.agents.length > 1 ? "agents: " : "agent: ") + labFew(work.agents)));
+  row.append(labEl("td", "b-rank", rank || ""), labEl("td", "b-key", item.key), labType(item.type), title,
+    labEl("td", "b-wide", item.priority), labEl("td", "b-wide", item.side || "no epic"), state);
+  const cell = labEl("td"), links = labEl("p", "b-links"), text = labEl("div", "b-detail");
+  cell.setAttribute("colspan", "7");
   if (typeof item.file === "string" && LAB_FILE.test(item.file)) links.append(labLink("Ticket file on GitHub", LAB_REPO + "/blob/main/" + item.file));
   if (typeof item.kitchen === "string" && LAB_KITCHEN.test(item.kitchen)) links.append(" ", labLink("Kitchen on GitHub", LAB_REPO + "/tree/main/" + item.kitchen));
-  body.append(links, text);
-  more.append(head, body);
-  more.addEventListener("toggle", () => {
-    if (more.open) lab.open.add(item.key); else lab.open.delete(item.key);
-    if (more.open && !text.dataset.read) labText(item, text);
-  });
-  if (lab.open.has(item.key)) { more.open = true; labText(item, text); }
-  row.append(more);
-  return row;
+  cell.append(labEl("p", "b-meta", "Priority " + (item.priority || "none") + " · " + (item.side || "no epic")), links, text);
+  more.append(cell);
+  const shown = now => {
+    more.hidden = !now;
+    open.setAttribute("aria-expanded", now ? "true" : "false");
+    if (now) lab.open.add(item.key); else lab.open.delete(item.key);
+    if (now && !text.dataset.read) labText(item, text);
+  };
+  open.addEventListener("click", () => shown(more.hidden));
+  shown(lab.open.has(item.key));
+  return [row, more];
 }
 async function labText(item, text) {
   if (!LAB_KEY.test(item.key)) return;
@@ -271,16 +388,35 @@ async function labText(item, text) {
     ...section("Related", plain(data.related)), ...section("Comments", plain(data.comments)));
 }
 
+// What the list marks as in work, as one string: the rows are rebuilt for the state file only when it changes.
+function labDerived(found) {
+  const marked = {};
+  for (const item of (lab.last ? lab.last.items : [])) {
+    const work = item && LAB_KINDS[item.kind] ? labWork(item, found) : null;
+    if (work) marked[item.key] = work;
+  }
+  return JSON.stringify(marked);
+}
 function labRender(answer) {
+  lab.last = answer;
+  const found = labDevState();
   const shown = answer.items.map(item => [item, (LAB_KINDS[item.kind] || (() => null))]);
   let rank = 0;
-  const lines = items => items.map(([item, make]) => make(item, LAB_CLOSED.includes(item.status) ? 0 : ++rank)).filter(Boolean);
+  const lines = items => items.flatMap(([item, make]) => make(item, LAB_CLOSED.includes(item.status) ? 0 : ++rank, found) || []);
   const closed = lines(shown.filter(([item]) => LAB_CLOSED.includes(item.status)));
   const open = lines(shown.filter(([item]) => !LAB_CLOSED.includes(item.status)));
   labId("board-list").replaceChildren(...open);
   labId("board-closed").replaceChildren(...closed);
   labId("board-closed-title").hidden = !closed.length;
-  labId("board-count").textContent = lab.done ? "(" + closed.length + ")" : "";
+  labId("board-closed-frame").hidden = !closed.length;
+  labId("board-count").textContent = lab.done ? "(" + closed.filter(row => /\bb-row\b/.test(row.className)).length + ")" : "";
+  lab.drawn = labDerived(found);
+}
+function labRedraw() { if (lab.last && labDerived(labDevState()) !== lab.drawn) labRender(lab.last); }
+// AP-25's block hands over each /dev-state answer it shows; the list is rebuilt only when what it marks changes.
+function labDev(answer) {
+  lab.dev = { answer, at: labClock() };
+  labRedraw();
 }
 async function labRead() {
   if (lab.busy) { lab.again = true; return; }
@@ -292,7 +428,7 @@ async function labRead() {
       if (got.ok) answer = await got.json();  // a 404 of the update's stand-in, or a page that is not JSON, ends in the catch
     } catch { answer = null; }
     const usable = answer && Array.isArray(answer.items) && !answer.updating;
-    if (usable) labRender(answer);
+    if (usable) labRender(answer); else labRedraw();  // an expired state file stops marking rows
     const lag = usable && !(answer.statuses && answer.statuses.source === "branches") ? " " + LAB_LAG : "";
     if (usable && !answer.stale) { lab.good = labNow(); labSay(lag.trim()); }
     else if (usable) labSay("The board could not be read just now. The list shown is " + labAge(answer.now - answer.fetched) + " old." + lag);
@@ -358,6 +494,7 @@ async function devRead() {
   } catch { answer = null; } finally { dev.busy = false; }
   if (answer && answer.updating) return;  // the update's stand-in answers so: keep what is shown
   devRender(answer);
+  labDev(answer);  // AP-60: the Lab's list reads the same answer
 }
 function devShown() { return !document.querySelector('section[data-screen="lab"]').hidden; }
 function startDev() {

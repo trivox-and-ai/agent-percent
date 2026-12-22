@@ -14,7 +14,8 @@ is known to be good and denies the rest; a list of what is bad is never complete
 For each case it must stop, the plan names, one row per case and never one row for a group, the broken version that lets that case
 through. A refusal check
 that passes on today's code shows nothing until that version makes it fail.
-The build applies the broken versions by a script committed with the change. The script runs the tests with `python3 -B`
+The build applies the broken versions by a script committed with the change. A script that compares with the old code
+reads the ref `base`, which every checker's clone has (step 2), never `main`. The script runs the tests with `python3 -B`
 and `PYTHONDONTWRITEBYTECODE=1`: a stale `.pyc` can let a broken version pass. Each version is an exact-text replacement
 that the script asserts occurs once. The record lists each version with the test that failed.
 A test that stops, breaks or fakes a step counts how often its stop fired and asserts that it did: seeing it fail on the
@@ -44,7 +45,10 @@ get a commit of their own. The branch starts from `main`. Work on another unmerg
 included, reaches `main` through its own pull request first; never merge such a branch into a ticket branch.
 
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Before every push, merge `origin/main` into the
-   branch and run `python3 tools/board.py validate`. A `rank` on `main` renames the ticket's file while the branch
+   branch and run `python3 tools/board.py validate`. Then run every tracked `test_*.py` that names a file the branch
+   changed: for each path in `git diff --name-only base...HEAD`, search for its base name, not its whole path, since a
+   test may join the path from parts (`git grep -l -F -e "$(basename <path>)" -- '*test_*.py'`; exit 1 means no test
+   names it, not a failure), and run every test file found, not only the tests the plan names. A failure is the build's to fix before the push. A `rank` on `main` renames the ticket's file while the branch
    moves it, which leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the
    pull request.
    Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate. The prompt of each of

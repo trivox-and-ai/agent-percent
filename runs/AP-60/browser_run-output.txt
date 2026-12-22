@@ -1,0 +1,91 @@
+--- (1) the real board of the copy; main's page is that of 8516277743273406c955c879d654f8d02210f675
+--- main's page, real board: checks B and D must fail somewhere
+FAIL 1280 | B a header row and every column's left edges within 1 px | header row missing, 38 rows, largest spread 235.2 px (by column: 0.0 0.0 9.6 235.2 226.8 226.8 226.8)
+FAIL 390 | B a header row and every column's left edges within 1 px | header row missing, 38 rows, largest spread 147.6 px (by column: 0.0 0.0 9.6 0.0 16.8 16.8 147.6)
+pass 390 | D the page does not scroll sideways | page 0 px wider than the window
+pass 390 | D the nav centred within 1 px | nav centre 195.0, window centre 195
+pass 390 | D the table's frame does not scroll | frame overflow no frame px
+pass 600 | D the page does not scroll sideways | page 0 px wider than the window
+pass 600 | D the nav centred within 1 px | nav centre 292.5, window centre 292.5
+pass 600 | D the table's frame does not scroll | frame overflow no frame px
+pass 760 | D the page does not scroll sideways | page 0 px wider than the window
+pass 760 | D the nav centred within 1 px | nav centre 372.5, window centre 372.5
+pass 760 | D the table's frame does not scroll | frame overflow no frame px
+--- the change, real board: checks B and D must pass
+pass 1280 | B a header row and every column's left edges within 1 px | header row shown, 38 rows, largest spread 0.0 px (by column: 0.0 0.0 0.0 0.0 0.0 0.0 0.0)
+pass 390 | B a header row and every column's left edges within 1 px | header row shown, 38 rows, largest spread 0.0 px (by column: 0.0 0.0 0.0 0.0 0.0)
+pass 390 | D the page does not scroll sideways | page 0 px wider than the window
+pass 390 | D the nav centred within 1 px | nav centre 195.0, window centre 195
+pass 390 | D the table's frame does not scroll | frame overflow 0 px
+pass 600 | D the page does not scroll sideways | page 0 px wider than the window
+pass 600 | D the nav centred within 1 px | nav centre 292.5, window centre 292.5
+pass 600 | D the table's frame does not scroll | frame overflow 0 px
+pass 760 | D the page does not scroll sideways | page 0 px wider than the window
+pass 760 | D the nav centred within 1 px | nav centre 372.5, window centre 372.5
+pass 760 | D the table's frame does not scroll | frame overflow 0 px
+shot {'shot': 'lab-1280-board.png', 'height': 2050}
+--- (2) the made-up board: board.py validate exit 0: board is valid: 5 tickets
+--- main's page, made-up board: B and D must fail somewhere (the current list)
+FAIL 1280 | B a header row and every column's left edges within 1 px | header row missing, 5 rows, largest spread 159.6 px (by column: 0.0 0.0 0.0 159.6 142.8 142.8 142.8)
+FAIL 390 | B a header row and every column's left edges within 1 px | header row missing, 5 rows, largest spread 16.8 px (by column: 0.0 0.0 0.0 0.0 16.8 16.8 16.8)
+pass 390 | D the page does not scroll sideways | page 0 px wider than the window
+pass 390 | D the nav centred within 1 px | nav centre 195.0, window centre 195
+pass 390 | D the table's frame does not scroll | frame overflow no frame px
+pass 600 | D the page does not scroll sideways | page 0 px wider than the window
+pass 600 | D the nav centred within 1 px | nav centre 300.0, window centre 300
+pass 600 | D the table's frame does not scroll | frame overflow no frame px
+pass 760 | D the page does not scroll sideways | page 0 px wider than the window
+pass 760 | D the nav centred within 1 px | nav centre 380.0, window centre 380
+pass 760 | D the table's frame does not scroll | frame overflow no frame px
+--- the change, made-up board: every check must pass
+pass 1280 | A the view is named Backlog | "Backlog" at 20-96, next element #board
+pass 1280 | B a header row and every column's left edges within 1 px | header row shown, 5 rows, largest spread 0.0 px (by column: 0.0 0.0 0.0 0.0 0.0 0.0 0.0)
+pass 1280 | E marks 3:1 and type words 4.5:1 on every row background | 10 pairs, lowest 5.34:1
+pass 1280 | G the row in work has its own background and a 3 px edge of 3:1 | background 42,32,21 against 20,17,15, edge 4 px at 11.96:1
+pass 390 | A the view is named Backlog | "Backlog" at 20-96, next element #board
+pass 390 | B a header row and every column's left edges within 1 px | header row shown, 5 rows, largest spread 0.0 px (by column: 0.0 0.0 0.0 0.0 0.0)
+pass 390 | D the page does not scroll sideways | page 0 px wider than the window
+pass 390 | D the nav centred within 1 px | nav centre 195.0, window centre 195
+pass 390 | D the table's frame does not scroll | frame overflow 0 px
+pass 600 | D the page does not scroll sideways | page 0 px wider than the window
+pass 600 | D the nav centred within 1 px | nav centre 292.5, window centre 292.5
+pass 600 | D the table's frame does not scroll | frame overflow 0 px
+pass 760 | D the page does not scroll sideways | page 0 px wider than the window
+pass 760 | D the nav centred within 1 px | nav centre 372.5, window centre 372.5
+pass 760 | D the table's frame does not scroll | frame overflow 0 px
+--- broken: the bar removed: failed, as it must
+FAIL 1280 | A the view is named Backlog | no heading shown
+FAIL 390 | A the view is named Backlog | no heading shown
+--- broken: #board .b-row as a flex row: failed, as it must
+FAIL 1280 | B a header row and every column's left edges within 1 px | header row shown, 5 rows, largest spread 921.8 px (by column: 0.0 18.4 20.8 51.2 921.8 921.8 921.8)
+FAIL 390 | B a header row and every column's left edges within 1 px | header row shown, 5 rows, largest spread 98.9 px (by column: 0.0 7.6 5.2 25.3 98.9)
+--- broken: .b-wide kept on a phone with nowrap titles: failed, as it must
+FAIL 390 | D the table's frame does not scroll | frame overflow 992 px
+FAIL 600 | D the table's frame does not scroll | frame overflow 797 px
+--- broken: the same, and the frame's overflow removed: failed, as it must
+FAIL 390 | D the page does not scroll sideways | page 973 px wider than the window
+FAIL 600 | D the page does not scroll sideways | page 777 px wider than the window
+--- broken: Story set to #2e6b36: failed, as it must
+FAIL 1280 | E marks 3:1 and type words 4.5:1 on every row background | 10 pairs, lowest 2.49:1, below: Story, Story, Story in work, Story in work
+--- broken: the edge removed: failed, as it must
+FAIL 1280 | G the row in work has its own background and a 3 px edge of 3:1 | background 42,32,21 against 20,17,15, edge 0 px at 0.00:1
+--- the change again: every check must pass
+pass 1280 | A the view is named Backlog | "Backlog" at 20-96, next element #board
+pass 1280 | B a header row and every column's left edges within 1 px | header row shown, 5 rows, largest spread 0.0 px (by column: 0.0 0.0 0.0 0.0 0.0 0.0 0.0)
+pass 1280 | E marks 3:1 and type words 4.5:1 on every row background | 10 pairs, lowest 5.34:1
+pass 1280 | G the row in work has its own background and a 3 px edge of 3:1 | background 42,32,21 against 20,17,15, edge 4 px at 11.96:1
+pass 390 | A the view is named Backlog | "Backlog" at 20-96, next element #board
+pass 390 | B a header row and every column's left edges within 1 px | header row shown, 5 rows, largest spread 0.0 px (by column: 0.0 0.0 0.0 0.0 0.0)
+pass 390 | D the page does not scroll sideways | page 0 px wider than the window
+pass 390 | D the nav centred within 1 px | nav centre 195.0, window centre 195
+pass 390 | D the table's frame does not scroll | frame overflow 0 px
+pass 600 | D the page does not scroll sideways | page 0 px wider than the window
+pass 600 | D the nav centred within 1 px | nav centre 292.5, window centre 292.5
+pass 600 | D the table's frame does not scroll | frame overflow 0 px
+pass 760 | D the page does not scroll sideways | page 0 px wider than the window
+pass 760 | D the nav centred within 1 px | nav centre 372.5, window centre 372.5
+pass 760 | D the table's frame does not scroll | frame overflow 0 px
+shot {'shot': 'lab-1280.png', 'height': 800}
+shot {'shot': 'lab-390.png', 'height': 1696}
+--- stopped: processes of the run left: 0; its ports still taken: 0
+0 wrong; 93 s
