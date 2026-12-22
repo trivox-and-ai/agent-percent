@@ -551,13 +551,6 @@ MUTATIONS = [
     ("AP-68: an install by hand not noted", D,
      [('    state.write("units.json", json.dumps({"on": list(TIMERS), "open": bool(note.get("open"))}))\n', "")],
      N + "test_an_install_by_hand_switches_every_timer_on_and_notes_it"),
-    # ----- L5: the monitor's cost
-    ("L5: a round that burns 1.5 s", "infra/monitor/monitor.py",
-     [("    def measure(self, state, now, costly):\n",
-       "    def measure(self, state, now, costly):\n        _began = time.process_time()\n"
-       "        while time.process_time() - _began < 1.5:\n            pass\n")],
-     "Monitor.test_an_hour_with_a_full_history_stays_under_one_percent_of_a_core "
-     "Monitor.test_a_costly_round_with_many_checkouts_and_scratch_entries_stays_in_its_budget"),
     # ----- AP-77: the development-state exporter installed by the deploy
     ("AP-77 item 1: the lists without the two units", D,
      [('    "devstate.service": "infra/prod-server/agent-percent-devstate.service",\n'
@@ -606,6 +599,13 @@ MUTATIONS = [
     ("AP-77 item 3: the live clean-up does not stop devstate.service", LIVE,
      [('"fixture.service",\n                     "devstate.service"):', '"fixture.service"):')],
      DV + "test_the_live_suites_clean_up_disables_stops_and_removes_both_exporter_units"),
+    # ----- L5: the monitor's cost
+    ("L5: a round that burns 1.5 s", "infra/monitor/monitor.py",
+     [("    def measure(self, state, now, costly):\n",
+       "    def measure(self, state, now, costly):\n        _began = time.process_time()\n"
+       "        while time.process_time() - _began < 1.5:\n            pass\n")],
+     "Monitor.test_an_hour_with_a_full_history_stays_under_one_percent_of_a_core "
+     "Monitor.test_a_costly_round_with_many_checkouts_and_scratch_entries_stays_in_its_budget"),
 ]
 
 # Cases of the limits table and the conditions without a mutation of their own, and why.
