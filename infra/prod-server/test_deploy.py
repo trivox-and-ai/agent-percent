@@ -56,6 +56,7 @@ CARRIED = [
     "infra/prod-server/agent-percent-deploy.service", "infra/prod-server/agent-percent-deploy.timer",
     "infra/monitor/agent-percent-monitor.service", "infra/monitor/agent-percent-monitor.timer",
     "infra/prod-server/agent-percent-board-status.service", "infra/prod-server/agent-percent-board-status.timer",
+    "infra/prod-server/agent-percent-devstate.service", "infra/prod-server/agent-percent-devstate.timer",
     "infra/prod-server/board-status", "infra/monitor/monitor.py", "infra/monitor/thresholds.toml", "services/runner/guard",
     "services/runner/lab/Dockerfile", "services/web/live/serve.py", "services/web/live/updating.py",
 ]
@@ -975,7 +976,7 @@ class Install(unittest.TestCase):
         names = sorted(p.name for p in units.iterdir())
         self.assertEqual(names, sorted(f"{TEST_UNITS}-{n}" for n in (
             "show.service", "page.socket", "page.service", "updating.service", "deploy.service", "deploy.timer", "monitor.service",
-            "monitor.timer", "board-status.service", "board-status.timer")))
+            "monitor.timer", "board-status.service", "board-status.timer", "devstate.service", "devstate.timer")))
         texts = {p.name: p.read_text() for p in units.iterdir()}
         for name, text in texts.items():
             self.assertNotIn("@CHECKOUT@", text, name)
@@ -1111,6 +1112,9 @@ EIGHT = sorted(["show.service", "page.socket", "page.service", "updating.service
                 "monitor.service", "monitor.timer"])
 TEN = sorted(EIGHT + ["board-status.service", "board-status.timer"])
 ON_TWO, ON_THREE = ["deploy.timer", "monitor.timer"], ["board-status.timer", "deploy.timer", "monitor.timer"]
+TWELVE = sorted(TEN + ["devstate.service", "devstate.timer"])  # AP-77: the development state's two units
+ON_FOUR, NO_BOARD = sorted(ON_THREE + ["devstate.timer"]), ["deploy.timer", "devstate.timer", "monitor.timer"]
+DEV_UNIT = "agent-percent-test-devstate.timer"
 BOARD_TIMER = f"{TEST_UNITS}-board-status.timer"
 
 
@@ -1173,9 +1177,9 @@ class Units(unittest.TestCase):
         self.assertEqual((self.words(world), world.installed()), (["deployed"], EIGHT), "the old list lacks the new units")
         code, text, _ = world.poll()
         self.assertEqual(code, 0, text)
-        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TEN, ON_THREE, ON_THREE))
+        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TWELVE, ON_FOUR, ON_FOUR))
         self.assertEqual(world.poll(), (0, "", []), "the third run is quiet")
-        self.assertEqual((world.installed(), world.timers(0)), (TEN, ON_THREE))
+        self.assertEqual((world.installed(), world.timers(0)), (TWELVE, ON_FOUR))
 
     def todays_server(self):
         """The server on 2026-12-21: 1d985de's script checked out, eight units, two timers on, no units.json."""
@@ -1206,8 +1210,8 @@ class Units(unittest.TestCase):
                 self.assertEqual(world.records()[-1]["group"], "nothing")
                 code, text, calls = world.poll()
                 self.assertEqual(code, 0, text)
-                self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TEN, ON_THREE, ON_THREE))
-                self.assertEqual(calls, [["daemon-reload"], ["enable", "--now", BOARD_TIMER]])
+                self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TWELVE, ON_FOUR, ON_FOUR))
+                self.assertEqual(calls, [["daemon-reload"], ["enable", "--now", BOARD_TIMER], ["enable", "--now", DEV_UNIT]])
                 self.assertEqual(self.words(world)[-1], "units-installed")
                 self.assertEqual(world.poll(), (0, "", []), "the third run is quiet")
                 self.assertEqual(world.restarts(), [], "the show and the page were never restarted")
@@ -1219,7 +1223,7 @@ class Units(unittest.TestCase):
         world.poll()
         self.assertEqual(world.installed(), EIGHT)
         world.poll()
-        self.assertEqual(world.installed(), TEN)
+        self.assertEqual(world.installed(), TWELVE)
 
     def test_u4_cause_2_a_run_with_nothing_new_repairs_a_missing_unit(self):
         for failed_head in (False, True):  # True: main's newest commit is on the failed list (U23)
@@ -1241,10 +1245,10 @@ class Units(unittest.TestCase):
 
     def test_u5_cause_3_a_timer_that_was_never_switched_on_is_switched_on(self):
         world = self.never_switched_on()
-        self.assertEqual((world.installed(), world.timers(0)), (TEN, ON_TWO))
+        self.assertEqual((world.installed(), world.timers(0)), (TWELVE, ON_TWO))
         code, text, _ = world.poll()
         self.assertEqual(code, 0, text)
-        self.assertEqual((world.timers(0), world.timers(1)), (ON_THREE, ON_THREE))
+        self.assertEqual((world.timers(0), world.timers(1)), (ON_FOUR, ON_FOUR))
 
     # ----- a repair that fails
 
@@ -1265,7 +1269,7 @@ class Units(unittest.TestCase):
         code, text, _ = world.poll()
         self.assertEqual(code, 0, text)
         self.assertEqual((self.words(world), self.alarms(world)), (["units-failed", "units-installed"], []))
-        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TEN, ON_THREE, ON_THREE))
+        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TWELVE, ON_FOUR, ON_FOUR))
         self.assertEqual(world.poll(), (0, "", []))
 
     def test_u6_a_timer_that_cannot_be_enabled(self):  # with U10: told once
@@ -1354,7 +1358,7 @@ class Units(unittest.TestCase):
                     self.assertIn(end.__name__, text)
                     self.assertEqual(code, 1 if broken else own, text)
                     self.assertEqual(world.calls("fired"), [["daemon-reload", ""]] if broken else [])
-                    self.assertEqual(world.installed(), TEN)
+                    self.assertEqual(world.installed(), TWELVE)
                     self.assertEqual(self.words(world)[0], "units-failed" if broken else "units-installed")
 
     # ----- quiet runs, and a repair that touches nothing else
@@ -1376,7 +1380,7 @@ class Units(unittest.TestCase):
     def test_u12_a_repair_restarts_nothing(self):
         world = self.never_switched_on("board-status.service", "board-status.timer", "page.service")
         self.assertEqual(world.poll()[0], 0)
-        self.assertEqual((world.installed(), world.timers(0)), (TEN, ON_THREE))
+        self.assertEqual((world.installed(), world.timers(0)), (TWELVE, ON_FOUR))
         self.assertEqual(world.restarts(), [], "no restart, start or stop")
 
     def test_u13_a_repair_while_the_page_is_unwell_rolls_nothing_back(self):
@@ -1386,25 +1390,25 @@ class Units(unittest.TestCase):
                 before = world.head()
                 world.how["broken_always"] = True
                 code, text = world.deploy("auto") if how == "auto" else world.deploy()
-                self.assertEqual((code, world.head(), world.installed()), (0, before, TEN), text)
+                self.assertEqual((code, world.head(), world.installed()), (0, before, TWELVE), text)
                 self.assertFalse((world.state / "failed").exists())
                 self.assertEqual((self.words(world), world.restarts()), (["units-installed"], []))
 
     # ----- what a person did
 
     def test_u14_a_timer_turned_off_by_a_person_stays_off(self):  # with U15: stopped only
-        for verb, enabled in ((("disable", "--now"), ON_TWO), (("stop",), ON_THREE)):
+        for verb, enabled in ((("disable", "--now"), NO_BOARD), (("stop",), ON_FOUR)):
             with self.subTest(verb=verb[0]):
                 world = World(self)
                 world.lab_running()
                 world.person(*verb, BOARD_TIMER)
-                self.assertEqual((world.timers(0), world.timers(1)), (enabled, ON_TWO))
+                self.assertEqual((world.timers(0), world.timers(1)), (enabled, NO_BOARD))
                 for _ in range(3):
                     self.assertEqual(world.poll(), (0, "", []))
                 world.commit("docs", {"docs/a.md": "a\n"}, push=True)
                 self.assertEqual(world.poll()[0], 0)
                 self.assertEqual(world.poll()[0], 0)
-                self.assertEqual((world.timers(0), world.timers(1)), (enabled, ON_TWO))
+                self.assertEqual((world.timers(0), world.timers(1)), (enabled, NO_BOARD))
 
     def test_u16_a_monitor_turned_off_is_not_switched_on_by_a_lost_note(self):
         world = World(self)
@@ -1412,24 +1416,25 @@ class Units(unittest.TestCase):
         world.person("disable", "--now", f"{TEST_UNITS}-monitor.timer")
         (world.state / "units.json").unlink()
         code, text, calls = world.poll()
-        self.assertEqual((code, calls), (0, [["daemon-reload"], ["enable", "--now", BOARD_TIMER]]), text)
-        self.assertEqual(world.timers(0), ["board-status.timer", "deploy.timer"])
+        self.assertEqual((code, calls), (0, [["daemon-reload"], ["enable", "--now", BOARD_TIMER],
+                                             ["enable", "--now", DEV_UNIT]]), text)
+        self.assertEqual(world.timers(0), ["board-status.timer", "deploy.timer", "devstate.timer"])
 
     def test_u19_a_timer_removed_by_a_merge_and_added_again_is_switched_on_again(self):
         script = (HERE / "deploy").read_text()
-        without = re.sub(r'    "board-status\.(service|timer)": .*\n', "", script).replace(', "board-status.timer")', ")")
+        without = re.sub(r'    "board-status\.(service|timer)": .*\n', "", script).replace(' "board-status.timer",', "")
         self.assertEqual(script.count("\n") - without.count("\n"), 2)
         world = World(self)
         world.lab_running()
         world.commit("the board status goes", {DEPLOY: without}, removed=list(BOARD), push=True)
         self.assertEqual(world.poll()[0], 0)
         self.assertEqual(world.poll(), (0, "", []))
-        self.assertEqual(world.installed(), TEN, "the files stay; the README says who removes them")
+        self.assertEqual(world.installed(), TWELVE, "the files stay; the README says who removes them")
         world.person("disable", "--now", BOARD_TIMER)
         world.commit("the board status comes back", {DEPLOY: script, **BOARD}, push=True)
         for _ in range(2):
             self.assertEqual(world.poll()[0], 0)
-        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TEN, ON_THREE, ON_THREE))
+        self.assertEqual((world.installed(), world.timers(0), world.timers(1)), (TWELVE, ON_FOUR, ON_FOUR))
 
     def test_u24_the_units_of_a_failed_commit_are_not_installed(self):
         world = self.never_switched_on("page.service")
@@ -1456,7 +1461,7 @@ class Units(unittest.TestCase):
             time.sleep(0.05)
         run.kill()
         self.assertEqual(run.wait(), -signal.SIGKILL)
-        self.assertEqual(world.installed(), TEN, "the file was written before the kill")
+        self.assertEqual(world.installed(), TWELVE, "the file was written before the kill")
         world.set_how()
         code, text, calls = world.poll()
         self.assertEqual((code, calls), (0, [["daemon-reload"]]), text)
@@ -1470,9 +1475,9 @@ class Units(unittest.TestCase):
                 world.person("disable", "--now", BOARD_TIMER)
                 (world.state / "units.json").write_text(json.dumps({"on": on, "open": False}))
                 code, text, _ = world.poll()
-                self.assertEqual((code, world.timers(0)), (0, ON_THREE), text)
+                self.assertEqual((code, world.timers(0)), (0, ON_FOUR), text)
                 self.assertEqual(json.loads((world.state / "units.json").read_text()),
-                                 {"on": ["board-status.timer"], "open": False})
+                                 {"on": ["board-status.timer", "devstate.timer"], "open": False})
 
     def test_an_install_by_hand_switches_every_timer_on_and_notes_it(self):
         world = World(self)
@@ -1481,10 +1486,10 @@ class Units(unittest.TestCase):
             world.person("disable", "--now", f"{TEST_UNITS}-{timer}")
         (world.state / "units.json").unlink()
         code, text = world.deploy("install")
-        self.assertEqual((code, world.timers(0)), (0, ON_THREE), text)
+        self.assertEqual((code, world.timers(0)), (0, ON_FOUR), text)
         world.person("disable", "--now", BOARD_TIMER)
         self.assertEqual(world.poll(), (0, "", []))
-        self.assertEqual(world.timers(0), ON_TWO)
+        self.assertEqual(world.timers(0), NO_BOARD)
 
     # ----- the test's own names, and the timers themselves
 
@@ -2870,10 +2875,7 @@ class Monitor(unittest.TestCase):
             print(f"\nL5: a costly round with 200 checkouts and 5000 scratch entries {costly:.3f} s", file=sys.stderr)
 
 
-TWELVE = sorted(TEN + ["devstate.service", "devstate.timer"])
-ON_FOUR = sorted(ON_THREE + ["devstate.timer"])
 DEV_SERVICE, DEV_TIMER = (f"infra/prod-server/agent-percent-devstate.{kind}" for kind in ("service", "timer"))
-DEV_UNIT = f"{TEST_UNITS}-devstate.timer"
 # The paths this change (AP-77) holds; item 2 of its Definition of Done holds them to group `nothing`.
 OWN_CHANGE = ["infra/prod-server/deploy", "infra/prod-server/test_deploy.py", "infra/prod-server/test_deploy_live.py",
               "infra/prod-server/seen_to_fail_deploy.py", "infra/prod-server/testdata/deploy-1d985de-to-defeabf.diff",
@@ -3006,7 +3008,7 @@ class Devstate(unittest.TestCase):
 
     def test_a_commit_that_lists_the_exporter_without_its_files_installs_the_rest_and_switches_nothing_on(self):
         """AP-68's rule, unchanged: a unit the commit lacks stays as it is, and a timer without its file is not due."""
-        world = World(self, before={DEPLOY: old_script("defeabf")})
+        world = World(self, before={DEPLOY: old_script("defeabf"), DEV_SERVICE: None, DEV_TIMER: None})
         world.lab_running()
         world.commit("the script alone", {DEPLOY: (HERE / "deploy").read_text()}, push=True)
         for _ in range(2):
