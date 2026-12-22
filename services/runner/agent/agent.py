@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[3]
 RESULTS = ROOT / "services" / "runner" / "results"
 sys.path[:0] = [str(ROOT / "services" / "runner" / "lab"), str(ROOT / "tools")]
 from check_private import IP4, IP6, Scan  # noqa: E402
-from pilot import read_route  # noqa: E402
+from lab import USED  # noqa: E402  the groups that the judge opens first: one list, the lab's own (AP-52 condition 16)
+from pilot import read_route, route_text  # noqa: E402
 
 MODEL = "sonnet"
 THINKING = 240  # seconds for one thought of the model, which runs elsewhere; the guard has GUARD
@@ -33,6 +34,27 @@ GUARD = 120
 STALL = 90
 FIRST_ROUTE = "level 2\nstart 608 48 270\ngo 608 -300\n"
 WITHHELD = "(text withheld)"
+
+# When the agent is stuck, and what it does then (AP-52). Code decides both, never the model; services/runner/README.md
+# states every number with its value.
+STUCK_IDEAS = 10  # finished ideas in a row without a better attempt
+WALL_IDEAS = 5  # of those, at least so many ended with the most keys of them within WALL_RADIUS of one place
+WALL_RADIUS = 256  # map units
+CELL = 128  # map units: the side of the square that a stop's fingerprint names
+MODE_IDEAS = 3  # ideas in one mode of the search, unless one of them ends as an idea of the spell already ended
+REFLIES = 3  # earlier attempts that `again` flies once more, without a model, before its first thought
+STEP_BACK = 10  # orders before the wall where `back` begins anew; 10 more at each round of the modes
+STUCK_CAP = 600  # characters of the STUCK block of a prompt
+WAY_CAP = 300  # characters of the way that `around` puts into a prompt
+MODES = ("again", "back", "around")
+REFUSED = ("died", "stood")  # the stops that the same orders reach again (pilot.py); the others go on when made longer
+PLACES = [("the start", (608, 48)), ("the blue key", (1504, -960)), ("the red key", (672, -2960)),
+          ("the yellow key", (2272, 768)), ("the exit", (1840, 1248))]
+DOING = {"again": "try my attempts that got furthest again", "back": "go back to an earlier point and change the way from there",
+         "around": "look on the map for a way around"}
+ASKING = {"again": "Your idea changes the attempt that got furthest (given as the LAST ATTEMPT when it is not the best).",
+          "back": "Your orders replace the best route from order {cut} on, before the wall: find another way from there.",
+          "around": "Use the way around that the map gave (WHAT YOU FOUND), or name another order of the goals."}
 
 TEXT, NUMBER = {"type": "string"}, {"type": "number"}
 LOOK = {"type": "object", "additionalProperties": False, "required": ["what", "x", "y"], "properties": {
@@ -79,6 +101,10 @@ class Stop(Exception):
         super().__init__(text)
         self.why = why
         self.tokens = tokens  # what a thought cost before it failed: 0 when no model was started, None when unknown
+
+
+class GiveUp(Exception):
+    """An idea is given up, and the agent goes on with the next one: every route it wrote repeats a known failure."""
 
 
 def away(*_):
@@ -181,8 +207,13 @@ def shown(text):
 def lines(path):
     """(the whole records of a file of one JSON object on each line, the numbers of the damaged lines)."""
     found, damaged = [], []
-    if path.exists():
-        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+    # Only a regular file: a folder would crash the reading and a pipe would block it; either counts as no file.
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    except OSError:
+        text = ""
+    if text:
+        for number, line in enumerate(text.splitlines(), 1):
             try:
                 record = json.loads(line)
             except ValueError:
@@ -199,6 +230,148 @@ def write(path, text):
     new = path.with_suffix(".new")
     new.write_text(text)
     new.rename(path)
+
+
+# How an attempt ended, in the words of pilot.py and lab.py; the result text of an idea holds the same words.
+DIED = re.compile(r"died at order (\d+) \((\w+)\), \((-?\d+), (-?\d+), -?\d+\)")
+STOOD = re.compile(r"order (\d+) \((\w+)\) not done at \((-?\d+), (-?\d+), -?\d+\)")
+ENDED = {"the level was not left": "ended", "the level is finished": "finished"}
+RESULT = re.compile(r"It ended: (.*), reached \[(.*?)\], ")
+ANSWER = ("better", "died", "done", "end", "film_seconds", "left", "length", "orders", "place", "reached", "route", "score",
+          "time", "times", "tried")  # what the agent reads of the lab's answer to a flight
+
+
+def numeric(value):
+    """A finite number, or None: a bool, a text or None is no number here."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def pair(value):
+    return [round(value[0]), round(value[1])] if isinstance(value, (list, tuple)) and len(value) >= 2 and all(
+        numeric(v) is not None for v in value[:2]) else None
+
+
+def stop_of(idea):
+    """Where and how a finished idea's attempt stopped: {keys, how, order, kind, at, left}, or None when it cannot be
+    told (an old wording, a text that does not parse, an idea not tried). Read from the idea's result text, which every
+    version of the agent wrote from the lab's `end`; `at` of an end without a place in its words is `end_at`."""
+    if idea.get("end") != "done" or not isinstance(idea.get("result"), str):
+        return None
+    found = RESULT.search(idea["result"])
+    if not found:
+        return None
+    end = found[1]
+    reached = idea.get("reached")
+    keys = len(reached) if isinstance(reached, list) else len(re.findall(r"'[a-z ]+'", found[2]))
+    for how, pattern in (("died", DIED), ("stood", STOOD)):
+        words = pattern.fullmatch(end)
+        if words:
+            return {"keys": keys, "how": how, "order": int(words[1]), "kind": words[2],
+                    "at": [int(words[3]), int(words[4])], "left": numeric(idea.get("left"))}
+    at = pair(idea.get("end_at"))
+    if end in ENDED and at:
+        return {"keys": keys, "how": ENDED[end], "order": None, "kind": None, "at": at, "left": numeric(idea.get("left"))}
+    return None
+
+
+def score_of(stop):
+    """The lab's order of attempts that did not finish: more keys, then less way left. None without a measure."""
+    return None if stop["left"] is None else (stop["keys"], -stop["left"])
+
+
+def fingerprint(stop):
+    return stop and (stop["keys"], stop["how"], stop["kind"], stop["at"][0] // CELL, stop["at"][1] // CELL)
+
+
+def median(values):
+    values = sorted(values)
+    return values[len(values) // 2] if values else None
+
+
+def find_wall(run):
+    """The wall of STUCK_IDEAS finished ideas (pairs of idea and stop): at least WALL_IDEAS of the stops with the most
+    keys of them lie within WALL_RADIUS of one of those stops. None when there is no such place."""
+    stops = [stop for _, stop in run if stop]
+    if not stops:
+        return None
+    keys = max(stop["keys"] for stop in stops)
+    stops = [stop for stop in stops if stop["keys"] == keys]
+    near = max(([other for other in stops if math.dist(other["at"], stop["at"]) <= WALL_RADIUS] for stop in stops), key=len)
+    if len(near) < WALL_IDEAS:
+        return None
+    scores = [score_of(stop) for stop in near if score_of(stop) is not None]
+    return {"keys": keys, "at": [median(s["at"][0] for s in near), median(s["at"][1] for s in near)],
+            "order": median(s["order"] for s in near if s["order"] is not None), "top": max(scores, default=None)}
+
+
+def further(stop, wall):
+    """A new place of death: further along by the judge's order than every stop of the wall, and away from it."""
+    mine = score_of(stop)
+    return math.dist(stop["at"], wall["at"]) > WALL_RADIUS and mine is not None and (wall["top"] is None or mine > wall["top"])
+
+
+def spell(ideas):
+    """(the stuck spell that the history ends in, or None; the ideas that ended a spell, as (number, how)).
+
+    A spell begins when the last STUCK_IDEAS finished ideas have no better attempt and a wall (`find_wall`); it ends
+    with a better attempt, a stop with more keys than the wall, or a new place further along (`further`). Ideas that
+    were given up count neither way. `since` is the number of the first idea of the spell."""
+    run, wall, outs = [], None, []
+    for idea in ideas:
+        if idea.get("end") != "done":
+            continue
+        stop = stop_of(idea)
+        if idea.get("better") is True:
+            if wall:
+                outs.append((idea.get("number"), "better"))
+            run, wall = [], None
+            continue
+        if wall and stop and (stop["keys"] > wall["keys"] or further(stop, wall)):
+            outs.append((idea.get("number"), "keys" if stop["keys"] > wall["keys"] else "place"))
+            run, wall = [(idea, stop)], None
+            continue
+        run.append((idea, stop))
+        if wall is None and len(run) >= STUCK_IDEAS:
+            wall = find_wall(run[-STUCK_IDEAS:])
+            if wall:
+                wall["since"] = run[-STUCK_IDEAS][0].get("number")
+                run = run[-STUCK_IDEAS:]
+    if wall:
+        there = [(idea, stop) for idea, stop in run if stop and stop["keys"] == wall["keys"]
+                 and math.dist(stop["at"], wall["at"]) <= WALL_RADIUS]
+        wall["there"] = [idea.get("number") for idea, _ in there]
+    return wall, outs
+
+
+def next_step(ideas, wall):
+    """The step of the search for the next idea of a spell: 0, 1, 2 ... in the order of MODES, from the whole history,
+    so that a new run goes on where the last one stopped. A step lasts MODE_IDEAS ideas, or ends at once with an idea
+    that ended the way an earlier idea of the spell ended."""
+    moded = [idea for idea in ideas if numeric(idea.get("number")) is not None and idea["number"] >= wall["since"]
+             and isinstance(idea.get("step"), int) and not isinstance(idea["step"], bool) and idea.get("end") != "open"]
+    if not moded:
+        return 0
+    last = moded[-1]
+    mine = fingerprint(stop_of(last))
+    earlier = [fingerprint(stop_of(idea)) for idea in ideas if numeric(idea.get("number")) is not None
+               and wall["since"] <= idea["number"] < last["number"]]
+    if sum(idea["step"] == last["step"] for idea in moded) >= MODE_IDEAS or (mine and mine in earlier):
+        return last["step"] + 1
+    return last["step"]
+
+
+def place_name(at, keys):
+    """The wall in plain words from a fixed table: the nearest of the start and the goals, and the next goal."""
+    near = min(PLACES, key=lambda place: math.dist(place[1], at))[0]
+    goal = PLACES[min(keys, len(PLACES) - 2) + 1][0]
+    return f"near {near}" if near == goal else f"near {near}, on the way to {goal}"
+
+
+def capped(text, most):
+    """A text of at most `most` characters, cut at a comma or a space."""
+    if len(text) <= most:
+        return text
+    return text[:most - 4].rsplit(",", 1)[0].rsplit(" ", 1)[0] + " ..."
 
 
 class Agent:
@@ -224,6 +397,11 @@ class Agent:
         self.number = max([int(path.stem) for path in (results / "out").glob("*.json")], default=0)
         self.level = json.loads((results / "level.json").read_text())
         self.best = self.last = None
+        # Each start is a run with a number one above the history's: a clock that steps back cannot merge two runs.
+        self.run_number = max((idea["run"] for idea in self.ideas if numeric(idea.get("run")) is not None), default=0) + 1
+        self.told = None  # the spell and step that the page was last told of
+        self.furthest = None  # in `again`: the attempt that got furthest among those flown again
+        self.block = ""  # the STUCK block of the idea's prompts
 
     def recover(self):
         """Ideas that the story names and the notes do not: earlier versions saved an idea only when it was tried to its
@@ -258,7 +436,16 @@ class Agent:
         except BaseException:  # nobody will read the answer: the lab does not begin the order, or stops it
             (self.results / "in" / f"{number}.withdrawn").touch()
             raise
-        return json.loads(answer.read_text())
+        # An answer that cannot be read, or of another shape, is an answer with an error: never a crash or a wait.
+        try:
+            found = json.loads(answer.read_text(encoding="utf-8", errors="replace")) if answer.is_file() else None
+        except (OSError, ValueError):
+            found = None
+        if isinstance(found, dict) and ("error" in found or (all(name in found for name in ANSWER) if order["do"] == "try"
+                                                             else isinstance(found.get("found"), list)
+                                                             and all(isinstance(line, str) for line in found["found"]))):
+            return found
+        return {"error": "the answer of the game could not be read"}
 
     def beat(self):
         try:
@@ -276,7 +463,7 @@ class Agent:
         waiting. A look or a judgement goes over the fixed map, so for those the beat alone counts."""
         began = moved = time.time()
         seen = None
-        while not answer.exists():
+        while not os.path.lexists(answer):  # a link to nowhere is there, and cannot be read
             now, beat = time.time(), self.beat()
             if beat is None or now - beat["at"] > STALL:
                 if now - max(began, beat["at"] if beat else 0) > STALL:
@@ -321,7 +508,7 @@ class Agent:
             f"- {idea.get('idea', 'An idea without a name.')} Result: {idea['result']} Lesson: {idea.get('lesson', '')}"
             if idea["end"] == "done" else f"- {idea.get('idea', 'An idea without a name.')} Given up: {idea.get('why', '')}"
             for idea in self.ideas[-12:] if idea["end"] != "open")
-        return text
+        return text + ("\n\n" + self.block if self.block else "")
 
     def think(self, idea, prompt, schema):
         """One thought for an idea; its tokens go into the idea's record at once, also when the thought fails."""
@@ -371,7 +558,7 @@ class Agent:
             found.append(f"{look}: " + "; ".join(reply.get("found", [reply.get("error", "")])))
         return question, "\n".join(found)
 
-    def invent(self, idea, question, found):
+    def invent(self, idea, question, found, plan=None):
         self.tell("thinking", about="working out an idea")
         ask = (self.state() + f"\n\nYOUR QUESTION: {question}\nWHAT YOU FOUND:\n{found}\n\nNow one idea. `idea`: what you "
                "try. `reason`: why it should work. `base`: change the best or the last route. `replace_from`, `replace_to`: "
@@ -379,29 +566,69 @@ class Agent:
                "for both. Orders after replace_to stay. `orders`: the new orders, as many as the way needs, up to 25. "
                "`search_seconds`: 0, or up to 60 to let a script try small changes if a fight or a corner goes wrong. "
                "`x`, `y`: the place the idea is about.")
-        problem = ""
+        problem, same = "", None
         for _ in range(3):
             answer = self.think(idea, ask + problem, IDEA)
-            base = self.best if answer["base"] == "best" else self.last
+            base = self.base(answer, plan)
             lines = base["route"].splitlines()
             head, orders = lines[:2], lines[2:]
             first = min(max(1, answer["replace_from"]), len(orders) + 1)
-            orders[first - 1:max(first - 1, answer["replace_to"])] = [str(order) for order in answer["orders"][:40]]
+            last = max(first - 1, answer["replace_to"])
+            if plan and plan["mode"] == "back":  # the code sets where the change begins, before the wall; the rest goes
+                first = min(plan["cut"], len(orders) + 1)
+                last = len(orders)
+            orders[first - 1:last] = [str(order) for order in answer["orders"][:40]]
             route = "\n".join(head + orders[:200]) + "\n"
             try:
                 read_route(route)
-                return answer, route, first - 1
             except ValueError as error:
-                problem = f"\n\nYour last answer could not be used: {error}. Write the orders exactly as described."
+                problem, same = f"\n\nYour last answer could not be used: {error}. Write the orders exactly as described.", None
+                continue
+            same = self.repeat(route, max(0, min(60, answer["search_seconds"])))
+            if same is None:
+                return answer, route, first - 1
+            problem = (f"\n\nThis route is the same as idea {same[0]} up to where that one "
+                       f"{'died' if same[1] == 'died' else 'stood still'}: it would end there again. Change an order before.")
+        if same:
+            raise GiveUp(f"Every route it wrote repeated idea {same[0]} up to where that one ended.")
         raise Stop("The agent stops: it could not put its idea into orders.")
+
+    def base(self, answer, plan):
+        """The attempt an idea changes: the model's choice, but in `again` the one that got furthest, and in `back` the best."""
+        if plan and plan["mode"] == "again" and self.furthest and self.furthest[0] == (plan["wall"]["since"], plan["step"]):
+            return self.furthest[1]
+        if plan and plan["mode"] == "back":
+            return self.best
+        return self.best if answer["base"] == "best" else self.last
+
+    def repeat(self, route, seconds):
+        """(number, how) of a finished idea whose route has the same orders as this one up to the order at which it died
+        or stood, so that this route would stop there again; else None. A list of what is known to fail: a filter of
+        cost, not a gate of safety (services/runner/README.md). A route that searches may get through where an idea that
+        searched less did not."""
+        new = route_text(read_route(route)).splitlines()
+        for idea in self.ideas:
+            stop = stop_of(idea)
+            if not stop or stop["how"] not in REFUSED or not isinstance(idea.get("route"), str):
+                continue
+            try:
+                old = route_text(read_route(idea["route"])).splitlines()
+            except ValueError:
+                continue
+            upto = (stop["order"] or 0) + 2  # the level and the start, then the orders up to the one at which it stopped
+            if len(new) >= upto and new[:upto] == old[:upto] and (seconds == 0 or (numeric(idea.get("search")) or 0) >= seconds):
+                return idea["number"], stop["how"]
+        return None
 
     def save(self):
         write(self.notes, "".join(json.dumps(idea) + "\n" for idea in self.ideas))
 
-    def attempt(self, idea, kept):
+    def attempt(self, idea, kept, plan=None):
         """One idea from the question to the result, written into `idea` as it goes."""
         question, found = self.wonder(idea)
-        answer, route, changed = self.invent(idea, question, found)
+        if plan and plan["mode"] == "around":
+            found = "\n".join(part for part in (found, self.around(plan)) if part)
+        answer, route, changed = self.invent(idea, question, found, plan)
         try:
             place = [coordinate(answer["x"]), coordinate(answer["y"])]
         except ValueError:
@@ -409,27 +636,147 @@ class Agent:
         idea |= {"idea": shown(answer["idea"]), "reason": shown(answer["reason"]), "place": place}
         self.save()
         self.tell("idea", number=idea["number"], text=idea["idea"], reason=idea["reason"], place=idea["place"])
-        result = self.fly(route, changed, max(0, min(60, answer["search_seconds"])))
+        idea["search"] = max(0, min(60, answer["search_seconds"]))
+        result = self.fly(route, changed, idea["search"])
         if "error" in result:
             idea |= {"result": "It could not be tried.", "failed": True}
             return
-        idea |= {"result": f"{verdict(result)} It ended: {result['end']}, reached "
-                           f"{[name for name, _ in result['reached']]}, {result['left']} units left.",
-                 "better": result["better"], "left": result["left"], "reached": result["reached"],
-                 "time": result["time"], "died": result["died"], "tried": result["tried"], "route": result["route"],
-                 "versions": self.level["versions"]}
+        self.record(idea, result)
         self.tried = idea
         if result["better"]:
             write(kept, json.dumps(result))
 
+    def record(self, idea, result):
+        idea |= {"result": f"{verdict(result)} It ended: {result['end']}, reached "
+                           f"{[name for name, _ in result['reached']]}, {result['left']} units left.",
+                 "better": result["better"], "left": result["left"], "reached": result["reached"],
+                 "time": result["time"], "died": result["died"], "tried": result["tried"], "route": result["route"],
+                 "end_at": pair(result["place"]), "versions": self.level["versions"]}
+
+    def situation(self, kept):
+        """None, or the plan of the next idea while the agent is stuck: {wall, step, mode, depth, cut}. Tells the page
+        when a spell begins or its mode changes; at the first idea of `again`, flies the furthest attempts again."""
+        self.block = ""
+        self.out()
+        wall, _ = spell(self.ideas)
+        if not wall:
+            return None
+        plan = self.plan_of(wall, next_step(self.ideas, wall))
+        mode, place = plan["mode"], place_name(wall["at"], wall["keys"])
+        if self.told != (wall["since"], plan["step"]):
+            self.told = (wall["since"], plan["step"])
+            self.tell("stuck", text=shown(f"I am stuck {place}: {len(wall['there'])} of my ideas ended there. "
+                                          f"Now I {DOING[mode]}."), place=wall["at"], ideas=len(wall["there"]), mode=mode)
+        if mode == "again" and not any(idea.get("step") == plan["step"] and idea["number"] >= wall["since"]
+                                       for idea in self.ideas):
+            self.refly(plan, kept)
+            if not spell(self.ideas)[0]:  # an attempt flown again was better
+                self.out()
+                return None
+        self.block = self.stuck_block(plan, place)
+        return plan
+
+    def out(self):
+        """Tells the page that a spell it was told of has ended."""
+        if self.told and not spell(self.ideas)[0]:
+            self.told = None
+            self.tell("unstuck", text=shown("Out of the wall: I got further."))
+
+    def plan_of(self, wall, step):
+        mode = MODES[step % len(MODES)]
+        rounds = max(1, (wall["order"] - key_order(self.best)) // STEP_BACK) if wall["order"] else 1
+        depth = STEP_BACK * (step // len(MODES) % rounds + 1)
+        orders = len(self.best["route"].splitlines()) - 2
+        return {"wall": wall, "step": step, "mode": mode, "depth": depth, "cut": max(1, (wall["order"] or orders) - depth)}
+
+    def stuck_block(self, plan, place):
+        """The STUCK block of the idea's two prompts, at most STUCK_CAP characters: the numbers of the ideas come last."""
+        wall = plan["wall"]
+        text = (f"STUCK: you are stuck {place}: {len(wall['there'])} of your ideas ended there. The search now: "
+                f"{plan['mode']}. " + ASKING[plan["mode"]].format(cut=plan["cut"]) + " Ideas that ended there: "
+                + ", ".join(str(n) for n in wall["there"]) + ".")
+        return capped(text, STUCK_CAP)
+
+    def refly(self, plan, kept):
+        """`again`: fly once more, without a model, the routes of the REFLIES finished ideas that stopped with the most keys
+        and at the highest order, not flown again in this spell. One that the judge finds better is the best: it is
+        written to best.json and kept as an idea of its own, with tokens 0, which ends the spell."""
+        wall, best = plan["wall"], self.best
+        flown = {n for idea in self.ideas if idea["number"] >= wall["since"] and isinstance(idea.get("reflown"), list)
+                 for n in idea["reflown"]}
+        chosen = sorted((idea for idea in self.ideas if stop_of(idea) and isinstance(idea.get("route"), str)
+                         and idea["route"] != best["route"] and idea["number"] not in flown),
+                        key=lambda idea: (stop_of(idea)["keys"], stop_of(idea)["order"] or 0, idea["number"]),
+                        reverse=True)[:REFLIES]
+        plan["reflown"], furthest = [idea["number"] for idea in chosen], None
+        for old in chosen:
+            self.tell("again", idea=old["number"])
+            result = self.fly(old["route"])
+            if "error" in result:
+                continue
+            if furthest is None or (result["score"], result["done"]) > (furthest["score"], furthest["done"]):
+                furthest = result
+            if result["better"]:
+                idea = {"number": self.next_number(), "end": "done", "again": old["number"], "tokens": 0, "uncounted": 0,
+                        "run": self.run_number, "idea": shown(f"I fly my attempt of idea {old['number']} again."),
+                        "reason": shown("The judge measures it anew."), "place": None}
+                self.record(idea, result)
+                self.ideas.append(idea)
+                self.save()
+                self.tell("idea", number=idea["number"], text=idea["idea"], reason=idea["reason"], place=None)
+                self.tell("result", number=idea["number"], end="done", why=None, better=True, died=result["died"],
+                          time=result["time"], failed=False, tokens=0, uncounted=0)
+                write(kept, json.dumps(result))  # the attempt flown again is the best now
+                self.tried = idea
+                break
+        if furthest:
+            self.last = furthest
+            self.furthest = ((wall["since"], plan["step"]), furthest)
+
+    def around(self, plan):
+        """`around`: a way from before the wall to the next goal, from the map: with the groups of USED opened first, as
+        the judge measures, and with every group only when there is none. Its words, at most WAY_CAP characters."""
+        wall, best = plan["wall"], self.best
+        start = wall["at"]
+        for line in best.get("times", []):
+            found = re.match(r"(\d+): .* at \((-?\d+), (-?\d+)\)$", line)
+            if found and wall["order"] and int(found[1]) == wall["order"] - 1:
+                start = [int(found[2]), int(found[3])]
+        keys = [name.split()[0] for name, _ in best["reached"] if name.endswith("key")]
+        goal = list(PLACES[min(len(keys), len(PLACES) - 2) + 1][1])
+        every = sorted({int(group) for line in self.level.get("switches", []) if isinstance(line, str)
+                        for group in re.findall(r"group (\d+)", line)})
+        for opened in (list(USED), every):
+            self.tell("look", what="way", place=start, to=goal)
+            reply = self.lab(do="look", what="way", at=start, to=goal, keys=keys, opened=opened)
+            found = reply.get("found") or []
+            if found and found[0].startswith("a way of"):
+                which = "the doors that the way needs" if opened == list(USED) else "every door"
+                return capped(f"A WAY AROUND, from the map with {which} opened: {found[0]}", WAY_CAP)
+        return "A WAY AROUND: the map shows none from before the wall."
+
+    def totals(self):
+        """What this run cost and gave, for its `rest` event, so that the tokens of each run are in its record."""
+        mine = [idea for idea in self.ideas if idea.get("run") == self.run_number]
+        numbers = {idea["number"] for idea in mine}
+        modes = []
+        for idea in mine:
+            if idea.get("mode") in MODES and idea["mode"] not in modes[-1:]:
+                modes.append(idea["mode"])
+        return {"tokens": sum(numeric(idea.get("tokens")) or 0 for idea in mine),
+                "uncounted": sum(numeric(idea.get("uncounted")) or 0 for idea in mine), "ideas": len(mine),
+                "better": sum(idea.get("better") is True for idea in mine),
+                "new_places": sum(how == "place" and n in numbers for n, how in spell(self.ideas)[1]),
+                "stuck": sum("step" in idea for idea in mine), "modes": modes}
+
     def run(self, limit):
         kept = self.results / "best.json"
-        try:
-            start = json.loads(kept.read_text())["route"]
-            read_route(start)
-        except FileNotFoundError:
-            start = FIRST_ROUTE
-        except (ValueError, KeyError, TypeError):
+        start = FIRST_ROUTE
+        try:  # only a regular file: a folder or a pipe counts as no best, and a damaged one as the first route
+            if kept.is_file():
+                start = json.loads(kept.read_text(encoding="utf-8", errors="replace"))["route"]
+                read_route(start)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             print("best.json is damaged; the agent begins with the first route", file=sys.stderr, flush=True)
             start = FIRST_ROUTE
         self.tell("start", ideas=len(self.ideas), thinking=bool(limit))
@@ -440,14 +787,22 @@ class Agent:
         if not limit:  # only the best attempt, again and again
             raise Stop("Nobody is connected.", "away")
         for _ in range(limit):
+            plan = self.situation(kept)
             # The idea has its number, and a line in the notes, before the first token is spent on it: however it ends,
             # it is kept with its tokens and how it ended, and its number is never used again.
-            idea = {"number": self.next_number(), "end": "open", "tokens": 0, "uncounted": 0, "before": self.best["left"]}
+            idea = {"number": self.next_number(), "end": "open", "tokens": 0, "uncounted": 0, "before": self.best["left"],
+                    "run": self.run_number}
+            if plan:
+                idea |= {"step": plan["step"], "mode": plan["mode"], "depth": plan["depth"]}
+                if "reflown" in plan:
+                    idea["reflown"] = plan["reflown"]
             self.ideas.append(idea)
             self.save()
             try:
-                self.attempt(idea, kept)
+                self.attempt(idea, kept, plan)
                 idea["end"] = "done"
+            except GiveUp as given:  # no attempt, and the next idea follows
+                idea |= {"end": "abandoned", "why": str(given)}
             except BaseException as stop:
                 idea["end"] = "abandoned"
                 idea["why"] = (str(stop) if isinstance(stop, Stop) else "The maintainer left."
@@ -459,7 +814,18 @@ class Agent:
                           better=idea.get("better", False), died=idea.get("died", False), time=idea.get("time"),
                           failed=idea.get("failed", False),
                           tokens=idea["tokens"], uncounted=idea["uncounted"])
+                self.out()
         raise Stop("That was the last idea of this session.", "done")
+
+
+def key_order(result):
+    """The number of the order during which an attempt took its last key: `back` steps back no further than that."""
+    keys = [at for name, at in result.get("reached", []) if name.endswith("key")]
+    for line in result.get("times", []) if keys else []:
+        found = re.match(r"(\d+): .* done at ([0-9.]+) s", line)
+        if found and float(found[2]) >= keys[-1]:
+            return int(found[1])
+    return 0
 
 
 def verdict(result):
@@ -491,11 +857,11 @@ def main():
     except (Stop, KeyboardInterrupt) as stop:
         why = getattr(stop, "why", "away")
         if agent:
-            agent.tell("rest", why=why, text=str(stop) or "The maintainer left.")
+            agent.tell("rest", why=why, text=str(stop) or "The maintainer left.", **agent.totals())
         print(str(stop) or "stopped")
     except Exception as error:
         if agent:
-            agent.tell("rest", why="fault", text="The agent stopped because of a fault in its program.")
+            agent.tell("rest", why="fault", text="The agent stopped because of a fault in its program.", **agent.totals())
         raise error
 
 
