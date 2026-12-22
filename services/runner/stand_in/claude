@@ -1,44 +1,126 @@
 #!/usr/bin/env python3
-"""A stand-in for the model in the replay of AP-52 (conditions 8 and 10 of runs/AP-52/05-plan-decision.md).
+"""A stand-in for the model in the replay of AP-52 (conditions 8, 10 and 24 of runs/AP-52/05- and 10-plan-decision.md).
 
 It answers only the agent's thoughts, the calls that carry --json-schema: the question with a fixed one and no look-up,
 the idea with the next of the fixed answers in STAND_IN_ANSWERS (one JSON object on each line), in turn, with 0 tokens.
-Every other call, the usage guard's question included, gets exit code 1 and no output, so the guard's shared cache is
-never fed. It counts the thoughts it answered and the calls it refused in STAND_IN_COUNTS. It reads no map and no
-result. Put its folder first on PATH only in the environment of the replay's own `show think`."""
+Every other call gets exit code 1 and no output, so the usage guard's shared cache is never fed. It counts in
+STAND_IN_COUNTS the thoughts it answered and the calls it refused, in two kinds: `refused_guard` for the usage guard's
+own question (its PROBE, imported from .claude/hooks/usage_guard.py, never copied) and `refused_other` for any other.
+A thought it cannot answer, because the answers cannot be read, gets exit code 1 too and counts as `unanswered`.
+
+Both files are opened without following a link and without waiting for a pipe, and only when they are regular files;
+one that cannot be read counts as missing, a line of another shape is skipped, and each is said so on stderr. It reads
+no map and no result. Put its folder first on PATH only in the environment of the replay's own `show think`."""
 import json
 import os
+import stat
 import sys
+from pathlib import Path
+
+try:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / ".claude" / "hooks"))
+    from usage_guard import PROBE
+    GUARD = PROBE[1:]  # the arguments after the program's name
+except (ImportError, AttributeError, TypeError):
+    GUARD = None
+
+
+def say(text):
+    print(f"stand-in: {text}", file=sys.stderr)
+
+
+def read(path):
+    """The text of a regular file, or None when it is not one or cannot be read."""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            return None
+        chunks = []
+        while chunk := os.read(handle, 1 << 20):
+            chunks.append(chunk)
+    except OSError:
+        return None
+    finally:
+        os.close(handle)
+    return b"".join(chunks).decode("utf-8", errors="replace")
 
 
 def count(name):
     path = os.environ.get("STAND_IN_COUNTS")
     if not path:
         return 0
+    text = read(path)
     try:
-        with open(path, encoding="utf-8") as file:
-            counts = json.load(file)
-    except (OSError, ValueError):
+        counts = json.loads(text) if text else {}
+    except ValueError:
+        counts = None
+    if not isinstance(counts, dict):
+        say("the counts are of another shape: counted as missing")
         counts = {}
-    counts = counts if isinstance(counts, dict) else {}
+    counts = {key: value for key, value in counts.items() if isinstance(value, int) and not isinstance(value, bool)}
     counts[name] = counts.get(name, 0) + 1
-    with open(path, "w", encoding="utf-8") as file:
-        json.dump(counts, file)
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
+    except OSError:
+        say("the counts cannot be written")
+        return counts[name]
+    try:
+        if stat.S_ISREG(os.fstat(handle).st_mode):
+            os.ftruncate(handle, 0)
+            os.write(handle, json.dumps(counts).encode())
+        else:
+            say("the counts cannot be written")
+    finally:
+        os.close(handle)
     return counts[name]
 
 
+def answers():
+    """The fixed answers, or [] when the file cannot be read; lines of another shape are skipped."""
+    text = read(os.environ.get("STAND_IN_ANSWERS", ""))
+    if text is None:
+        say("the answers cannot be read: counted as missing")
+        return []
+    found, skipped = [], 0
+    for line in text.splitlines():
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            answer = None
+        if isinstance(answer, dict):
+            found.append(answer)
+        elif line.strip():
+            skipped += 1
+    if skipped:
+        say(f"{skipped} lines of the answers of another shape skipped")
+    if not found:
+        say("the answers hold no answer: counted as missing")
+    return found
+
+
 def main(arguments):
-    if "--json-schema" not in arguments[:-1]:
-        count("refused")
+    try:
+        schema = json.loads(arguments[arguments.index("--json-schema") + 1]) if "--json-schema" in arguments[:-1] else None
+    except ValueError:
+        schema = None
+    if not isinstance(schema, dict):
+        if GUARD is None:
+            say("the guard's question cannot be told: usage_guard.py cannot be read")
+        count("refused_guard" if GUARD is not None and arguments == GUARD else "refused_other")
         return 1
-    schema = json.loads(arguments[arguments.index("--json-schema") + 1])
     sys.stdin.read()
-    if "look" in schema.get("properties", {}):
+    properties = schema.get("properties")
+    if isinstance(properties, dict) and "look" in properties:
         answer = {"lesson": "", "question": "Where does it end this time?", "look": []}
     else:
-        with open(os.environ["STAND_IN_ANSWERS"], encoding="utf-8") as file:
-            answers = [json.loads(line) for line in file if line.strip()]
-        answer = answers[(count("ideas") - 1) % len(answers)]
+        fixed = answers()
+        if not fixed:
+            count("unanswered")
+            return 1
+        answer = fixed[(count("ideas") - 1) % len(fixed)]
     count("thoughts")
     print(json.dumps({"structured_output": answer, "usage": {"input_tokens": 0, "output_tokens": 0}}))
     return 0

@@ -18,7 +18,8 @@
         no replay starts from what an earlier one left behind
 
 Every file it reads is opened read-only, without following a link and without waiting for a pipe, and only when it is a
-regular file; one that cannot be read counts as missing. It writes only inside this clone."""
+regular file; one that cannot be read counts as missing, and a line or an idea of another shape is skipped; each is
+said so in the output, and none is repaired. It writes only inside this clone."""
 import json
 import math
 import os
@@ -101,16 +102,24 @@ def live(path):
     return 0
 
 
+def whole(idea):
+    """An idea with a number, an end and a route of their types; any other is skipped, never repaired."""
+    number = idea.get("number")
+    return (isinstance(number, int) and not isinstance(number, bool) and isinstance(idea.get("end"), str)
+            and isinstance(idea.get("route"), str))
+
+
 def fixture(path, first, last):
     text = read(path)
     if text is None:
         print("the file cannot be read: counted as missing; no fixture is written")
         return 1
     ideas, bad = records(text)
-    chosen = [{name: idea[name] for name in FIELDS if name in idea} for idea in ideas
-              if isinstance(idea.get("number"), int) and not isinstance(idea["number"], bool) and first <= idea["number"] <= last]
-    better = [idea for idea in ideas if isinstance(idea.get("number"), int) and not isinstance(idea["number"], bool)
-              and idea["number"] <= last and idea.get("better") is True and isinstance(idea.get("route"), str)]
+    kept = [idea for idea in ideas if whole(idea)]
+    if len(kept) < len(ideas):
+        print(f"{len(ideas) - len(kept)} ideas of another shape skipped (number, end or route missing or of another type)")
+    chosen = [{name: idea[name] for name in FIELDS if name in idea} for idea in kept if first <= idea["number"] <= last]
+    better = [idea for idea in kept if idea["number"] <= last and idea.get("better") is True]
     if not chosen or not better:
         print("no ideas in that range, or no better idea before it; no fixture is written")
         return 1
@@ -127,40 +136,39 @@ def shape(ideas, best):
     if not ideas:
         return "no ideas"
     for idea in ideas:
-        if not (isinstance(idea.get("route"), str) and isinstance(idea.get("result"), str)
+        if not (whole(idea) and isinstance(idea.get("result"), str)
                 and isinstance(idea.get("reached"), list) and "left" in idea and isinstance(idea.get("better"), bool)):
-            return f"idea {idea.get('number')} lacks route, result, reached, left or better"
+            return f"idea {idea.get('number')} lacks number, end, route, result, reached, left or better"
     if not isinstance(best, dict) or not isinstance(best.get("route"), str):
         return "best.json has no route"
     return None
 
 
-def seed(fixture_folder=FIXTURE, results=RESULTS):
+def load_fixture(folder=None):
+    """(ideas, best, what is wrong or None) of the fixture: unreadable files count as missing, nothing is repaired."""
+    folder = folder or FIXTURE
+    ideas, bad = records(read(folder / "ideas.jsonl"))
+    try:
+        best = json.loads(read(folder / "best.json") or "null")
+    except ValueError:
+        best = None
+    return ideas, best, "unreadable lines" if bad else shape(ideas, best)
+
+
+def seed(fixture_folder=None, results=None):
+    results = results or RESULTS
     if os.path.lexists(results):
         print(f"{results.name} is there already: `show forget` puts it away first")
         return 1
-    ideas, bad = records(read(fixture_folder / "ideas.jsonl"))
-    try:
-        best = json.loads(read(fixture_folder / "best.json") or "null")
-    except ValueError:
-        best = None
-    wrong = "unreadable lines" if bad else shape(ideas, best)
+    ideas, best, wrong = load_fixture(fixture_folder)
     if wrong:
-        print(f"the fixture is not of its shape ({wrong}); nothing is seeded")
+        print(f"the fixture is not of its shape ({wrong}): counted as missing; nothing is seeded")
         return 1
     results.mkdir(exist_ok=True)  # it was not there a moment ago
     (results / "ideas.jsonl").write_text("".join(json.dumps(idea) + "\n" for idea in ideas))
     (results / "best.json").write_text(json.dumps(best))
     print(f"seeded {len(ideas)} ideas and the best route into {results.name}")
     return 0
-
-
-def fixture_ideas():
-    ideas, bad = records(read(FIXTURE / "ideas.jsonl"))
-    best = json.loads(read(FIXTURE / "best.json") or "null")
-    if bad or shape(ideas, best):
-        raise SystemExit("the fixture is not of its shape")
-    return ideas, best
 
 
 def agent_module():
@@ -170,18 +178,28 @@ def agent_module():
 
 
 def orders_of(route, agent):
-    return agent.route_text(agent.read_route(route)).splitlines()
+    """The orders of a route as text, or None when the route cannot be read."""
+    try:
+        return agent.route_text(agent.read_route(route)).splitlines()
+    except ValueError:
+        return None
 
 
 def answers(dropped):
     """The stand-in's answers: each reproduces a recorded idea at the wall when it changes the best route."""
     agent = agent_module()
-    ideas, best = fixture_ideas()
+    ideas, best, wrong = load_fixture()
+    if wrong:
+        print(f"the fixture is not of its shape ({wrong}): counted as missing; no answers are written")
+        return 1
     wall, _ = agent.spell(ideas)
     if not wall:
-        print("the fixture has no wall")
+        print("the fixture has no wall; no answers are written")
         return 1
     base = orders_of(best["route"], agent)
+    if base is None:
+        print("the best route cannot be read; no answers are written")
+        return 1
     kept, left_out = [], []
     for idea in ideas:
         stop = agent.stop_of(idea)
@@ -191,7 +209,7 @@ def answers(dropped):
             left_out.append(idea["number"])
             continue
         mine = orders_of(idea["route"], agent)
-        if mine[:2] != base[:2]:
+        if mine is None or mine[:2] != base[:2]:
             left_out.append(idea["number"])
             continue
         old, new = base[2:], mine[2:]
@@ -212,32 +230,57 @@ def answers(dropped):
     return 0
 
 
+def results_file(results, name):
+    """The text of one of a replay's results files; one that cannot be read is said so and counts as missing."""
+    text = read(results / name)
+    if text is None:
+        print(f"{name} cannot be read: counted as missing")
+    return text
+
+
 def report(folder):
     agent = agent_module()
-    ideas, _ = fixture_ideas()
+    ideas, _, wrong = load_fixture()
+    if wrong:
+        print(f"the fixture is not of its shape ({wrong}): counted as missing; nothing is reported")
+        return 1
     wall, _ = agent.spell(ideas)
+    if not wall:
+        print("the fixture has no wall: no distance from it and no new place is told")
     results = Path(folder)
-    done, _ = records(read(results / "ideas.jsonl"))
+    done, bad = records(results_file(results, "ideas.jsonl"))
     run = max((idea.get("run") for idea in done if numeric(idea.get("run")) is not None), default=None)
     mine = [idea for idea in done if idea.get("run") == run]
+    odd = [idea for idea in mine if not (isinstance(idea.get("number"), int) and isinstance(idea.get("end"), str))]
+    if bad or odd:
+        print(f"ideas.jsonl: {bad} unreadable lines and {len(odd)} ideas of another shape (number or end) skipped")
+    mine = [idea for idea in mine if idea not in odd]
     for idea in mine:
         stop = agent.stop_of(idea)
-        away = round(math.dist(stop["at"], wall["at"])) if stop else None
+        away = round(math.dist(stop["at"], wall["at"])) if stop and wall else None
         left = numeric(idea.get("left"))
         band = next((name for name, low, high in BANDS if left is not None and low <= left <= high), "-")
-        further = bool(stop and (stop["keys"] > wall["keys"] or agent.further(stop, wall)))
+        further = bool(stop and wall and (stop["keys"] > wall["keys"] or agent.further(stop, wall))) if wall else "-"
         print(f"idea {idea['number']}: {idea['end']}, mode {idea.get('mode', '-')}, again {idea.get('again', '-')}, "
               f"keys {stop['keys'] if stop else '-'}, end {stop['how'] if stop else '-'} at order "
               f"{stop['order'] if stop else '-'}, left {left} ({band}), {away} units from the wall, better "
               f"{idea.get('better') is True}, new place {further}, tokens {idea.get('tokens')}")
-    told, _ = records(read(results / "story.jsonl"))
+    told, bad = records(results_file(results, "story.jsonl"))
+    if bad:
+        print(f"story.jsonl: {bad} unreadable lines skipped")
     print("stuck events:", [event.get("mode") for event in told if event.get("kind") == "stuck"],
           "unstuck events:", sum(event.get("kind") == "unstuck" for event in told),
           "re-flies told:", [event.get("idea") for event in told if event.get("kind") == "again"])
     rest = [event for event in told if event.get("kind") == "rest"][-1:]
     print("last rest:", {key: rest[0].get(key) for key in ("why", "tokens", "uncounted", "ideas", "better", "new_places",
                                                            "stuck", "modes")} if rest else None)
-    print("stand-in counts:", read(results / "stand-in-counts.json"))
+    try:
+        counts = json.loads(results_file(results, "stand-in-counts.json") or "null")
+    except ValueError:
+        counts = None
+    if counts is not None and not isinstance(counts, dict):
+        print("stand-in-counts.json is of another shape: counted as missing")
+    print("stand-in counts:", counts if isinstance(counts, dict) else None)
     return 0
 
 

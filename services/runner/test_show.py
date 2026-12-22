@@ -5099,7 +5099,7 @@ class ReplayFixture(unittest.TestCase):
         return folder
 
     def test_seed_makes_fresh_results_from_the_fixture_only(self):
-        idea = {"number": 4, "route": "r", "result": "x", "reached": [], "left": 1, "better": False}
+        idea = {"number": 4, "end": "done", "route": "r", "result": "x", "reached": [], "left": 1, "better": False}
         folder = self.fixture(json.dumps(idea) + "\n", json.dumps({"route": "r"}))
         results = self.folder / "results"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -5109,7 +5109,7 @@ class ReplayFixture(unittest.TestCase):
             self.assertEqual(self.replay.seed(folder, results), 1)  # never over what an earlier run left
 
     def test_seed_refuses_a_fixture_of_another_shape(self):
-        idea = {"number": 4, "route": "r", "result": "x", "reached": [], "left": 1, "better": False}
+        idea = {"number": 4, "end": "done", "route": "r", "result": "x", "reached": [], "left": 1, "better": False}
         for ideas, best in ((json.dumps(dict(idea, route=5)) + "\n", '{"route": "r"}'), (json.dumps(idea) + "\n", "[1]"),
                             ("\xff\n", '{"route": "r"}'), ("", '{"route": "r"}'), (json.dumps(idea) + "\n", "{")):
             folder = self.fixture(ideas, best)
@@ -5147,7 +5147,234 @@ class StandInModelProgram(unittest.TestCase):
             for other in (["-p", "--model", "haiku"], [], ["--json-schema"]):
                 refused = self.call(other, folder)
                 self.assertEqual((refused.returncode, refused.stdout), (1, ""), other)
-            self.assertEqual(json.loads((folder / "counts.json").read_text()), {"ideas": 3, "thoughts": 4, "refused": 3})
+            self.assertEqual(json.loads((folder / "counts.json").read_text()),
+                             {"ideas": 3, "thoughts": 4, "refused_other": 3})
+
+    def test_the_guards_question_is_counted_apart_from_any_other_refused_call(self):
+        """Condition 24: the guard's own question, imported from the hook, is `refused_guard`; any other is not."""
+        hooks = str(HERE.parents[1] / ".claude" / "hooks")
+        sys.path.insert(0, hooks)
+        try:
+            import usage_guard
+        finally:
+            sys.path.remove(hooks)
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            guard = self.call(usage_guard.PROBE[1:], folder)
+            self.assertEqual((guard.returncode, guard.stdout), (1, ""))
+            self.assertEqual(json.loads((folder / "counts.json").read_text()), {"refused_guard": 1})
+            for other in (usage_guard.PROBE[1:-1], ["-p", "Reply with: ok"], ["--json-schema", "not json", "-p"]):
+                self.assertEqual(self.call(other, folder).returncode, 1, other)
+            self.assertEqual(json.loads((folder / "counts.json").read_text()), {"refused_guard": 1, "refused_other": 3})
+        text = (HERE / "stand_in" / "claude").read_text()
+        for switch in usage_guard.SWITCHES:
+            self.assertNotIn(switch, text)
+
+    def odd(self, path, shape):
+        if shape == "folder":
+            path.mkdir()
+        elif shape == "pipe":
+            os.mkfifo(path)
+        elif shape == "link":
+            path.symlink_to(path.parent / "nowhere")
+        elif shape == "bytes":
+            path.write_bytes(b"\xff\xfe{\n")
+        else:
+            path.write_text(shape)
+
+    def test_answers_and_counts_that_cannot_be_read_count_as_missing_and_never_wait(self):
+        """Condition 23: each file of the stand-in fed the bad shapes; it says so, never crashes, never waits."""
+        idea = ["-p", "--json-schema", json.dumps(agent.IDEA)]
+        good = json.dumps({"idea": "one"}) + "\n"
+        for shape in ("folder", "pipe", "link", "bytes", "[1]\n", "not json\n5\n", ""):
+            with tempfile.TemporaryDirectory() as name:
+                folder = Path(name)
+                self.odd(folder / "answers.jsonl", shape)
+                try:
+                    done = self.call(idea, folder)
+                except subprocess.TimeoutExpired:
+                    self.fail(f"answers {shape!r}: the reading waited")
+                self.assertNotIn("Traceback", done.stderr, shape)
+                self.assertEqual((done.returncode, done.stdout), (1, ""), shape)
+                self.assertIn("stand-in: ", done.stderr, shape)
+                self.assertEqual(json.loads((folder / "counts.json").read_text()), {"unanswered": 1}, shape)
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            (folder / "answers.jsonl").write_bytes(b"\xff\n[1]\n" + good.encode())
+            done = self.call(idea, folder)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertEqual(json.loads(done.stdout)["structured_output"], {"idea": "one"})
+            self.assertIn("2 lines of the answers of another shape skipped", done.stderr)
+        for shape in ("folder", "pipe", "link", "bytes", "[1]", '{"ideas": "3", "thoughts": true, "refused_other": 2}', "{"):
+            with tempfile.TemporaryDirectory() as name:
+                folder = Path(name)
+                (folder / "answers.jsonl").write_text(good)
+                self.odd(folder / "counts.json", shape)
+                try:
+                    done = self.call(idea, folder)
+                except subprocess.TimeoutExpired:
+                    self.fail(f"counts {shape!r}: the reading waited")
+                self.assertNotIn("Traceback", done.stderr, shape)
+                self.assertEqual((done.returncode, json.loads(done.stdout)["structured_output"]), (0, {"idea": "one"}), shape)
+                if shape in ("folder", "pipe", "link"):
+                    self.assertIn("the counts cannot be written", done.stderr, shape)
+                elif shape.startswith('{"ideas"'):
+                    self.assertEqual(json.loads((folder / "counts.json").read_text()),
+                                     {"refused_other": 2, "ideas": 1, "thoughts": 1}, shape)
+                else:
+                    self.assertIn("the counts are of another shape", done.stderr, shape)
+                    self.assertEqual(json.loads((folder / "counts.json").read_text()), {"ideas": 1, "thoughts": 1}, shape)
+
+
+REPLAY_CALL = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import replay_fixture as r; "
+               "r.FIXTURE = Path(sys.argv[2]); r.RESULTS = Path(sys.argv[3]); sys.exit(r.main(sys.argv[4:]))")
+
+
+class ReplayShapes(unittest.TestCase):
+    """Condition 23 of runs/AP-52/10-plan-decision.md: every file each mode of replay_fixture.py reads, fed bytes that do
+    not decode, JSON of another shape, a folder, a pipe and a link to nowhere, and a fixture with no wall: each counts
+    as missing or is skipped, is said so, and nothing crashes or waits (10 s, as StuckFiles)."""
+
+    IDEA = {"number": 4, "end": "done", "route": HEAD, "result": "x", "reached": [], "left": 1, "better": False}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.fixture = self.folder / "fixture"
+        self.fixture.mkdir()
+        self.results = self.folder / "results"
+
+    def mode(self, label, *arguments):
+        try:
+            done = subprocess.run([sys.executable, "-B", "-c", REPLAY_CALL, str(HERE), str(self.fixture), str(self.results),
+                                   *arguments], capture_output=True, text=True, timeout=10,
+                                  env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+        except subprocess.TimeoutExpired:
+            self.fail(f"{label}: the reading waited")
+        self.assertNotIn("Traceback", done.stderr, f"{label}: {done.stderr[-300:]}")
+        return done.returncode, done.stdout
+
+    def put(self, path, shape):
+        """A file of a bad shape: a kind of file, bytes that do not decode, or a text as it is."""
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            path.unlink()
+        if shape == "folder":
+            path.mkdir()
+        elif shape == "pipe":
+            os.mkfifo(path)
+        elif shape == "link":
+            path.symlink_to(path.parent / "nowhere")
+        elif shape == "bytes":
+            path.write_bytes(b"\xff\xfe{\n")
+        else:
+            path.write_text(shape)
+
+    def lines(self, *ideas):
+        return "".join(json.dumps(idea) + "\n" for idea in ideas)
+
+    def bad_ideas(self):
+        idea = self.IDEA
+        return ["folder", "pipe", "link", "bytes", "[1]\n", self.lines({k: v for k, v in idea.items() if k != "number"}),
+                self.lines({k: v for k, v in idea.items() if k != "end"}), self.lines({k: v for k, v in idea.items() if k != "route"}),
+                self.lines(dict(idea, number="4")), self.lines(dict(idea, end=5)), self.lines(dict(idea, route=5))]
+
+    def test_live_skips_lines_and_fields_of_another_shape(self):
+        import replay_fixture
+        since = replay_fixture.SINCE
+        story = self.folder / "story.jsonl"
+        story.write_bytes(b"\xff\xfe{\n[1]\nnot json\n" + self.lines(
+            {"kind": "attempt", "at": "x", "left": 1}, {"kind": "attempt", "at": [since], "left": 1},
+            {"kind": "attempt", "at": since + 1, "reached": "ab", "left": "5", "id": "z", "better": "yes", "time": "1"}).encode())
+        code, said = self.mode("story", "live", str(story))
+        self.assertEqual(code, 0)
+        self.assertIn(f"attempts since {since} : 1", said)
+        self.assertIn("unreadable lines (whole file): 3", said)
+        self.assertIn("keys ?, left no measure: 1", said)
+
+    def test_fixture_skips_ideas_of_another_shape_and_says_so(self):
+        ideas = [dict(self.IDEA, number=n, route=f"route {n}", better=n == 2) for n in (1, 2, 3)]
+        source = self.folder / "source.jsonl"
+        source.write_bytes(b"\xff\xfe{\n[1]\n" + "".join(self.bad_ideas()[5:]).encode() + self.lines(*ideas).encode()
+                           + self.lines(dict(self.IDEA, number=7, route=5, better=True)).encode())
+        code, said = self.mode("source", "fixture", str(source), "1", "9")
+        self.assertEqual(code, 0, said)
+        self.assertIn("7 ideas of another shape skipped", said)
+        self.assertIn("2 unreadable lines skipped", said)
+        kept = [json.loads(line) for line in (self.fixture / "ideas.jsonl").read_text().splitlines()]
+        self.assertEqual([idea["number"] for idea in kept], [1, 2, 3])
+        self.assertEqual(json.loads((self.fixture / "best.json").read_text()), {"route": "route 2"})
+
+    def test_seed_answers_and_report_count_a_fixture_of_another_shape_as_missing(self):
+        (self.folder / "done").mkdir()
+        for mode in (["seed"], ["answers"], ["report", str(self.folder / "done")]):
+            for ideas in self.bad_ideas():
+                self.put(self.fixture / "ideas.jsonl", ideas)
+                self.put(self.fixture / "best.json", '{"route": "r"}')
+                code, said = self.mode(f"{mode[0]} ideas {ideas!r}", *mode)
+                self.assertEqual(code, 1, (mode, ideas, said))
+                self.assertIn("not of its shape", said, (mode, ideas))
+            for best in ("folder", "pipe", "link", "bytes", "[1]", "{", '{"route": 5}'):
+                self.put(self.fixture / "ideas.jsonl", self.lines(self.IDEA))
+                self.put(self.fixture / "best.json", best)
+                code, said = self.mode(f"{mode[0]} best {best!r}", *mode)
+                self.assertEqual(code, 1, (mode, best, said))
+                self.assertIn("best.json has no route", said, (mode, best))
+            self.assertFalse(self.results.exists())
+            self.assertFalse((self.fixture / "answers.jsonl").exists())
+
+    def wall_fixture(self, best=f"{HEAD}go 600 -300\n"):
+        ideas = [done_idea(n) for n in range(1, 11)]
+        self.put(self.fixture / "ideas.jsonl", self.lines(*ideas))
+        self.put(self.fixture / "best.json", json.dumps({"route": best}))
+
+    def test_answers_and_report_on_a_fixture_with_no_wall_or_a_route_that_cannot_be_read(self):
+        self.put(self.fixture / "ideas.jsonl", self.lines(done_idea(4)))
+        self.put(self.fixture / "best.json", json.dumps({"route": f"{HEAD}go 600 -300\n"}))
+        code, said = self.mode("no wall", "answers")
+        self.assertEqual((code, said.strip()), (1, "the fixture has no wall; no answers are written"))
+        self.results.mkdir()
+        self.put(self.results / "ideas.jsonl", self.lines(dict(done_idea(61), run=1)))
+        code, said = self.mode("no wall", "report", str(self.results))
+        self.assertEqual(code, 0)
+        self.assertIn("the fixture has no wall", said)
+        self.assertIn("idea 61: done", said)
+        self.assertIn("None units from the wall", said)
+        self.wall_fixture(best="not a route")
+        code, said = self.mode("best route", "answers")
+        self.assertEqual((code, said.strip()), (1, "the best route cannot be read; no answers are written"))
+        self.wall_fixture()
+        lines = (self.fixture / "ideas.jsonl").read_text().splitlines()
+        lines[0] = json.dumps(dict(json.loads(lines[0]), route="not a route"))
+        self.put(self.fixture / "ideas.jsonl", "\n".join(lines) + "\n")
+        code, said = self.mode("idea route", "answers")
+        self.assertEqual(code, 0, said)
+        self.assertIn("left out [1", said)
+
+    def test_report_skips_results_of_another_shape_and_says_so(self):
+        self.wall_fixture()
+        self.results.mkdir()
+        odd = [{"run": 1, "left": 5}, {"run": 1, "end": "done"}, {"run": 1, "number": "5", "end": "done"},
+               {"run": 1, "number": 6}, {"run": 1, "number": 7, "end": 5}]
+        self.put(self.results / "ideas.jsonl", "\ufffd{\n[1]\n" + self.lines(*odd, dict(done_idea(8), run=1)))
+        self.put(self.results / "story.jsonl", "[1]\nnot json\n" + self.lines({"kind": "rest", "why": 5, "ideas": "x"}))
+        self.put(self.results / "stand-in-counts.json", "[1]")
+        code, said = self.mode("results", "report", str(self.results))
+        self.assertEqual(code, 0, said)
+        self.assertIn("ideas.jsonl: 2 unreadable lines and 5 ideas of another shape (number or end) skipped", said)
+        self.assertIn("idea 8: done", said)
+        self.assertIn("story.jsonl: 2 unreadable lines skipped", said)
+        self.assertIn("stand-in-counts.json is of another shape: counted as missing", said)
+        for name in ("ideas.jsonl", "story.jsonl", "stand-in-counts.json"):
+            for shape in ("folder", "pipe", "link", "bytes"):
+                self.put(self.results / name, shape)
+                code, said = self.mode(f"{name} {shape}", "report", str(self.results))
+                self.assertEqual(code, 0, said)
+                if shape != "bytes":
+                    self.assertIn(f"{name} cannot be read: counted as missing", said, shape)
+                self.put(self.results / name, "")
 
 
 if __name__ == "__main__":

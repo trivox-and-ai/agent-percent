@@ -21,7 +21,10 @@ REPO = Path(__file__).resolve().parents[2]
 AGENT, PAGE = "services/runner/agent/agent.py", "services/web/live/index.html"
 README, FIXTURE = "services/runner/README.md", "services/runner/replay_fixture.py"
 STAND_IN = "services/runner/stand_in/claude"
-S = "Stuck."
+S, SHAPES = "Stuck.", "ReplayShapes."
+REFUSE = '        count("refused_guard" if GUARD is not None and arguments == GUARD else "refused_other")\n'
+GUARD_TEST = "StandInModelProgram.test_the_guards_question_is_counted_apart_from_any_other_refused_call"
+ODD_FILES = "StandInModelProgram.test_answers_and_counts_that_cannot_be_read_count_as_missing_and_never_wait"
 
 # (name, file, old text, new text, test, what its failed assertion says)
 BROKEN = [
@@ -131,14 +134,73 @@ BROKEN = [
      "ReplayFixture.test_the_fixture_keeps_only_its_fields_and_the_best_before_it", "Items in the first set but not the second"),
     ("9 a seed over earlier results", FIXTURE, "    if os.path.lexists(results):\n", "    if False:\n",
      "ReplayFixture.test_seed_makes_fresh_results_from_the_fixture_only", "0 != 1"),
-    ("13 a fixture of another shape repaired", FIXTURE, '    wrong = "unreadable lines" if bad else shape(ideas, best)',
-     "    wrong = None", "ReplayFixture.test_seed_refuses_a_fixture_of_another_shape", "0 != 1"),
+    ("13 a fixture of another shape repaired", FIXTURE,
+     '    return ideas, best, "unreadable lines" if bad else shape(ideas, best)', "    return ideas, best, None", "ReplayFixture.test_seed_refuses_a_fixture_of_another_shape", "0 != 1"),
     # Condition 10: the stand-in model
-    ("10 the stand-in answers the guard", STAND_IN, '        count("refused")\n        return 1\n',
-     '        count("refused")\n        print(json.dumps({"usage": {}}))\n        return 0\n',
+    ("10 the stand-in answers the guard", STAND_IN, REFUSE + "        return 1\n",
+     REFUSE + '        print(json.dumps({"usage": {}}))\n        return 0\n',
      "StandInModelProgram.test_it_answers_thoughts_in_turn_and_refuses_every_other_call", "\\(0, "),
     ("10 the stand-in does not count", STAND_IN, '    count("thoughts")\n', "",
      "StandInModelProgram.test_it_answers_thoughts_in_turn_and_refuses_every_other_call", "'thoughts': 4"),
+    # Condition 24: the guard's question counted apart
+    ("24 every refusal counted as the guard's", STAND_IN, REFUSE, '        count("refused_guard")\n',
+     GUARD_TEST, "'refused_guard': 4"),
+    ("24 the probe compared to a copy that differs", STAND_IN, "    GUARD = PROBE[1:]  #",
+     '    GUARD = ["-p", "Reply with: ok", "--model", "sonnet"]  #', GUARD_TEST, "'refused_other': 1"),
+    # Condition 23: every file of the replay script and the stand-in fed the bad shapes
+    ("23 live: bytes decoded strictly", FIXTURE, '.decode("utf-8", errors="replace")', '.decode("utf-8")',
+     SHAPES + "test_live_skips_lines_and_fields_of_another_shape", "UnicodeDecodeError"),
+    ("23 live: a line that is no object kept", FIXTURE, "        if isinstance(record, dict):\n            found.append(record)",
+     "        if record is not None:\n            found.append(record)",
+     SHAPES + "test_live_skips_lines_and_fields_of_another_shape", "AttributeError"),
+    ("23 live: a line that is no JSON read", FIXTURE,
+     "        try:\n            record = json.loads(line)\n        except ValueError:\n            record = None\n",
+     "        record = json.loads(line)\n", SHAPES + "test_live_skips_lines_and_fields_of_another_shape", "JSONDecodeError"),
+    ("23 live: a time of another type compared", FIXTURE, 'at = numeric(event.get("at"))', 'at = event.get("at")',
+     SHAPES + "test_live_skips_lines_and_fields_of_another_shape", "TypeError"),
+    ("23 fixture: an idea of another shape kept", FIXTURE, "kept = [idea for idea in ideas if whole(idea)]",
+     "kept = list(ideas)", SHAPES + "test_fixture_skips_ideas_of_another_shape_and_says_so", "KeyError"),
+    ("23 seed: an idea without number, end or route seeded", FIXTURE,
+     '        if not (whole(idea) and isinstance(idea.get("result"), str)', '        if not (isinstance(idea.get("result"), str)',
+     SHAPES + "test_seed_answers_and_report_count_a_fixture_of_another_shape_as_missing", "0 != 1"),
+    ("23 seed, answers, report: best.json that is no JSON read", FIXTURE,
+     '    try:\n        best = json.loads(read(folder / "best.json") or "null")\n    except ValueError:\n        best = None\n',
+     '    best = json.loads(read(folder / "best.json") or "null")\n',
+     SHAPES + "test_seed_answers_and_report_count_a_fixture_of_another_shape_as_missing", "JSONDecodeError"),
+    ("23 answers: no wall", FIXTURE, '    if not wall:\n        print("the fixture has no wall; no answers are written")\n        return 1\n',
+     "", SHAPES + "test_answers_and_report_on_a_fixture_with_no_wall_or_a_route_that_cannot_be_read", "TypeError"),
+    ("23 answers: a route that cannot be read", FIXTURE,
+     "    try:\n        return agent.route_text(agent.read_route(route)).splitlines()\n    except ValueError:\n        return None\n",
+     "    return agent.route_text(agent.read_route(route)).splitlines()\n",
+     SHAPES + "test_answers_and_report_on_a_fixture_with_no_wall_or_a_route_that_cannot_be_read", "ValueError"),
+    ("23 report: no wall", FIXTURE, "if stop and wall else None", "if stop else None",
+     SHAPES + "test_answers_and_report_on_a_fixture_with_no_wall_or_a_route_that_cannot_be_read", "TypeError"),
+    ("23 report: an idea without number read (the decider's crash)", FIXTURE,
+     "    mine = [idea for idea in mine if idea not in odd]\n", "",
+     SHAPES + "test_report_skips_results_of_another_shape_and_says_so", "KeyError: 'number'"),
+    ("23 report: counts that are no JSON read", FIXTURE,
+     '    try:\n        counts = json.loads(results_file(results, "stand-in-counts.json") or "null")\n    except ValueError:\n'
+     "        counts = None\n", '    counts = json.loads(results_file(results, "stand-in-counts.json") or "null")\n',
+     SHAPES + "test_report_skips_results_of_another_shape_and_says_so", "JSONDecodeError"),
+    ("23 stand-in: the answers opened plainly", STAND_IN, 'text = read(os.environ.get("STAND_IN_ANSWERS", ""))',
+     'text = open(os.environ.get("STAND_IN_ANSWERS", ""), encoding="utf-8").read()', ODD_FILES, "IsADirectoryError"),
+    ("23 stand-in: a pipe waited for", STAND_IN, "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK", "os.O_RDONLY | os.O_NOFOLLOW",
+     ODD_FILES, "pipe'?: the reading waited"),
+    ("23 stand-in: bytes decoded strictly", STAND_IN, '.decode("utf-8", errors="replace")', '.decode("utf-8")',
+     ODD_FILES, "UnicodeDecodeError"),
+    ("23 stand-in: an answer that is no object given", STAND_IN, "        if isinstance(answer, dict):\n",
+     "        if answer is not None:\n", ODD_FILES, "\\(0, '\\{"),
+    ("23 stand-in: counts of another shape used", STAND_IN,
+     '    if not isinstance(counts, dict):\n        say("the counts are of another shape: counted as missing")\n        counts = {}\n',
+     "", ODD_FILES, "AttributeError"),
+    ("23 stand-in: a count of another type added to", STAND_IN,
+     "    counts = {key: value for key, value in counts.items() if isinstance(value, int) and not isinstance(value, bool)}\n",
+     "    counts = dict(counts)\n", ODD_FILES, "TypeError"),
+    ("23 stand-in: the counts written through a link", STAND_IN, "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK",
+     "os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK", ODD_FILES, "'the counts cannot be written' not found"),
+    ("23 stand-in: the counts written into a pipe that waits", STAND_IN,
+     "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK", "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW",
+     ODD_FILES, "counts 'pipe': the reading waited"),
 ]
 
 
