@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""A stand-in for the model in the replay of AP-52 (conditions 8 and 10 of runs/AP-52/05-plan-decision.md).
+
+It answers only the agent's thoughts, the calls that carry --json-schema: the question with a fixed one and no look-up,
+the idea with the next of the fixed answers in STAND_IN_ANSWERS (one JSON object on each line), in turn, with 0 tokens.
+Every other call, the usage guard's question included, gets exit code 1 and no output, so the guard's shared cache is
+never fed. It counts the thoughts it answered and the calls it refused in STAND_IN_COUNTS. It reads no map and no
+result. Put its folder first on PATH only in the environment of the replay's own `show think`."""
+import json
+import os
+import sys
+
+
+def count(name):
+    path = os.environ.get("STAND_IN_COUNTS")
+    if not path:
+        return 0
+    try:
+        with open(path, encoding="utf-8") as file:
+            counts = json.load(file)
+    except (OSError, ValueError):
+        counts = {}
+    counts = counts if isinstance(counts, dict) else {}
+    counts[name] = counts.get(name, 0) + 1
+    with open(path, "w", encoding="utf-8") as file:
+        json.dump(counts, file)
+    return counts[name]
+
+
+def main(arguments):
+    if "--json-schema" not in arguments[:-1]:
+        count("refused")
+        return 1
+    schema = json.loads(arguments[arguments.index("--json-schema") + 1])
+    sys.stdin.read()
+    if "look" in schema.get("properties", {}):
+        answer = {"lesson": "", "question": "Where does it end this time?", "look": []}
+    else:
+        with open(os.environ["STAND_IN_ANSWERS"], encoding="utf-8") as file:
+            answers = [json.loads(line) for line in file if line.strip()]
+        answer = answers[(count("ideas") - 1) % len(answers)]
+    count("thoughts")
+    print(json.dumps({"structured_output": answer, "usage": {"input_tokens": 0, "output_tokens": 0}}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
