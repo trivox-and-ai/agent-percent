@@ -12,6 +12,21 @@ and the page's address is answered by the deploy's stand-in (`infra/prod-server/
 
 The speedrun lab: starts and drives the game from code, times attempts by the category's rule, runs batches of route experiments, and keeps the ledger of attempts and records that the overlay, the studio and the website read. Models plan experiments and read summaries; attempts themselves never go through a model.
 
+**How far an attempt got (AP-55).** An attempt is judged by the keys it took and then by `left`, the length in map units of
+the way that a walking player still has to the next goal; less is better. `lab/lab.py` measures it in up to two steps:
+
+- with the switch groups that the way needs opened, `USED = [3, 17, 32, 34]`: `left` is the length, at most 49999;
+- with no such way, once more with every group of the level opened, plus the offset `CLOSED = 50000`: `left` is 50000 to
+  99998, so a way through doors that were not opened never beats a real one. A `left` of 53341 is such a way of 3341 units;
+- `NO_WAY = 99999` means that there is no way even with every group opened. Opening every group can also cut a way, because
+  a group that is not a door is lowered: from the start to the blue key there is a way with `USED` and none with all.
+
+Lengths beyond a cap count as the cap. `python3 services/runner/ways.py groups` finds the groups on the real level, and
+`python3 services/runner/ways.py check` compares the judge with the one before AP-55; each runs in a throwaway container
+without network, from the lab image that is there, and never touches the public lab. The agent measures its best attempt
+again at every start, so a change of the measure needs no change to `best.json`. `seen_to_fail_judge.py` holds the broken
+versions of these checks.
+
 **Where the public show runs from (AP-41).** The public show (page port 8018, lab container `agent-percent-lab`) runs only
 from the show's own checkout of `main` (`infra/prod-server/README.md`). `guard` refuses `show start` and `show think`
 anywhere else, in plain words: from a development checkout or a worktree, with a local change (ignored files such as
