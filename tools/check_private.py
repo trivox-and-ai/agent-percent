@@ -66,8 +66,9 @@ HOME = re.compile(r"(?<![\w.])/(?:home|Users)/(?!(?:runner|user|someone)\b)[\w.-
                   r"(?<!\w)-(?:home|Users)-[^\W\d_]\w*-")
 IP4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
 IP6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I)
-# IP6 without its look-behind, tried directly after the colon of a key (AP-72); a test keeps the two equal.
-BODY = re.compile(r"(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+# IP6 without its look-behind, tried directly after the colon of a key (AP-72). Made from IP6, so that the text of
+# IP6 stands once in this file (the seen-to-fail scripts of AP-67 replace it); a test checks the cut.
+BODY = re.compile(IP6.pattern.replace(r"(?<![\w:.])", "", 1), IP6.flags)
 # The colon of a key: after a run of word characters, dots and dashes that is not one to four hex digits (such a run
 # could be a group of an address), or after a character that is neither a word character, a dot nor a colon (a quote,
 # a bracket, white space, the start of the text). A colon followed by a lone colon is skipped: no address starts there.

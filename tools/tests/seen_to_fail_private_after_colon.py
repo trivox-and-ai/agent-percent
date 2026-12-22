@@ -28,8 +28,9 @@ LET, GOOD_REFUSED = "let through", "a good one refused"
 
 KEY_ALT1 = "(?![0-9a-f]{1,4}:)[\\w.-]+|"
 SECOND = "|(?<![\\w.:]))"
-BODY_START = 'BODY = re.compile(r"(?:[0-9a-f]{0,4}:){2,7}'
-BODY_END = '[0-9a-f]{0,4}(?![\\w:])", re.I)\n# The colon of a key'
+# BODY is made from IP6, so a broken BODY is a broken IP6 line; IP6 alone never finds a K row (version 0 shows it).
+BODY_START = 'IP6 = re.compile(r"(?<![\\w:.])(?:[0-9a-f]{0,4}:){2,7}'
+BODY_END = '[0-9a-f]{0,4}(?![\\w:])", re.I)\n# IP6 without'
 FOUND = "map(address_at, pattern.finditer(text))"
 SEEN = "whole_word(text, match) not in allowed"
 NO_ALLOWANCE = (CK, '    if text.count(":") == 2 and address in NO_HOST:  # a slice with a step or a short name, never a '
@@ -134,7 +135,8 @@ BROKEN = [
      A + "test_p08_other_text_with_colons"),
     ("P9", "a listed value is taken out of the list", [(CK, '"fe80: :/10", ', "")], GOOD_REFUSED,
      E + "test_the_script_passes_in_every_mode"),
-    ("P10", "BODY's repetition is {3,7}", [K1], "AssertionError", A + "test_p10_the_pattern_of_ip6_is_the_body_after_its_look_behind"),
+    ("P10", "IP6's look-behind also refuses [, so BODY keeps it", [(CK, 'IP6 = re.compile(r"(?<![\\w:.])',
+                                                                    'IP6 = re.compile(r"(?<![\\w:.\\[])')], "AssertionError", A + "test_p10_the_pattern_of_ip6_is_the_body_after_its_look_behind"),
     ("P11", "the step-1 rewrite is undone", [(TESTS, REWRITE, UNDONE)], "something private would be published",
      P + "test_this_repository_is_clean"),
 ]
