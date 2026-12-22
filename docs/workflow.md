@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-18
+last_updated: 2026-12-22
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -31,6 +31,12 @@ enforce it are tickets AP-2, AP-3 and AP-6.
 Compliance (9), review (10) and test (11), retro (14) and close (13) run in that order inside the ticket's pull request,
 through the `finish` skill, and the merge completes the close. The merge needs no person once compliance, reviewer and
 tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
+
+The Column above is true on the ticket's own branch, where `tools/board.py move` changes it in the commit that starts
+the stage; `main` learns it only at the merge. The live board shows an open ticket in the column of its pushed branch
+where that is further along (`infra/prod-server/board-status`, AP-61,
+`docs/decisions/2026-12-18-board-columns-from-pushed-branches.md`), within 900 seconds of the push
+(`infra/prod-server/board-lag`, AP-63).
 
 The page's Agentic Lab shows which agent works on which ticket and stage (AP-25). A run record marks the end of a stage,
 never its start, so whoever starts a stage agent marks it: `python3 tools/devstate.py begin <KEY> <stage> <role>`
