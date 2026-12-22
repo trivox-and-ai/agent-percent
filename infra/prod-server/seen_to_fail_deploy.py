@@ -453,11 +453,6 @@ MUTATIONS = [
      S + "test_a_rollback_keeps_what_the_snapshot_left_out_and_no_verdict"),
     # ----- AP-68: the units a merge adds (the cases of runs/AP-68/01-plan.md; a whole old script instead of a replacement)
     ("AP-68 U1: 1d985de's script after the merge", D, OLD, N + "test_u1_a_merge_that_adds_a_timer_ends_with_it_on"),
-    ("AP-68 U1: every unit file of the folder counted as known", D,
-     [('TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer")\n',
-       'TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer", "devstate.timer")\n'
-       'UNIT_FILES |= {f"devstate.{k}": f"infra/prod-server/agent-percent-devstate.{k}" for k in ("service", "timer")}\n')],
-     N + "test_u1_a_merge_that_adds_a_timer_ends_with_it_on"),
     ("AP-68 U2: 1d985de's script as the fix", D, OLD,
      N + "test_u2_the_server_of_today_is_repaired_by_the_run_after_the_fix_arrives"),
     ("AP-68 U3: cause 1 put back, no file installed", D,
@@ -633,6 +628,10 @@ NOT_MUTATED = [
      "a folder already fails to read and a pipe opened without blocking reads as empty, so without the check the tests "
      "see the same; the check stays for a device (a link to /dev/zero would be read without end), which a test cannot "
      "offer safely"),
+    ("AP-68 U1: every unit file of the folder counted as known (retired by AP-77)",
+     "that broken version put the development state's units into the lists, which AP-77 does on purpose; the lists are "
+     "now held by AP-77 item 1's own versions (the lists without the two units, the timer in BY_HAND, one unit left "
+     "in NOT_YET_INSTALLED)"),
     ("AP-77 item 3: the live suite's test exporter ran by its timer with result success",
      "only the real user manager runs the unit: test_deploy_live.py step 3b reads Result, ExecMainStatus and NRestarts "
      "of its test copy (heavy step H1, the coordinator's); a broken copy there would need a second heavy run"),
