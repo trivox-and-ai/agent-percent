@@ -18,6 +18,9 @@ The build applies the broken versions by a script committed with the change. A s
 reads the ref `base`, which every checker's clone has (step 2), never `main`. The script runs the tests with `python3 -B`
 and `PYTHONDONTWRITEBYTECODE=1`: a stale `.pyc` can let a broken version pass. Each version is an exact-text replacement
 that the script asserts occurs once. The record lists each version with the test that failed.
+A Definition-of-Done item proven by a measured time or size is measured by a script committed with the change (or put
+in `runs/<KEY>/`). The script builds its inputs from pieces, runs `base` and the new code alternately and prints the
+median ratio. The checkers rerun that script and do not write their own.
 A test that stops, breaks or fakes a step counts how often its stop fired and asserts that it did: seeing it fail on the
 old code does not show that it still fires on the new. A kill or crash is simulated so that the code's own clean-up does
 not run, not by an error the code catches.
@@ -25,6 +28,9 @@ For each limit the ticket promises (a size cap, one message or request per condi
 lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
 shape, a clock step, two runs at once, a default of a library or a timer the code relies on, such as systemd's
 `AccuracySec`), and its check feeds each one. The plan lists every file the code reads, including those it wrote itself, and its tests feed each one bytes that do not decode, content of another shape, and a path that is a folder, a pipe or a link to nowhere. A file that cannot be read counts as missing, never as a crash or a wait; for a guard's own policy file, missing means deny.
+The plan runs step 1's search (`git grep -l -F -e <base name> -- '*test_*.py'`) for each file it will change, names
+every test file found and reads those that check a file's text. A plan that moves where a file is written or read lists
+every caller of the function that does it, commands included.
 The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions; a command that a hook of `.claude/hooks/` refuses is not one, and the decider checks each command it sets as a condition against them and against the rules of the agent it gives the command to (`.claude/agents/<role>.md`), and that each command exists on the decision's commit; a step ordered before the build names a command that exists then, or says that a throwaway script is allowed and how the reviewer checks it. A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
 ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
@@ -53,7 +59,10 @@ commits in order and without the merge. It is never force-pushed.
    branch and run `python3 tools/board.py validate`. Then run every tracked `test_*.py` that names a file the branch
    changed: for each path in `git diff --name-only base...HEAD`, search for its base name, not its whole path, since a
    test may join the path from parts (`git grep -l -F -e "$(basename <path>)" -- '*test_*.py'`; exit 1 means no test
-   names it, not a failure), and run every test file found, not only the tests the plan names. A failure is the build's
+   names it, not a failure), and run every test file found, not only the tests the plan names. Run them one file at a
+   time, at `nice -n 10`, and only while no other agent runs a test suite on this server: the coordinator starts at
+   most one test-running agent beside the live show's thinking. The build record names the load (`uptime`) at the
+   start of each file. A failure is the build's
    to fix before the push, even one that passes on a second run. Keep each failed test's name and message in the build
    record, not only the summary line. A `rank` on `main` renames the ticket's file while the branch moves it, which
    leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the pull request.
