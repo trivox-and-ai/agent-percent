@@ -19,7 +19,7 @@ not a test, and neither is running the builder's tests again: you run your own c
 3. Run each case against the code as it is, in copies of your clone; work nowhere else. A tool whose state or cache folder lies outside the clone by default (`tools/devstate.py`: `AGENT_PERCENT_DEV_STATE`) runs with that variable set to a scratch folder, and the case row says so. Run anything on the heavy list of
    `docs/decisions/2026-12-16-one-heavy-build-light-beside.md` (a browser, a container, a show) only when your caller
    says the heavy slot is free, and say so in the record. Without that word, the case is not run, and the record says
-   what it needs. Unit-test files such as `services/runner/test_show.py` and `infra/prod-server/test_*.py` are light, not a show: run them (AP-69, case 11 of `13-test.md`). Run one suite at a time. When the ticket's items are about a live service, you may also look at that
+   what it needs. Run one suite at a time. When the ticket's items are about a live service, you may also look at that
    service, its checkout and its files, read-only, and run the tests the ticket names there. Never run a command there
    that could start, stop or write, not even one that a guard should refuse: prove the refusal in your clone. Never open
    or print an environment file there or anywhere. Start every script with `set -eu`, so that a failed `cd` stops it.
