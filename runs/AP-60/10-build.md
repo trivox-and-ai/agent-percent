@@ -218,3 +218,46 @@ the value.
   (or a re-encode step in such scripts) would save the next builder the search.
 - The plan's "seen to fail on `main`" for D rested on findings two tickets old. A plan whose failing state comes from
   another ticket's record could ask the build to re-measure it first, which this build did.
+
+## After CI
+
+CI on PR #73 failed two tests of `infra/prod-server/test_board_lag.py`, which AP-63 added and `main` brought into this
+branch after the build (merge `1b73677`): `Output.test_a_state_cell_with_a_title_in_it_is_a_closed_word` (`0 != 1` on
+`old.count(state)`) and `Timing.test_the_rendered_cell_counts_not_the_jsons_status` (`0 != 1` on `old.count(shown)`).
+
+- **Kind of fault.** A test that patches the page's Lab script by exact text, written against the script as it was on
+  `main`, met a change that rewrote that script. The guard `count == 1` did its job and failed loudly; nothing in
+  `board-lag` itself was wrong. It was possible because this build was made and its full checks run before AP-63
+  merged: the merge of `main` came after them, and only `test_show.py` and `test_devstate.py` were run in the branch.
+- **Whether `board-lag` works with the new page.** It does. It renders the page through `LAB_NODE` of `test_show.py`
+  (read by `ast`), which this build already moved to the table walker, and reads `cells[6]`. In the new table cell 6 is
+  the Work cell, as the old cell 6 was the state cell. `board-lag` only calls `startLab()` and feeds `/board`, never a
+  `/dev-state` answer, so the cell holds only `labState`: the board's column word, with " · blocked by ..." after it.
+  The stage and agent lines are never drawn there, so `state_word` still sees `in review`, `in progress` or other. The
+  39 other cases of `test_board_lag.py`, all run against the branch's own `index.html`, passed before the fix,
+  including the in-review, in-progress, blocked and longer-key rows and `--look`. So the page dropped nothing the
+  check needs, and the fix belongs in the tests.
+- **Fix.** The two tests now patch the new text: `if (work) words.push(work.status);` (the cell's word, after
+  `labWork` has read the board's column) and `function labState(item, work) {\n`. Each test is unchanged otherwise.
+- **Seen to fail.** With the page patch dropped from both tests (a scratch copy, not committed), both fail:
+  `AssertionError: 0 != 1 : timer: active, enabled`. Their broken versions of `board-lag` in
+  `runs/AP-63/seen_to_fail.py` ("the JSON's status read instead of the rendered cell", "the state cell printed as
+  found") are caught again; that script patches `board-lag`, not the page, so it needed no change.
+- **Results.**
+  - `python3 -B infra/prod-server/test_board_lag.py`: `Ran 41 tests`, `OK`.
+  - `python3 -B runs/AP-63/seen_to_fail.py 1/2` and `2/2`: unchanged copy 17 and 17 tests OK, then `17 broken versions, 0 not caught` each.
+  - `python3 -B services/runner/test_show.py`, in two halves of alternating classes: 143 and 164 tests, `OK` (307).
+  - `python3 -B tools/check_ci_tests.py`: `every test file is run or listed: 14 run, 1 listed`.
+- **Other members of the kind checked.** Every file outside the page that names `index.html`, `LAB_NODE` or the Lab
+  functions was grepped for the old list's markup and script (`b-ticket`, `b-state`, `b-chip`, `<details`,
+  `labState`, `labTicket`, `words.push`).
+  - Only `test_board_lag.py` matched among tests and tools.
+  - `services/runner/seen_to_fail_page.py` and `seen_to_fail_browser.py` patch the nav and the statement, not the
+    Lab list.
+  - `services/web/live/check.py` names `/lab` only as a path.
+  - The `lab` of `infra/prod-server/deploy` is the speedrun lab's container.
+  - `tools/tests/test_devstate.py` reads the writer, not the page.
+  - `runs/AP-28/seen_to_fail_part_b.py` and `runs/AP-33/seen_to_fail.py` patch the old Lab text. They are the
+    evidence of closed tickets at their own commits, run by no CI step, and are left as they are.
+- **For the next builder.** After merging `main` into a built branch, run the tests that `main` brought too, not only
+  the ticket's own: here `check_ci_tests.py`'s list of CI test files would have named `test_board_lag.py`.

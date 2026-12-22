@@ -394,7 +394,7 @@ class Timing(Case):
 
     def test_the_rendered_cell_counts_not_the_jsons_status(self):
         old = INDEX.read_text()
-        shown = 'words.push(item.status.replace("-", " "));'
+        shown = "if (work) words.push(work.status);"  # AP-60: the cell's word, after the board's column is read
         self.assertEqual(old.count(shown), 1)
         site = self.site(serving(lambda t: board(item()), page=page_of(old.replace(shown, 'words.push("in work");'))))
         code, out, _ = self.run_check(self.args(site.port))
@@ -476,7 +476,7 @@ class Output(Case):
 
     def test_a_state_cell_with_a_title_in_it_is_a_closed_word(self):
         old = INDEX.read_text()
-        state = "function labState(item) {\n"
+        state = "function labState(item, work) {\n"
         self.assertEqual(old.count(state), 1)
         page = page_of(old.replace(state, state + "  return item.title;\n") + f"<!-- {MARKER} -->")
         site = self.site(serving(lambda t: board(item(title=f"{MARKER} in review"), item(key="AP-1", title=MARKER)),
