@@ -25,7 +25,7 @@ For each limit the ticket promises (a size cap, one message or request per condi
 lists everything that can grow or run against it, including input the code did not write itself (a file of the wrong
 shape, a clock step, two runs at once, a default of a library or a timer the code relies on, such as systemd's
 `AccuracySec`), and its check feeds each one. The plan lists every file the code reads, including those it wrote itself, and its tests feed each one bytes that do not decode, content of another shape, and a path that is a folder, a pipe or a link to nowhere. A file that cannot be read counts as missing, never as a crash or a wait; for a guard's own policy file, missing means deny.
-The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions; a command that a hook of `.claude/hooks/` refuses is not one, and the decider checks each command it sets as a condition against them and against the rules of the agent it gives the command to (`.claude/agents/<role>.md`). A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
+The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions; a command that a hook of `.claude/hooks/` refuses is not one, and the decider checks each command it sets as a condition against them and against the rules of the agent it gives the command to (`.claude/agents/<role>.md`), and that each command exists on the decision's commit; a step ordered before the build names a command that exists then, or says that a throwaway script is allowed and how the reviewer checks it. A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
 ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
 ticket; and
@@ -66,7 +66,9 @@ commits in order and without the merge. It is never force-pushed.
    describe the change to any of them. Tell each of the three whether it holds the heavy slot
    (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Give it to one at a time: the tester first. When the build
    held the heavy slot, or its record lists a run in a browser, a page server or a container, the reviewer starts only
-   after the test record is in and holds the slot then; compliance may run beside the tester. When an item can be proven only by a running service,
+   after the test record is in and holds the slot then; its prompt names the test record's path. A review started
+   before that record is in does not count and is not run again with a new agent of the same kind; start it once, after
+   the test; compliance may run beside the tester. When an item can be proven only by a running service,
    and the slot is free, tell the tester it may run one test show of its own (`LAB_NAME=agent-percent-lab-<suffix>` and
    a port of its own), never the live one.
    When an item is proven by files the tester puts in `runs/<KEY>/` (screenshots, recordings), the tester runs alone
