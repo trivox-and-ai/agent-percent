@@ -19,7 +19,8 @@ ended:
 ## Evidence
 
 (commands and their output, files, links; a claim without evidence is not a result; before handing the
-record over, run `python3 tools/check_private.py files` and describe a refused value in words, never quote it)
+record over, run `python3 tools/check_private.py files` (any agent may run it: the check reads the private list
+itself, and no hook refuses the command) and describe a refused value in words, never quote it)
 
 ## Decisions and open points
 
