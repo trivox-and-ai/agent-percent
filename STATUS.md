@@ -45,7 +45,7 @@ AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from n
 turns where support falls behind. Beside them as light work: AP-68 (done; an obvious bug: the automatic deploy took AP-61's merge without installing its timer; built
 2026-12-21: every run of the deploy puts missing units in place and switches a new timer on once; seen live the same day), AP-63 (done 2026-12-22). AP-60 is built (2026-12-22, in the heavy slot, free since AP-55's lab image deploy ended at 10:42 UTC; its plan was approved again after AP-25's merge changed three field meanings, `runs/AP-60/09-plan-decision.md`) and is done 2026-12-22 after one round of checks; AP-52 (parts B to D) is next in that slot. Light beside it: the process branch of AP-63's retro fixes, then AP-67 (the privacy check misses an IPv6 address in its shortest form, a bug; done 2026-12-22 after the maintainer allowed three general IPv6 ranges in the worker script, `docs/decisions/2026-12-22-worker-script-ipv6-ranges.md`; after its merge the main checkout runs `python3 tools/check_private.py install` again, since an older installed copy fails open for these forms), AP-58's stages up to the plan once AP-57 merges, AP-64, AP-70 (an alarm for a timer job that keeps failing), the stages up to
 the plan of AP-19 and then AP-32, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's
-backlog list (a table once AP-60 merges; on the live page a ticket is marked in work, with its agent, only once AP-25's follow-up installs the exporter on the server (AP-47); until then the live list shows what the board says, since AP-61 each ticket's column from its pushed branch), AP-21's header and the maintainer's real CV now (AP-54), the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
+backlog list (a table once AP-60 merges; on the live page a ticket is marked in work, with its agent, only once the deploy installs the exporter on the server (AP-77, which AP-47 then measures); until then the live list shows what the board says, since AP-61 each ticket's column from its pushed branch), AP-21's header and the maintainer's real CV now (AP-54), the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
 `deploy` takes about 4.5 of its 12 minutes (2026-12-21); AP-12 owns that. One heavy job runs at a time and
 light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
 before both; the pm re-applies these rules at every pick. The order is
@@ -121,8 +121,10 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       the show's checkout and proves it and the deploy on the live show, right after AP-24 (AP-46); and the
       development state reaching the page from the installed exporter and monitor, after AP-24 and AP-25 (AP-47).
       AP-25's build (2026-12-17) proves the exporter, the route and the Lab's block beside the show, with a loop for the
-      timer and a stand-in session; the installed timer, a real alarm, a real session and the CPU share over an hour
-      remain AP-47's.
+      timer and a stand-in session. AP-77 (built 2026-12-22) has the deploy install it: the exporter runs as a user
+      timer every 20 s (`agent-percent-devstate.timer`), its settings live in a drop-in of its unit that nobody prints,
+      and `systemctl --user disable --now agent-percent-devstate.timer` stops it for good (`infra/prod-server/README.md`).
+      A real alarm, a real session and the CPU share over an hour on the installed timer remain AP-47's.
 
 ## Key facts
 
