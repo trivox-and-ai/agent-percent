@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in `nproc` (AP-64): a worker PC shows all its cores, more than the worker may use (limits.cpus).
+echo 32

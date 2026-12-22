@@ -37,9 +37,9 @@ light, built after AP-57's merge because both change the deploy), with AP-61 bef
 system's state that the Lab reads (AP-25, done 2026-12-18; live once the deploy takes the merge), the Lab's backlog as a table with ticket types in colour and the ticket in work
 marked with its stage and agent (AP-60, the maintainer's feedback of 2026-12-17, `admin/sessions/2026-12-17-lab-backlog-view.md`;
 it reads the agent from AP-25's file and follows it in the heavy slot), the worker pool (AP-64, the maintainer's item 4 of
-admin session 2026-12-18: jobs on the lent worker PCs, built and checked against a stand-in, light, beside AP-60's
-build; its contract is the maintainer's guide `infra/worker/README.md`; its first real job is AP-65, which waits only on
-AP-64 now that the first worker is registered), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
+admin session 2026-12-18: jobs on the lent worker PCs, done 2026-12-22 against a stand-in after one round of checks; its
+contract is the maintainer's guide `infra/worker/README.md`; its tests fail at random under load, which AP-71 fixes first,
+then AP-65 runs its first real job), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
 the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
 AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
 turns where support falls behind. Beside them as light work: AP-68 (done; an obvious bug: the automatic deploy took AP-61's merge without installing its timer; built
@@ -91,6 +91,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 - [ ] Whether compliance may look before the first push when a change publishes something under a privacy exception:
       `admin/requests/2026-12-21-compliance-before-the-first-push.md`, the maintainer's.
+- [ ] Whether a job that starts a container or builds an image on a worker PC holds the server's heavy slot:
+      `admin/requests/2026-12-22-worker-jobs-and-the-heavy-slot.md`, the maintainer's. Until it is answered the worker
+      pool (`infra/worker/pool.py`, AP-64) starts such a job nowhere without the slot.
 - [ ] Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's. The first
       worker is registered on the server (`admin/requests/2026-12-18-first-worker.md`, answered).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).
@@ -128,6 +131,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - The public show runs only from its own checkout of `main`, `~/show/agent-percent`, brought to a newer `main` by
   `infra/prod-server/show-checkout` (AP-41); the user service starts it from there since the cutover (AP-42).
 - Ticket keys: `AP-n`, next free number in `board/README.md`.
+- Worker PCs are used only through the worker pool, `infra/worker/pool.py` (AP-64; notes in `infra/worker/POOL.md`),
+  which follows the maintainer's guide `infra/worker/README.md`. Its registry and state stay on the server; outputs name
+  a worker by its registry file name only.
 - Releases are rolling: every merge into `main` goes live by itself through `infra/prod-server/deploy auto` (a timer
   every five minutes, health check, rollback); there are no release candidates and no release trains
   (`docs/decisions/2026-12-17-rolling-release.md`). A merge whose deploy fails or rolls back reopens its ticket.
