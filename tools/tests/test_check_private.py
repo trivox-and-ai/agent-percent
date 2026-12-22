@@ -33,7 +33,7 @@ PRIVATE = {
                      '"api_' + 'key": "abcdefgh1"'],
     "a home directory path": ["/ho" + "me/jane/work", "/Us" + "ers/jane", "C:" + "\\Users\\jane",
                               "x/-ho" + "me-jane-work"],
-    "an IP address": ["192.168" + ".1.20", "8.8" + ".8.8", "2a01:4f8" + ":1:2::1", "fe80" + "::1"],
+    "an IP address": ["192.168" + ".1.20", "8.8" + ".8.8", "2a01:4f8:1" + ":2::1", "fe80" + "::1"],
     "a phone number": ["+49 151 " + "2345 6789", "+1 (415) " + "555-0132"],
     "a value from the private list": [LISTED, "jane q sample", "see JANE-Q-SAMPLE.md", "janeqsample", "0151 23 45 67 89",
                                       "Grüner Weg"],
@@ -722,7 +722,7 @@ class ExceptionTest(ModeTest):
     # the values
 
     def test_14_an_unlisted_address(self):
-        self.refuses_line(f"ip daddr {OTHER} accept", "8.8" + ".8.8", "2a01:4f8" + ":1:2::1")
+        self.refuses_line(f"ip daddr {OTHER} accept", "8.8" + ".8.8", "2a01:4f8:1" + ":2::1")
 
     def test_14b_an_unlisted_address_on_the_line_of_a_listed_value(self):
         self.refuses_line(f"{RANGES[0]}, {OTHER}", f"{OTHER}, {DNS4}", f"ip daddr {DNS4} from {OTHER}", f"{DNS6},{OTHER}")
