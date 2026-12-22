@@ -19,13 +19,21 @@ short name of hex letters with two colons falls there. An address followed direc
 colon. An installed copy of this file from before AP-67 does not see the two-colon forms: it fails open, so run
 `install` again in every clone; CI checks every pull request with the current copy.
 
+An IPv6 address directly after the colon of a key (a word, a quote, a bracket or white space, then a colon, then the
+address with no space) is judged as if a space stood before it (AP-72). A copy installed before AP-72 does not see this
+form and fails open in the same way.
+
 The private list is ~/.config/agent-percent-private/values.txt, outside every repository. Only the maintainer reads
 and writes it. CI does not have it, so CI finds every kind but that one.
 
 What it does not find: a private fact that has no such form and is not on the list, text inside a picture, an archive
-or an encoding like base64, an IP address or a phone number in a file that holds a NUL byte, an IPv6 address directly
-after a colon (a key and its value with no space between), a value that is split over two lines, and anything in what a
-script sends by itself. The compliance agent looks for those.
+or an encoding like base64, an IP address or a phone number in a file that holds a NUL byte, a value that is split over two
+lines, and anything in what a script sends by itself. Of an IPv6 address directly after a colon, three forms: after a
+key of one to four hex digits when key and address together do not parse, because such a key cannot be told from a
+group of an address and starting after it would refuse the tails of hex dumps; after a key and two colons, because
+refusing it would refuse a namespace path of hex-letter names in C++ or Rust; and an address followed directly by a
+colon and a word (with or without a key), because a match may not end before a colon that a word follows. The
+compliance agent looks for those.
 """
 import argparse
 import bisect
@@ -38,6 +46,7 @@ import subprocess
 import sys
 import unicodedata
 from pathlib import Path
+from types import SimpleNamespace
 
 LIST = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".config" / "agent-percent-private" / "values.txt"
 MORE = "AGENT_PERCENT_PRIVATE_MORE"  # one more list, for the tests; it cannot replace the first one
@@ -57,6 +66,13 @@ HOME = re.compile(r"(?<![\w.])/(?:home|Users)/(?!(?:runner|user|someone)\b)[\w.-
                   r"(?<!\w)-(?:home|Users)-[^\W\d_]\w*-")
 IP4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)")
 IP6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+# IP6 without its look-behind, tried directly after the colon of a key (AP-72). Made from IP6, so that the text of
+# IP6 stands once in this file (the seen-to-fail scripts of AP-67 replace it); a test checks the cut.
+BODY = re.compile(IP6.pattern.replace(r"(?<![\w:.])", "", 1), IP6.flags)
+# The colon of a key: after a run of word characters, dots and dashes that is not one to four hex digits (such a run
+# could be a group of an address), or after a character that is neither a word character, a dot nor a colon (a quote,
+# a bracket, white space, the start of the text). A colon followed by a lone colon is skipped: no address starts there.
+KEY = re.compile(r"(?:(?=[\w.-])(?<![\w.-])(?![0-9a-f]{1,4}:)[\w.-]+|(?<![\w.:])):(?!:(?!:))", re.I)
 # The first eighth of the IPv6 space: reserved by the IETF, no network gives a host an address there (AP-67).
 NO_HOST = ipaddress.ip_network("::/3")
 INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
@@ -151,6 +167,17 @@ def address_at(match):
     return match
 
 
+def after_keys(text):
+    """Each match of BODY that starts directly after the colon of a key (AP-72)."""
+    for key in KEY.finditer(text):
+        match = BODY.match(text, key.end())
+        if match:
+            yield match
+
+
+AFTER_KEY = SimpleNamespace(finditer=after_keys)  # judged in Scan.found like the patterns of IP addresses
+
+
 def exception(name, regular):
     """The values that pass in a file: the listed ones in the one regular file, none anywhere else."""
     return EXCEPTED if regular and name == EXCEPTED_PATH else ()
@@ -177,7 +204,7 @@ class Scan:
         spots += [(match, "a home directory path") for match in HOME.finditer(text)]
         spots += [(match, "a value from the private list") for pattern in self.private for match in pattern.finditer(text)]
         if not binary:
-            spots += [(match, "an IP address") for pattern in (IP4, IP6)
+            spots += [(match, "an IP address") for pattern in (IP4, IP6, AFTER_KEY)
                       for match in map(address_at, pattern.finditer(text))
                       if unsafe_ip(match[0]) and whole_word(text, match) not in allowed]
             spots += [(match, "a phone number") for match in PHONE.finditer(text)]
