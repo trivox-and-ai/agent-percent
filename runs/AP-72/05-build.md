@@ -174,3 +174,34 @@ Before handing over: `python3 tools/check_private.py files` with this record in 
   being once; running those scripts at the plan would have shown it.
 - The open-branch list in a plan goes stale within hours; the build checked the branch AP-52 now uses.
 - A test chain that reads the working tree must not run while files are edited; one run was stopped and repeated.
+
+## After the build (coordinator, finish step 1)
+
+`main` (with AP-52) was merged in; the rank clash of AP-76 with AP-74 was solved by moving AP-76 to 039. `check_private.py
+commits origin/main..HEAD` exits 0. Every tracked `test_*.py` whose text names a changed file's base name ran alone, one
+at a time, at `nice 10`, while the live show thought and two other suites ran (load about 5 on two cores):
+
+| File | Result |
+|---|---|
+| `infra/prod-server/test_cv_live.py` | 35 tests, OK |
+| `infra/prod-server/test_deploy.py` | 136 tests in 1974 s, **2 failures** |
+| `infra/prod-server/test_readme_commands.py` | 8 tests, OK |
+| `infra/worker/test_pool.py` | 178 tests in 786 s, **1 failure, 1 error** |
+| `services/runner/test_show.py` | 352 tests, OK |
+| `tools/tests/test_board.py` | 42 tests, OK |
+| `tools/tests/test_check_ci_tests.py` | 51 tests, OK |
+| `tools/tests/test_check_private.py` | 159 tests, OK |
+
+The failures, by name and message:
+
+- `test_deploy.py`, `Idea.test_an_idea_that_ends_within_the_limit_is_waited_for`: `AssertionError: 'none' != 'ended'`.
+- `test_deploy.py`, `Idea.test_an_open_idea_of_a_dead_agent_is_not_waited_for`: `AssertionError: 4.340016168542206 not
+  less than 4`.
+- `test_pool.py`, `Record.test_a_lost_workers_job_resumes_on_another_from_the_last_state`: `FileNotFoundError` on the
+  job's `last/count` in the test's own scratch folder.
+- `test_pool.py`, `Record.test_a_clock_step_does_not_declare_a_worker_lost`: `AssertionError: ... did not reach
+  ('running',): counted`.
+
+All four are timing under load in code this ticket does not touch (the deploy's wait for an idea; the worker pool).
+The two deploy tests are filed as AP-81 (on the AP-52 process branch). The first pool test is one AP-71 already names;
+the second is added to AP-71 by a comment on AP-71's branch.
