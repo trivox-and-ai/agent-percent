@@ -32,6 +32,10 @@ text`, or `drop` and which ticket comes next. With a new text, its plan is rewri
 decider look again (`docs/workflow.md`); never send them a plan written for the old text. What was built is kept when another ticket can use it. Never end with a
 question. Where the feedback can be read in two ways, take the more likely one, write down the other, and go on.
 
+When the ticket you name has a decided plan, and a ticket named in that decision's "What would make me revisit" has merged
+since, name `plan-decision` as its next stage, so the decider checks those lines against the merged code. Do not give that
+check to the builder.
+
 **Not yours:** money, accounts, legal doubt, deleting published content, loosening a rule, guard or gate (`RULES.md` §4).
 For these write a request in `admin/requests/`, and rank around it. Never remove or weaken a Definition-of-Done item
 because a check failed on it; only because the aim changed, and then say which words of the maintainer changed it.
