@@ -1379,6 +1379,13 @@ class Item3SameFile(unittest.TestCase):
                 if case == "neither":
                     self.assertEqual(page, self.home / ".local" / "state" / "agent-percent-dev" / "dev-state.json")
 
+    def test_without_home_or_a_setting_the_page_names_no_file(self):
+        # serve.py never looks the home folder up (AP-33); with nothing set it serves the empty state
+        with mock.patch.dict(os.environ, {"PATH": os.environ.get("PATH", "")}, clear=True):
+            self.assertIsNone(self.serve.dev_state_folder())
+        with self.environment(HOME=""):
+            self.assertIsNone(self.serve.dev_state_folder())
+
     def test_a_relative_setting_is_the_same_text_on_both_sides(self):
         with self.environment(AGENT_PERCENT_DEV_STATE="relative/marks"):
             exporter, page = self.both()

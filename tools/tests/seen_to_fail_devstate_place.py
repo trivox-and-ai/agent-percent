@@ -33,7 +33,9 @@ DOCS = D + "FiveDocuments.test_the_five_documents_name_the_markers_folder"
 PAGE_RULE = '''    given = os.environ.get("AGENT_PERCENT_DEV_STATE")
     if given:
         return Path(given)
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "agent-percent-dev"
+    home = os.environ.get("HOME")
+    state = os.environ.get("XDG_STATE_HOME") or (home and str(Path(home) / ".local" / "state"))
+    return Path(state) / "agent-percent-dev" if state else None
 '''
 
 # (name, [(file, old text, new text), ...], tests)
@@ -48,13 +50,13 @@ MUTATIONS = [
      [(DS, "    op_state, op_line = operational(results)\n", "    op_state, op_line = operational(marks)\n")],
      P1 + "test_the_story_is_read_with_the_folder_from_the_setting"),
     ("3: the page reads the file from the results folder",
-     [(SV, 'dev_state(dev_state_folder() / "dev-state.json")', 'dev_state(self.results / "dev-state.json")')],
+     [(SV, 'dev_state(folder / "dev-state.json") if folder', 'dev_state(self.results / "dev-state.json") if folder')],
      RM + "test_the_route_reads_the_markers_folder_not_the_results"),
     ("4: the page follows a link",
      [(SV, "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK", "os.O_RDONLY | os.O_NONBLOCK")],
      RM + "test_every_odd_file_in_the_markers_folder_gives_nothing"),
     ("5: the page's folder is named agent-percent-devstate",
-     [(SV, PAGE_RULE, PAGE_RULE.replace('"agent-percent-dev"', '"agent-percent-devstate"'))],
+     [(SV, PAGE_RULE, PAGE_RULE.replace('/ "agent-percent-dev"', '/ "agent-percent-devstate"'))],
      I3 + "test_the_page_and_the_exporter_name_the_same_file"),
     ("6: the page ignores AGENT_PERCENT_DEV_STATE",
      [(SV, PAGE_RULE, PAGE_RULE.split("\n", 3)[3])], I3 + "test_the_page_and_the_exporter_name_the_same_file"),
@@ -76,6 +78,9 @@ MUTATIONS = [
     ("build: the page takes a set but empty AGENT_PERCENT_DEV_STATE as a folder",
      [(SV, PAGE_RULE, PAGE_RULE.replace("    if given:\n", "    if given is not None:\n"))],
      I3 + "test_the_page_and_the_exporter_name_the_same_file"),
+    ("build: the page falls back to a folder of its own when HOME is not set",
+     [(SV, '    home = os.environ.get("HOME")\n', '    home = os.environ.get("HOME") or "/"\n')],
+     I3 + "test_without_home_or_a_setting_the_page_names_no_file"),
     ("build: the page waits on a pipe",
      [(SV, "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK", "os.O_RDONLY | os.O_NOFOLLOW")],
      RM + "test_every_odd_file_in_the_markers_folder_gives_nothing"),

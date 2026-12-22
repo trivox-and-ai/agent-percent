@@ -125,11 +125,15 @@ DEV_STATE_MOST = 64 * 1024  # the development state's file (AP-25); its writer r
 def dev_state_folder():
     """The exporter's markers folder, where it writes dev-state.json (AP-82), never the show's results folder. The same
     rule as `marker_folder()` in tools/devstate.py, copied, not imported, so that the page loads none of the exporter;
-    a test holds the two together. Read from this process's environment at each call."""
+    a test holds the two together. Read from this process's environment at each call. The home folder is taken only
+    from HOME, never looked up (AP-33's rule for this file); without it the answer is None and the route serves the
+    empty state."""
     given = os.environ.get("AGENT_PERCENT_DEV_STATE")
     if given:
         return Path(given)
-    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "agent-percent-dev"
+    home = os.environ.get("HOME")
+    state = os.environ.get("XDG_STATE_HOME") or (home and str(Path(home) / ".local" / "state"))
+    return Path(state) / "agent-percent-dev" if state else None
 
 
 def dev_state(path, now=None):
@@ -243,7 +247,9 @@ class Page(BaseHTTPRequestHandler):
             else:
                 self.answer(picture, "image/png")
         elif address.path == "/dev-state":  # AP-25, AP-82: the exporter's file in its markers folder; never wakes the lab
-            self.answer(json.dumps(dev_state(dev_state_folder() / "dev-state.json")).encode(), "application/json")
+            folder = dev_state_folder()
+            found = dev_state(folder / "dev-state.json") if folder else {"age": None, "state": None}
+            self.answer(json.dumps(found).encode(), "application/json")
         elif address.path == "/version":  # AP-24: the checkout's commit and the one this server started from
             self.answer(json.dumps({"head": head(), "started": STARTED}).encode(), "application/json")
         elif address.path == "/deploys":  # AP-24: the deploy's public records, a file of fixed fields
