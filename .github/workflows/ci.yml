@@ -34,6 +34,8 @@ jobs:
         run: python3 infra/prod-server/test_readme_commands.py
       - name: The live CV screen's setting and checks, each seen to fail on made-up data (AP-54)
         run: python3 infra/prod-server/test_cv_live.py
+      - name: The check of the lag from a pushed move to the live board, each case seen to fail (AP-63)
+        run: python3 -B infra/prod-server/test_board_lag.py
       - name: The dev state the Lab reads, and its stage and role words against every run record (AP-25, AP-62)
         run: python3 -B tools/tests/test_devstate.py
       - name: The test-file checker's own tests (AP-62)
