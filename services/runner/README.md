@@ -68,4 +68,6 @@ show beside the public one runs from any checkout when both `AGENT_PERCENT_PORT`
 `agent-percent-lab`) are set; with only one of them it is refused, since it could take the public page or remove the
 public lab. Each is taken in one strict form only, and any other spelling is refused: the port as digits
 without a leading zero (`serve.py` reads it the same way), the lab as `agent-percent-lab-` and lowercase letters, digits
-and dashes.
+and dashes. A test show's films stay in its checkout's `services/runner/results/`, and `show forget` only renames that
+folder. Whoever ran the test show deletes that folder and every `results-*` beside it once its record has the counts,
+and the record says so. A clone made only for the run is deleted whole (AP-52 retro).
