@@ -154,3 +154,23 @@ here.
   file's name and read the ones that check its text.
 - `private_data.py` refuses `HOME=` anywhere in a shell command, also in a Python edit script given on the command line;
   such edits go through a file written with the file tools.
+
+## After the build (coordinator)
+
+Main merged in before the push. Pre-push run, one file at a time at `nice -n 10`, beside a live think run; the load is the one-minute average at the start of each file. All passed; nothing failed.
+
+| File | Load | Tests | Result |
+|---|---|---|---|
+| `tools/tests/test_devstate.py` | 2.72 | 92 | OK |
+| `services/runner/test_show.py` | 3.34 | 352 | OK |
+| `tools/tests/test_board.py` | 5.72 | 42 | OK |
+| `tools/tests/test_check_ci_tests.py` | 5.54 | 51 | OK |
+| `tools/tests/test_check_private.py` | 5.14 | 159 | OK |
+| `infra/prod-server/test_readme_commands.py` | 3.59 | 8 | OK |
+| `infra/prod-server/test_show_checkout.py` | 3.70 | 24 | OK |
+| `infra/prod-server/test_board_lag.py` | 3.70 | 41 | OK |
+| `infra/prod-server/test_cv_live.py` | 3.74 | 35 | OK |
+| `infra/worker/test_pool.py` | 3.39 | 178 | OK |
+| `infra/prod-server/test_deploy.py` | 4.33 | 136 | OK |
+
+`test_deploy_live.py` is heavy and runs in CI and the merged deploy, not here.
