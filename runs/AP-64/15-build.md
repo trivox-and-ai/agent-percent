@@ -5,7 +5,7 @@ role: developer
 result: done
 commit: b6316d2dcbca82850fa1ffc95127fe2e9ecdb27b
 model: opus
-tokens_out:
+tokens_out: total 353811
 started: 2026-12-22
 ended: 2026-12-22
 ---
@@ -332,3 +332,12 @@ The CI row ran `tools/check_ci_tests.py` in a copy made a Git repository of the 
 - A resumable test job hides a broken version that kills it: a test of "the job survives" should also count attempts.
 - The decider's "every connection is cut 0.5 s after it opens" cannot fire once the design is right, because no
   connection stays open; a stand-in setting has to be read against the correct design as well as the broken one.
+
+## After the build (coordinator, finish step 1)
+
+After `main` was merged in (7596090), the coordinator ran every tracked `test_*.py` whose text names a changed file's
+base name, one at a time at low priority, while two other builds ran on the machine. Ten files passed. The first run of
+`infra/worker/test_pool.py` failed 3 of 178 tests in 869 s. Only its summary line was kept, so which three is not
+known. A second run alone, on the same commit, passed all 178 in 445 s. `test_deploy_live.py` was not run, because it
+starts a test show and the heavy slot was held by another build. Three failures that do not repeat under less load
+suggest tests that depend on timing. That is open for the review, the test and the retro.
