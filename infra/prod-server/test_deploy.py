@@ -2879,7 +2879,8 @@ DEV_SERVICE, DEV_TIMER = (f"infra/prod-server/agent-percent-devstate.{kind}" for
 # The paths this change (AP-77) holds; item 2 of its Definition of Done holds them to group `nothing`.
 OWN_CHANGE = ["infra/prod-server/deploy", "infra/prod-server/test_deploy.py", "infra/prod-server/test_deploy_live.py",
               "infra/prod-server/seen_to_fail_deploy.py", "infra/prod-server/testdata/deploy-1d985de-to-defeabf.diff",
-              "infra/prod-server/README.md", "docs/monitoring.md", "tools/README.md", "STATUS.md",
+              "infra/prod-server/README.md", "infra/prod-server/test_readme_commands.py",
+              "docs/monitoring.md", "tools/README.md", "STATUS.md",
               "board/in-progress/001-AP-77.md", "board/in-review/001-AP-77.md", "board/done/001-AP-77.md",
               "runs/AP-77/03-build.md"]
 
