@@ -2,7 +2,7 @@
 title: The resource monitor of the server
 status: active
 owner: the developer
-last_updated: 2026-12-17
+last_updated: 2026-12-22
 ---
 
 # The resource monitor of the server
@@ -64,10 +64,10 @@ below the warning level, and the clearing is recorded. A show stopped on purpose
   server, and on a computer without the monitor, it prints nothing.
 - **The page.** The monitor writes one plain line per open alarm, for example "disk nearly full: the lab records no new
   films and builds no images", with no figure. The development state's exporter (`tools/devstate.py`, AP-25) copies
-  each line into `dev-state.json` only when it is one of the sentences this monitor can write, at most 10, and the
-  Agentic Lab shows them under the development line. A file older than 300 s, or one that cannot be read whole, shows
+  each line into `dev-state.json` in the exporter's markers folder only when it is one of the sentences this monitor
+  can write, at most 10, and the Agentic Lab shows them under the development line. A file older than 300 s, or one that cannot be read whole, shows
   as "The resource monitor has not reported lately: alarms may be missing."; a missing file shows nothing. The page
-  never reads the state folder itself, and has no route of its own for alarms.
+  never reads the monitor's state folder itself, and has no route of its own for alarms.
 - **A request for a person.** A condition that needs a person gets one text from `docs/templates/human-request.md`
   (kind `server`) in the monitor's outbox, never a second while it is open; a return adds a "seen again" line. The
   admin session runs `python3 infra/monitor/monitor.py file-requests <checkout>`, which writes the files into

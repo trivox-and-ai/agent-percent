@@ -134,6 +134,12 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       AP-25's build (2026-12-17) proves the exporter, the route and the Lab's block beside the show, with a loop for the
       timer and a stand-in session; the installed timer, a real alarm, a real session and the CPU share over an hour
       remain AP-47's.
+- [ ] A stale unit comment, deferred by AP-82 (`runs/AP-82/04-plan-decision.md`, condition 4): since AP-82 the exporter
+      writes `dev-state.json` into its markers folder, so in `infra/prod-server/agent-percent-devstate.service` the half
+      sentence "the file it writes and the monitor code it reads are found beside the script" is false for the file.
+      Changing a `.service` file restarts the show, so it waits for the next ticket whose deploy restarts the show
+      anyway. In the same way `services/runner/test_show.py`'s `written()` stays a test-only caller of `publish` with an
+      explicit folder (`publish`'s second parameter is the folder it writes into).
 
 ## Key facts
 
