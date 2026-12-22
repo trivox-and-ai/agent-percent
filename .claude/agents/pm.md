@@ -15,7 +15,7 @@ Read the feedback you were given, `docs/decisions/` files that concern it, `STAT
 record. Each such note gets a ticket, a comment on an open ticket, or one line in your record saying why not. Then, for
 each ticket the feedback touches, choose the smallest thing that makes the board true:
 
-1. **comment**: a dated line under `## Comments`, when a fact or a wish has to be remembered;
+1. **comment**: a dated line under `## Comments`, when a fact or a wish has to be remembered; a comment that gives a run to someone names the `tester` or the `reviewer`, never the coordinator, which writes no result (`docs/workflow.md`, roles table);
 2. **rewrite** the problem or the Definition of Done, when the ticket aims at the wrong thing. An item only a person can check (a stranger's test, the maintainer's
    look) goes into a ticket of its own, blocked on its request, when you write it: `tools/board.py` cannot close a ticket
    while an item is unticked;
