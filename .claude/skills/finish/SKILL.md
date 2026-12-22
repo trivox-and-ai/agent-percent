@@ -46,8 +46,9 @@ included, reaches `main` through its own pull request first; never merge such a 
 
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Before every push, merge `origin/main` into the
    branch and run `python3 tools/board.py validate`. Then run every tracked `test_*.py` that names a file the branch
-   changed (`git grep -l -F -e <file name> -- '*test_*.py'` for each path in `git diff --name-only base...HEAD`), and not
-   only the tests the plan names. A failure is the build's to fix before the push. A `rank` on `main` renames the ticket's file while the branch
+   changed: for each path in `git diff --name-only base...HEAD`, search for its base name, not its whole path, since a
+   test may join the path from parts (`git grep -l -F -e "$(basename <path>)" -- '*test_*.py'`; exit 1 means no test
+   names it, not a failure), and run every test file found, not only the tests the plan names. A failure is the build's to fix before the push. A `rank` on `main` renames the ticket's file while the branch
    moves it, which leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the
    pull request.
    Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate. The prompt of each of
