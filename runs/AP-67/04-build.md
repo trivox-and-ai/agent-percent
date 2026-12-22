@@ -3,9 +3,9 @@ ticket: AP-67
 stage: build
 role: developer
 result: done
-commit: 3d164baf373293097e4a1c85ef379ec1f838723a
+commit: 6cb148664f1a48bfd3858a5060b1290f0f176813
 model: opus
-tokens_out:
+tokens_out: total 215429
 started: 2026-12-22
 ended: 2026-12-22
 ---
@@ -159,3 +159,15 @@ fe99d7b to 3d164ba cherry-picked, without conflict; `commits` over it: exit 0; i
 - The privacy hook refuses a Bash heredoc whose quotes it cannot read; long test text went through the file tools.
 - Two broken versions were wrong on the first run and were caught by the script's "for the named reason" rule; the rule
   earns its place.
+
+## After the build (coordinator)
+
+The blocker above is solved without a force push. The branch `agent/AP-67-ipv6-shortform` starts at `main` (e5feb03)
+and carries this ticket's eight commits replayed in order, without the merge commit 4cf0ed5. Its files are the same as
+the old branch's (`git diff` between the two tips is empty), and `check_private.py commits origin/main..HEAD` exits 0
+on it. The build commit 3d164ba is 6cb1486 there, and the `commit:` field above names it. The old branch
+`agent/AP-67-ipv6-short` holds only plan records and is not merged.
+
+**Merge order.** With this check, `commits origin/main..HEAD` refuses the open branches of AP-64 and AP-52 too
+(`services/runner/test_show.py`, lines 485 and 486), because each carries a merge of `main` from before the rewrite in
+fec922c. AP-67 therefore merges after both. A branch that cannot wait is replayed onto `main` the same way.
