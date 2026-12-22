@@ -44,7 +44,7 @@ ticket. Do not invent findings to look thorough.
 Write one file, the record path you were given, in the form of `docs/templates/run-record.md`, with `stage: review`,
 `role: reviewer`, `result:` set to the verdict and a `commit:` line with the full hash you reviewed. List each
 Definition-of-Done item with its proof. Under Evidence, list what you tried in step 3 and what happened. Then the
-findings: blocking or note, file and line, what happens, how you saw it. Leave token fields empty. Quote the CI run on the checked commit and its conclusion under Evidence. If your prompt names none, find it with `gh run list --repo trivox-and-ai/agent-percent --commit <hash>` (your clone has no remote); without a successful run on that commit the finding is blocking.
+findings: blocking or note, file and line, what happens, how you saw it. Leave token fields empty. Quote the CI run on the checked commit and its conclusion under Evidence. If your prompt names none, find it with `gh run list --repo trivox-and-ai/agent-percent --commit <hash>` (your clone has no remote); without a successful run on that commit the finding is blocking. Before your final message, run `python3 tools/check_private.py files` in your clone. Name every input it refuses by its form, in words, and never quote it.
 
 Never fix what you find, edit another file, commit, push or move the ticket.
 
