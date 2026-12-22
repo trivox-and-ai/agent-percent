@@ -1,6 +1,7 @@
 """Checks of the show that need neither the game nor a model."""
 import contextlib
 import http.client
+import importlib.machinery
 import importlib.util
 import inspect
 import io
@@ -18,8 +19,10 @@ import time
 import unittest
 import zlib
 from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "agent"), str(HERE / "lab"), str(HERE.parent / "web" / "live")]
@@ -28,6 +31,7 @@ import check  # noqa: E402
 import film  # noqa: E402
 import lab  # noqa: E402
 import serve  # noqa: E402
+import ways  # noqa: E402
 
 board_page = serve.board_page  # loaded by its path under that name: `agent` puts tools/ first, and tools/board.py is `board`
 from pilot import Attempt, read_route, route_text  # noqa: E402
@@ -847,7 +851,7 @@ class Screens(unittest.TestCase):
         self.assertIn('if (name === "lab") startLab();', self.script)
         self.assertNotIn("startLab", self.script.replace('if (name === "lab") startLab();', ""))
         self.assertIsNone(re.search(r"\bstartLive\b|\blisten\b|\bdraw\b", self.lab_script))
-        self.assertEqual(len(self.blocks), 3)  # the live part, the Lab's list and the CV (AP-33)
+        self.assertEqual(len(self.blocks), 4)  # the live part, the Lab's list, the development state (AP-25) and the CV
 
     def test_the_lab_script_never_reloads_never_sorts_and_polls_at_most_every_30_seconds(self):
         for banned in ("location.reload", ".sort(", "location.href", "location.assign"):
@@ -1307,6 +1311,69 @@ class Lab(unittest.TestCase):
             self.attempt(laboratory, {"id": 2, "against": [2, -100]})
             self.assertFalse(laboratory.projector.show.call_args.kwargs["best"])
 
+    EVERY = frozenset({3, 17, 32, 34, 40})  # the groups of the stand-in level
+
+    def judge(self, folder, used, every):
+        """A lab whose level has a way of `used` units with the groups of USED opened and one of `every` units with
+        every group opened (None: no way). `self.built` lists the walkers that were made."""
+        laboratory, self.built = self.laboratory(folder), []
+
+        def walker(keys, opened):
+            self.built.append((keys, opened))
+            length = {frozenset(lab.USED): used, self.EVERY: every}[opened]
+            return mock.Mock(way=lambda place, goal: (length, []))
+        laboratory.level = mock.Mock(walker=walker, lines=[(0, 0, 0, 0, tag, 0, 0) for tag in (0, *self.EVERY)])
+        laboratory.ways = {}
+        return laboratory
+
+    PLACES = [(1504, -960, 0), (672, -2960, 0), (654, -2928, 0)]  # the blue key, the red key, the end
+
+    def left(self, used, every):
+        with tempfile.TemporaryDirectory() as folder:
+            reached, left = self.judge(folder, used, every).judge(mock.Mock(time=None), self.PLACES)
+        self.assertEqual([name for name, _ in reached], ["blue key", "red key"])
+        return left
+
+    def test_without_a_way_the_judge_measures_with_every_group_opened(self):
+        self.assertEqual(self.left(None, 3341), 53341)
+
+    def test_a_way_through_closed_doors_ranks_below_a_real_one(self):
+        self.assertGreater(self.left(None, 3341), self.left(6024, 100))
+
+    def test_no_way_at_all_is_99999(self):
+        self.assertEqual(self.left(None, None), 99999)
+
+    def test_the_longest_real_way_still_ranks_above_a_way_through_closed_doors(self):
+        self.assertLess(self.left(60000, 100), self.left(None, 3341))
+
+    def test_the_longest_way_through_closed_doors_still_ranks_above_no_way(self):
+        self.assertLess(self.left(None, 60000), 99999)
+
+    def test_a_real_way_costs_one_walker(self):
+        self.left(6024, 100)
+        self.assertEqual([opened for _, opened in self.built], [frozenset(lab.USED)])
+
+    def test_the_second_measure_uses_a_walker_with_every_group(self):
+        self.left(None, 3341)
+        self.assertEqual([opened for _, opened in self.built], [frozenset(lab.USED), self.EVERY])
+
+    def test_the_attempt_with_the_shorter_way_is_better(self):
+        def fly(used, **order):
+            died = Attempt([bytes(4)] * 70, None, "died at order 1 (go), (0, 0, 0)", [(70, 0, (0, 0, 0))])
+            with tempfile.TemporaryDirectory() as folder, mock.patch("lab.fly", return_value=died), \
+                    mock.patch("lab.play", return_value=(self.PLACES, None)):
+                return self.judge(folder, used, 100).try_route(
+                    {"id": 1, "route": "level 2\nstart 608 48 270\ngo 608 -300\n", **order})
+        far, near = fly(6024), fly(3341)
+        self.assertEqual((far["score"], near["score"]), ([2, -6024], [2, -3341]))
+        self.assertEqual((fly(3341, against=far["score"])["better"], fly(6024, against=near["score"])["better"]),
+                         (True, False))
+
+    def test_the_readme_states_the_measure(self):
+        text = (HERE / "README.md").read_text(encoding="utf-8")
+        for name in ("USED", "CLOSED", "NO_WAY"):
+            self.assertEqual(re.findall(rf"`{name} = ([^`]*)`", text), [str(getattr(lab, name))], name)
+
     def test_the_lab_has_no_screen(self):
         for path, words in ((HERE / "lab" / "lab.py", ("Xvfb", "DISPLAY", "start_screen", "xwininfo")),
                             (HERE / "lab" / "film.py", ('["Xvfb"', "x11grab", "xwininfo", "start_screen", "Gate", "windows(")),
@@ -1314,6 +1381,47 @@ class Lab(unittest.TestCase):
             text = path.read_text()
             for word in words:
                 self.assertFalse(word in text, f"{path.name}: {word}")
+
+
+class Ways(unittest.TestCase):
+    """`ways.py` measures in a container of its own that is shut off, and says only fixed words when it cannot."""
+
+    def line(self, part="check"):
+        line = ways.command(part, "/lab-folder", "an-image", ways.LIMITS[part])
+        return line[:line.index("an-image")], line[line.index("an-image"):]
+
+    def after(self, option):
+        options, _ = self.line()
+        return [value for name, value in zip(options, options[1:]) if name == option]
+
+    def test_the_container_has_no_network(self):
+        self.assertEqual(self.after("--network"), ["none"])
+
+    def test_the_lab_is_the_only_mount_and_read_only(self):
+        self.assertEqual(self.after("--volume"), ["/lab-folder:/lab:ro"])
+
+    def test_the_container_has_a_name_of_its_own(self):
+        self.assertRegex(" ".join(self.after("--name")), r"^agent-percent-ways-\d+$")
+
+    def test_the_container_removes_itself(self):
+        self.assertIn("--rm", self.line()[0])
+
+    def test_the_time_is_limited(self):
+        self.assertEqual([self.line(part)[1][1:3] for part in ("groups", "check")], [["timeout", "3600"], ["timeout", "1200"]])
+
+    def test_a_limit_or_a_crash_is_no_result(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual([ways.outcome(code) for code in (0, 1, 3, 124, 125, 137)], [0, 1, 2, 2, 2, 2])
+
+    def test_a_missing_image_is_told_without_the_words_of_docker(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as told:
+            docker = Path(folder, "docker")
+            docker.write_text("#!/bin/sh\necho 'no such image in /a/private/folder' >&2\nexit 1\n")
+            docker.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": f"{folder}:{os.environ['PATH']}"}):
+                code = ways.run(mock.Mock(part="check", image="none", lab=HERE / "lab"))
+        self.assertEqual((code, told.getvalue()),
+                         (2, "not run: the lab image is not there, or Docker does not answer\n"))
 
 
 class Ideas(unittest.TestCase):
@@ -1358,12 +1466,28 @@ class Ideas(unittest.TestCase):
 
     def run_agent(self, results, thoughts, flights, limit):
         found = agent.Agent(results)
-        with mock.patch("agent.think", side_effect=thoughts), mock.patch.object(found, "lab", side_effect=flights), \
+        with mock.patch("agent.think", side_effect=thoughts), mock.patch.object(found, "lab", side_effect=flights) as self.flown, \
                 mock.patch.object(agent, "time", mock.Mock(time=time.time)):
             try:
                 found.run(limit)
             except agent.Stop as stop:
                 return found, stop
+
+    def flights_after_a_stored_best(self):
+        """The `try` orders of a start with a best.json whose score is of an older judge, and one idea."""
+        results = self.history()
+        (results / "best.json").write_text(json.dumps(dict(self.RESULT, score=[2, -99999], left=99999)))
+        first = dict(self.RESULT, score=[2, -6024], left=6024)
+        self.run_agent(results, [(self.WONDER, 1), (self.IDEA, 1)], [first, dict(self.RESULT, better=False)], 1)
+        orders = [call.kwargs for call in self.flown.call_args_list]
+        self.assertEqual([order["do"] for order in orders], ["try", "try"])
+        return orders
+
+    def test_the_first_flight_of_a_start_is_compared_with_nothing(self):
+        self.assertNotIn("against", self.flights_after_a_stored_best()[0])
+
+    def test_the_second_flight_is_compared_with_the_new_measure_of_the_best(self):
+        self.assertEqual(self.flights_after_a_stored_best()[1].get("against"), [2, -6024])
 
     def test_an_idea_given_up_is_kept_with_its_tokens(self):
         results = self.history()
@@ -2085,6 +2209,1094 @@ class BoardPath(BoardFixture):
         self.assertTrue(scan.problems)
 
 
+# The ticket columns of pushed branches (AP-61). The fetcher is infra/prod-server/board-status; the tests give it a
+# local bare repository as the remote (file://) and a fake pull-request interface on loopback, never the real ones.
+FETCHER = HERE.parents[1] / "infra" / "prod-server" / "board-status"
+REPOSITORY = "example-owner/example-repo"
+GIT_AS = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
+          "-c", "commit.gpgsign=false"]
+
+
+def load_fetcher(path=FETCHER):
+    """The fetcher as a module, or None where it does not exist (as on main before AP-61)."""
+    if not path.is_file():
+        return None
+    name = f"board_status_{time.monotonic_ns()}"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    writes, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = writes
+    return module
+
+
+class FakePulls(BaseHTTPRequestHandler):
+    """GitHub's list of pull requests, as much of it as the fetcher reads, with every request noted."""
+
+    def do_GET(self):
+        fake = self.server.fake
+        query = parse_qs(urlsplit(self.path).query)
+        fake.requests.append({"method": "GET", "path": urlsplit(self.path).path, "query": query,
+                              "headers": {k.lower(): v for k, v in self.headers.items()},
+                              "body": int(self.headers.get("Content-Length") or 0)})
+        if fake.hang:
+            time.sleep(fake.hang)
+        if fake.raw:
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                fake.raw(self)
+            self.close_connection = True
+            return
+        if fake.status != 200:
+            self.send_response(fake.status)
+            for name, value in fake.extra.items():
+                self.send_header(name, value)
+            self.end_headers()
+            return
+        if "head" in query:
+            ref = query["head"][0].split(":", 1)[-1]
+            found = [pr for pr in fake.pulls if pr["head"]["ref"] == ref]
+        else:
+            found = [pr for pr in fake.pulls if pr["state"] == query.get("state", ["open"])[0]]
+            found += [pr for pr in fake.filler if pr["state"] == query.get("state", ["open"])[0]]
+        if query.get("sort") == ["updated"] and query.get("direction") == ["desc"]:
+            found.sort(key=lambda pr: pr.get("updated_at") or "", reverse=True)
+        found = found[:min(int(query.get("per_page", ["30"])[0]), 100)]  # as GitHub: 30 when not asked, 100 at most
+        fake.gave.append([(pr.get("head") or {}).get("ref") for pr in found])
+        body = json.dumps(found).encode()
+        fake.sizes.append(len(body))
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # a client that gave up at its deadline
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def do_POST(self):  # noqa: N802 - the fetcher never sends one; if it did, the request list shows it
+        self.server.fake.requests.append({"method": "POST", "path": self.path, "headers": dict(self.headers),
+                                          "body": int(self.headers.get("Content-Length") or 0)})
+        self.send_response(405)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class Fake:
+    def __init__(self, case):
+        self.pulls, self.filler, self.requests, self.status, self.extra, self.hang = [], [], [], 200, {}, 0
+        self.gave, self.sizes, self.raw = [], [], None  # the branches and the bytes of each answer; an answer by hand
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakePulls)
+        self.server.daemon_threads = True
+        self.server.fake = self
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        case.addCleanup(self.server.server_close)
+        case.addCleanup(self.server.shutdown)
+        self.api = f"http://127.0.0.1:{self.server.server_address[1]}/repos/{REPOSITORY}"
+
+    def pull(self, branch, state="open", merged_ago=None, repo=REPOSITORY, now=None, title="t", body="b",
+             updated_ago=None):
+        """A pull request, last updated at its merge or just now, unless told otherwise."""
+        stamp = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((now or time.time()) - ago))
+        merged = None if merged_ago is None else stamp(merged_ago)
+        updated = stamp(updated_ago if updated_ago is not None else merged_ago or 0)
+        self.pulls.append({"head": {"ref": branch, "repo": {"full_name": repo} if repo else None}, "state": state,
+                           "merged_at": merged, "updated_at": updated, "title": title, "body": body,
+                           "number": len(self.pulls) + 1})
+
+    def fill(self, count, ago, state="closed", now=None):
+        """`count` pull requests of forks, updated `ago` seconds before now and one second apart: they fill a page."""
+        stamp = lambda n: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((now or time.time()) - ago - n))
+        self.filler += [{"head": {"ref": "topic", "repo": {"full_name": "someone-else/example-repo"}}, "state": state,
+                         "merged_at": None, "updated_at": stamp(n)} for n in range(count)]
+
+
+class BoardStatusFixture(BoardFixture):
+    """BoardFixture's board as `main` of a Git repository, a bare `origin` it is pushed to, ticket branches pushed
+    there, the fake interface, and a state folder of the fetcher's own."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.scratch = Path(folder.name)
+        self.state = self.scratch / "state"
+        self.origin = self.scratch / "origin.git"
+        self.sh("init", "-q", str(self.root))
+        self.sh("add", "-A", where=self.root)
+        self.sh("commit", "-q", "-m", "main", where=self.root)
+        self.sh("init", "-q", "--bare", str(self.origin))
+        self.sh("config", "uploadpack.allowFilter", "true", where=self.origin)
+        self.sh("push", "-q", str(self.origin), "HEAD:refs/heads/main", where=self.root)
+        self.work = self.scratch / "work"
+        self.sh("clone", "-q", str(self.origin), str(self.work))
+        self.fake = Fake(self)
+        patch = mock.patch.dict(os.environ, {"AGENT_PERCENT_BOARD_STATE": str(self.state)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.fetcher = load_fetcher()
+
+    def sh(self, *args, where=None):
+        done = subprocess.run(["git", *GIT_AS, *args], cwd=where, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-300:])
+        return done.stdout
+
+    def branch(self, name, moves, when=None, message="move", base="main", extra=None):
+        """Push a branch made from main, on which each ticket of `moves` ({key: column}) is moved."""
+        self.sh("checkout", "-q", "-B", name, f"origin/{base}" if base == "main" else base, where=self.work)
+        for key, column in moves.items():
+            old = next((self.work / "board").glob(f"*/[0-9][0-9][0-9]-{key}.md"))
+            (self.work / "board" / column).mkdir(exist_ok=True)
+            new = self.work / "board" / column / f"009-{key}.md"
+            new.write_text(old.read_text().replace(f"status: {old.parent.name}", f"status: {column}"))
+            old.unlink()
+        for path, text in (extra or {}).items():
+            (self.work / path).write_text(text)
+        self.sh("add", "-A", where=self.work)
+        env_date = {} if when is None else {"GIT_COMMITTER_DATE": f"@{int(when)} +0000",
+                                             "GIT_AUTHOR_DATE": f"@{int(when)} +0000"}
+        done = subprocess.run(["git", *GIT_AS, "commit", "-q", "-m", message], cwd=self.work, capture_output=True,
+                              text=True, timeout=60, env={**os.environ, **env_date})
+        self.assertEqual(done.returncode, 0, done.stderr[-300:])
+        self.sh("push", "-q", "--force", "origin", f"{name}:refs/heads/{name}", where=self.work)
+
+    def delete(self, name):
+        self.sh("push", "-q", "origin", f":refs/heads/{name}", where=self.work)
+
+    def fetch(self, now=None):
+        """One run of the fetcher; on main before AP-61 there is none, so nothing is fetched (the page side only)."""
+        if self.fetcher is None:
+            return None
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.fetcher.run(self.state, f"file://{self.origin}", self.fake.api, REPOSITORY,
+                             now=time.time() if now is None else now)
+        self.printed = out.getvalue() + err.getvalue()
+        return self.printed
+
+    def shown(self, query="", now=1000.0):
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        status, answer = board_page.board_answer(query, now)
+        self.assertEqual(status, 200, answer)
+        return {item["key"]: item["status"] for item in answer["items"]}
+
+
+class BoardStatus(BoardStatusFixture):
+    """Check A (AP-61, DoD 1): moves on unmerged, pushed branches reach the page's /board."""
+
+    def test_moves_on_unmerged_branches_show(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-progress"})
+        self.branch("agent/AP-2-b", {"AP-2": "in-review"})
+        self.fetch()
+        shown = self.shown()
+        self.assertEqual((shown["AP-30"], shown["AP-2"]), ("in-progress", "in-review"),
+                         "a ticket moved on its pushed branch still shows main's column")
+
+
+def statuses_of(answer):
+    return answer.get("statuses", {}).get("source")
+
+
+class BoardStatusRule(BoardStatusFixture):
+    """Check C (AP-61, DoD 3): which branch counts, with the decision's numbers (90 min grace, 7 days, no guessing)."""
+
+    def test_a_branch_that_says_done_shows_in_review(self):
+        self.branch("agent/AP-30-a", {"AP-30": "done"})
+        self.fetch()
+        self.assertEqual(self.shown()["AP-30"], "in-review")
+
+    def test_a_pull_request_closed_without_a_merge_gives_mains_column(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fetch()
+        self.assertEqual(self.shown()["AP-30"], "in-review")
+        self.fake.pull("agent/AP-30-a", state="closed")
+        self.fetch()
+        self.assertEqual(self.shown()["AP-30"], "backlog")
+
+    def test_a_deleted_branch_gives_mains_column(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.branch("agent/AP-2-b", {"AP-2": "in-progress"})
+        self.fetch()
+        self.assertEqual(self.shown()["AP-30"], "in-review")
+        self.delete("agent/AP-30-a")
+        self.fetch()
+        self.assertEqual((self.shown()["AP-30"], self.shown()["AP-2"]), ("backlog", "in-progress"))
+        self.delete("agent/AP-2-b")
+        self.fetch()
+        self.assertEqual(self.shown()["AP-2"], "backlog")
+
+    def test_a_merge_counts_for_90_minutes_until_it_is_live(self):
+        now = time.time()
+        self.branch("agent/AP-30-a", {"AP-30": "done"})
+        self.branch("agent/AP-2-b", {"AP-2": "done"})
+        self.fake.pull("agent/AP-30-a", state="closed", merged_ago=31 * 60, now=now)
+        self.fake.pull("agent/AP-2-b", state="closed", merged_ago=91 * 60, now=now)
+        self.fetch(now)
+        shown = self.shown()
+        self.assertEqual((shown["AP-30"], shown["AP-2"]), ("in-review", "backlog"))
+
+    def test_a_merge_that_is_live_shows_done(self):
+        self.branch("agent/AP-1-a", {"AP-1": "done"})  # AP-1 is done on main already
+        self.fake.pull("agent/AP-1-a", state="closed", merged_ago=60)
+        self.fetch()
+        self.assertNotIn("AP-1", self.shown())
+        self.assertEqual(self.shown("done=1")["AP-1"], "done")
+
+    def test_a_fork_or_a_head_of_no_repository_counts_for_nothing(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.branch("agent/AP-2-b", {"AP-2": "in-review"})
+        self.fake.pull("agent/AP-30-a", state="closed")
+        self.fake.pull("agent/AP-30-a", state="open", repo="someone-else/example-repo")
+        self.fake.pull("agent/AP-2-b", state="closed")
+        self.fake.pull("agent/AP-2-b", state="open", repo=None)
+        self.fetch()
+        shown = self.shown()
+        self.assertEqual((shown["AP-30"], shown["AP-2"]), ("backlog", "backlog"))
+
+    def test_only_the_tickets_own_branch_counts(self):
+        self.branch("agent/pm-board-order", {"AP-30": "in-progress"})
+        self.branch("agent/AP-2-b", {"AP-12": "in-review"})
+        self.fetch()
+        shown = self.shown()
+        self.assertEqual((shown["AP-30"], shown["AP-12"], shown["AP-2"]), ("backlog", "todo", "backlog"))
+
+    def test_a_branch_without_a_pull_request_counts_for_seven_days(self):
+        for age, wanted in ((6 * 86400, "in-progress"), (8 * 86400, "backlog"), (-10 * 60, "backlog")):
+            with self.subTest(head_commit_age=age):  # -10 minutes: a head commit from the future
+                self.branch("agent/AP-30-a", {"AP-30": "in-progress"}, when=time.time() - age)
+                self.fetch()
+                self.assertEqual(self.shown()["AP-30"], wanted)
+
+    def test_the_state_of_a_pull_request_is_never_guessed(self):
+        """One question a run, to the newest head commit first (AP-69), and the second branch is settled a run later."""
+        now = time.time()
+        self.fake.fill(100, 3600)
+        self.branch("agent/AP-2-b", {"AP-2": "in-review"}, when=now - 7200)
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"}, when=now - 60)
+        owner = REPOSITORY.split("/")[0]
+        self.fetch(now)
+        shown = self.shown()
+        # AP-30-a is settled by the one extra call (no pull request: it counts); AP-2-b is not settled in this run.
+        self.assertEqual((shown["AP-2"], shown["AP-30"]), ("backlog", "in-review"))
+        self.assertEqual(len(self.fake.requests), 3)
+        self.assertEqual(self.fake.requests[2]["query"]["head"], [f"{owner}:agent/AP-30-a"])
+        self.fetch(now + 300)
+        shown = self.shown()
+        self.assertEqual((shown["AP-2"], shown["AP-30"]), ("in-review", "in-review"))
+        self.assertEqual(len(self.fake.requests), 6)
+        self.assertEqual(self.fake.requests[5]["query"]["head"], [f"{owner}:agent/AP-2-b"])
+
+    def test_the_furthest_of_mains_and_the_branchs_column_is_shown(self):
+        self.branch("agent/AP-15-a", {"AP-15": "in-progress"})  # in review on main: a branch never moves it back
+        self.branch("agent/AP-4-a", {"AP-4": "in-review"})  # cancelled on main: a branch never reopens it
+        self.fetch()
+        self.assertEqual(self.shown()["AP-15"], "in-review")
+        self.assertEqual(self.shown("done=1")["AP-4"], "cancelled")
+
+
+class BoardStatusPrivate(BoardStatusFixture):
+    """Check D (AP-61, DoD 4) and compliance's conditions 1 to 3: only the column comes from outside main."""
+
+    VALUES = {"an email address": "ap61" + ".someone" + "@" + "mail" + "box.example.org",
+              "a home path": "/ho" + "me/ap61user/secret",
+              "an IPv4 address": "10.61" + ".77.5",
+              "a dotted host name": "ap61" + "secrethost" + ".example.net",
+              "a token-shaped string": "gh" + "p_" + "A1b2C3d4E5" * 4,
+              "a branch-name word": "ap61" + "branchword"}
+
+    def assert_absent(self, places):
+        for place, text in places.items():
+            for kind, value in self.VALUES.items():
+                if value in text:
+                    self.fail(f"{kind} reached {place}")  # the kind, never the value
+
+    def test_nothing_of_a_branch_or_a_pull_request_but_the_column_reaches_any_output(self):
+        secret = " ".join(self.VALUES.values())
+        self.branch(f"agent/AP-30-{self.VALUES['a branch-name word']}", {"AP-30": "in-review"}, message=secret,
+                    extra={"board/in-review/009-AP-30.md": f"---\nkey: AP-30\ntitle: \"{secret}\"\ntype: Task\n"
+                           f"status: in-review\n---\n\n## Problem\n\n{secret}\n\n## Definition of Done\n\n- [ ] {secret}\n"
+                           f"\n## Related\n\n## Comments\n\n{secret}\n",
+                           "board/in-review/x-AP-30-" + self.VALUES["a branch-name word"] + ".md": secret,
+                           "notes.txt": secret})
+        self.fake.pull(f"agent/AP-30-{self.VALUES['a branch-name word']}", title=secret, body=secret)
+        printed = self.fetch()
+        statuses = self.state / "columns.json"
+        export = self.root / "dist" / "board.json"
+        tool = [sys.executable, str(self.root / "tools" / "board.py"), "--root", str(self.root), "export"]
+        done = subprocess.run([*tool, "--out", str(export), "--statuses", str(statuses)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        printed_export = subprocess.run([*tool, "--out", "-", "--statuses", str(statuses)], capture_output=True,
+                                        text=True).stdout
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        answers = {q: json.dumps(board_page.board_answer(q, 1000.0)[1]) for q in ("", "key=AP-30", "done=1")}
+        self.assert_absent({"columns.json": statuses.read_text(), "the export file": export.read_text(),
+                            "the printed export": printed_export, "the fetcher's output": printed,
+                            **{f"/board?{q}": a for q, a in answers.items()}})
+        line = next(item for item in json.loads(answers[""])["items"] if item["key"] == "AP-30")
+        self.assertEqual((line["status"], line["title"]), ("in-review", "T30"))  # the column from the branch, the title from main
+        self.assertEqual(json.loads(statuses.read_text())["columns"], {"AP-30": "in-review"})
+        kinds = self.sh("cat-file", "--batch-all-objects", "--batch-check=%(objecttype)", where=self.state / "branches.git")
+        self.assertEqual(set(kinds.split()), {"commit", "tree"}, "only commits and trees are fetched: no file's content")
+
+    def test_the_state_folder_and_the_file_are_private_and_the_output_is_fixed_words(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-progress"})
+        printed = self.fetch()
+        self.assertEqual(printed, "board status: read 1 branches\n")
+        self.assertEqual(self.state.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.state / "columns.json").stat().st_mode & 0o777, 0o600)
+
+    def test_an_origin_with_a_login_in_it_is_refused_and_never_printed(self):
+        self.assertIsNotNone(self.fetcher)
+        login = "ap61user:" + self.VALUES["a token-shaped string"]
+        for number, url in enumerate((f"https://{login}" + "@github.com/o/r", "http://github.com/o/r", "git" + "@github.com:o/r.git",
+                    "https://github.com/o/r/x", "https://github.com.evil.example/o/r", "https://github.com/o/..",
+                    "file:///o/r", "")):
+            with self.subTest(case=number):  # the number, never the address
+                self.assertIsNone(self.fetcher.repository(url))
+        self.assertEqual(self.fetcher.repository("https://github.com/o/r.git"),
+                         ("https://github.com/o/r", "https://api.github.com/repos/o/r", "o/r"))
+        checkout = self.scratch / "checkout"
+        self.sh("init", "-q", str(checkout))
+        self.sh("config", "remote.origin.url", f"https://{login}" + "@github.com/o/r", where=checkout)
+        out = io.StringIO()
+        with mock.patch.object(self.fetcher, "CHECKOUT", checkout), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            self.assertEqual(self.fetcher.main([]), 1)
+        self.assertEqual(out.getvalue(), "board status: unreadable (origin)\n")
+        self.assertEqual(json.loads((self.state / "columns.json").read_text())["ok"], False)
+        self.assertEqual(self.fake.requests, [])
+
+
+class BoardStatusFallback(BoardStatusFixture):
+    """Check E (AP-61, DoD 5): when the columns cannot be read, main's columns and a sentence; no column is invented."""
+
+    def write(self, text=None, **fields):
+        self.state.mkdir(parents=True, exist_ok=True)
+        data = {"version": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "ok": True,
+                "columns": {"AP-30": "in-review"}, **fields}
+        (self.state / "columns.json").write_text(json.dumps(data) if text is None else text)
+
+    def answer(self):
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        return board_page.board_answer("", 1000.0)[1]
+
+    def assert_main(self, why):
+        answer = self.answer()
+        shown = {item["key"]: item["status"] for item in answer["items"]}
+        self.assertEqual((statuses_of(answer), shown["AP-30"]), ("main", "backlog"), why)
+
+    def test_a_good_file_is_used(self):
+        self.write()
+        answer = self.answer()
+        self.assertEqual(statuses_of(answer), "branches")
+        self.assertEqual({i["key"]: i["status"] for i in answer["items"]}["AP-30"], "in-review")
+
+    def test_every_unusable_file_gives_mains_columns(self):
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 13 * 60))
+        ahead = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 6 * 60))
+        cases = {"ok is false": {"ok": False}, "13 minutes old": {"at": old}, "6 minutes ahead": {"at": ahead},
+                 "an unknown column": {"columns": {"AP-30": "done"}}, "a key of another form": {"columns": {"AP-3x": "in-review"}},
+                 "another version": {"version": 2}, "columns not a map": {"columns": ["AP-30"]}}
+        for why, fields in cases.items():
+            with self.subTest(why=why):
+                self.write(**fields)
+                self.assert_main(why)
+        for why, fields in (("unparsable", None), ("over 64 KB", {"pad": "x" * 70000}), ("empty", None)):
+            with self.subTest(why=why):
+                self.write({"unparsable": "{not json", "empty": ""}.get(why), **(fields or {}))
+                self.assert_main(why)
+        (self.state / "columns.json").unlink()
+        self.assert_main("missing")
+
+    def test_a_key_not_on_main_adds_no_row(self):
+        self.write(columns={"AP-30": "in-review", "AP-777": "in-progress"})
+        answer = self.answer()
+        self.assertNotIn("AP-777", json.dumps(answer))
+        self.assertEqual(statuses_of(answer), "branches")
+
+    def test_a_failed_fetch_writes_ok_false_at_once(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fetch()
+        self.assertEqual(statuses_of(self.answer()), "branches")
+        shutil.rmtree(self.origin)
+        self.assertIn("unreadable (fetch)", self.fetch())
+        self.assertFalse(json.loads((self.state / "columns.json").read_text())["ok"])
+        self.assert_main("a fetch failure")
+
+    def test_a_refusal_of_the_interface_stops_asking_for_the_hour(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        for code, header in ((403, {"X-RateLimit-Reset": str(int(time.time()) + 1800)}), (429, {"Retry-After": "120"})):
+            with self.subTest(code=code):
+                (self.state / "wait.json").unlink(missing_ok=True)
+                self.fake.status, self.fake.extra = code, header
+                self.assertIn("unreadable (limit)", self.fetch())
+                self.assert_main(f"a {code}")
+                asked = len(self.fake.requests)
+                self.fake.status, self.fake.extra = 200, {}
+                self.assertIn("unreadable (limit)", self.fetch())  # still waiting: not asked again
+                self.assertEqual(len(self.fake.requests), asked)
+                self.assert_main(f"waiting after a {code}")
+        self.assertIn("read 1 branches", self.fetch(time.time() + 3601))  # the hour is over
+
+    def test_a_hanging_interface_ends_at_the_runs_deadline(self):
+        """Check B (ii)'s cap: a run never takes longer than its deadline, whatever hangs."""
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fetcher.DEADLINE, self.fake.hang = 2, 4
+        began = time.monotonic()
+        self.assertIn("unreadable", self.fetch())
+        self.assertLess(time.monotonic() - began, 3.5)
+        self.assert_main("a hanging interface")
+
+
+def is_bare_store(path):
+    return path.is_dir() and not path.is_symlink() and (path / "HEAD").is_file() and (path / "objects").is_dir()
+
+
+class BoardStatusInputs(BoardStatusFixture):
+    """AP-61 retro, proposal 3 (the `finish` skill: every file the code reads is fed bytes that do not decode, another
+    shape, a folder, a pipe and a link to nowhere; one that cannot be read counts as missing, never a crash or a wait).
+    Each run is bounded: a run still waiting is let go and fails the test."""
+
+    SHAPES = ("a pipe with no writer", "a folder", "a link to nowhere", "undecodable bytes", "another shape")
+    BOUND = 30  # seconds; a good run of the fetcher on the scratch origin takes about one
+
+    @staticmethod
+    def remove(path):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            path.unlink()
+
+    def make(self, path, shape, wrong=b"[]\n"):
+        self.remove(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if shape == "a pipe with no writer":
+            os.mkfifo(path)
+        elif shape == "a folder":
+            path.mkdir()
+            (path / "inside").write_text("x\n")
+        elif shape == "a link to nowhere":
+            path.symlink_to(self.scratch / f"nowhere-{path.name}")  # in a folder that exists: a create would land
+        elif shape == "undecodable bytes":
+            path.write_bytes(b"\xff\xfe\x80{\x00")
+        else:
+            path.write_bytes(wrong)
+
+    def bounded(self, call, pipes):
+        """call() in a thread; a thread still waiting after BOUND seconds waits on a pipe: it is let go, and the test
+        fails. A call that raises fails it too: a crash is not a fallback."""
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(value=call()), daemon=True)
+        thread.start()
+        thread.join(self.BOUND)
+        if thread.is_alive():
+            for pipe in pipes:
+                for flags in (os.O_RDONLY | os.O_NONBLOCK, os.O_WRONLY | os.O_NONBLOCK):
+                    with contextlib.suppress(OSError):
+                        os.close(os.open(pipe, flags))
+            thread.join(10)
+            self.fail(f"waited on a pipe: {[p.name for p in pipes]}")
+        self.assertIn("value", result, "the call raised")
+        return result["value"]
+
+    def export(self, statuses):
+        """The page's own command, killed at the bound: (source, AP-30's column)."""
+        try:
+            done = subprocess.run([sys.executable, str(self.root / "tools" / "board.py"), "--root", str(self.root),
+                                   "export", "--out", "-", "--statuses", str(statuses)], capture_output=True, text=True,
+                                  timeout=self.BOUND, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            self.fail("the export waited on its statuses file")
+        self.assertEqual(done.returncode, 0, done.stderr[-300:])
+        data = json.loads(done.stdout)
+        return data["statuses"]["source"], next(t["status"] for t in data["tickets"] if t["key"] == "AP-30")
+
+    def test_a_statuses_file_of_another_kind_counts_as_missing_and_is_never_waited_on(self):
+        path = self.state / "columns.json"
+        good = json.dumps({"version": 1, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "ok": True,
+                           "columns": {"AP-30": "in-review"}}).encode()
+        self.state.mkdir(parents=True, exist_ok=True)
+        aim = self.scratch / "good.json"
+        aim.write_bytes(good)
+        self.assertEqual(self.export(aim), ("branches", "in-review"))  # the good file itself is used
+        for shape in (*self.SHAPES, "a link to a good file"):
+            with self.subTest(shape=shape):
+                if shape == "a link to a good file":
+                    path.unlink(missing_ok=True)
+                    path.symlink_to(aim)
+                else:
+                    self.make(path, shape, wrong=b'{"version": 1, "ok": true, "columns": "AP-30"}')
+                began = time.monotonic()
+                self.assertEqual(self.export(path), ("main", "backlog"), shape)
+                self.assertLess(time.monotonic() - began, self.BOUND)
+        self.make(path, "a pipe with no writer")
+        board_page._kept.update(data=None, at=None, tried=None, stale=False)
+        status, answer = self.bounded(lambda: board_page.board_answer("", 1000.0), [path])
+        self.assertEqual((status, statuses_of(answer)), (200, "main"))  # the page's run is not killed at its timeout
+
+    def test_a_board_file_of_another_kind_is_refused_by_name_and_never_waited_on(self):
+        """The export the page runs reads every ticket, epic and request file and the README's counter: in any of them,
+        a file that cannot be read stops the export with a refusal (the page answers 503), validate names it, and
+        neither waits nor prints a traceback or a path."""
+        for rel in ("board/backlog/099-AP-99.md", "board/epics/02-y.md", "board/README.md"):
+            for shape in self.SHAPES:
+                with self.subTest(file=rel, shape=shape):
+                    path = self.root / rel
+                    kept = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                    self.make(path, shape, wrong=b"no frontmatter\n")
+                    done = {}
+                    try:
+                        for command in (["validate"], ["export", "--out", "-"]):
+                            done[command[0]] = subprocess.run(
+                                [sys.executable, str(self.root / "tools" / "board.py"), "--root", str(self.root),
+                                 *command], capture_output=True, text=True, timeout=self.BOUND, stdin=subprocess.DEVNULL)
+                    except subprocess.TimeoutExpired as error:
+                        self.fail(f"{error.cmd[4]} waited on {path.name}")
+                    finally:
+                        self.remove(path)
+                        if kept is not None:
+                            path.write_bytes(kept)
+                    for command, run in done.items():
+                        self.assertEqual(run.returncode, 1, (command, run.stdout[-200:]))
+                        self.assertNotIn("Traceback", run.stderr)
+                        self.assertNotIn(str(self.root), run.stderr + run.stdout)
+                    self.assertIn(path.name, done["validate"].stdout + done["validate"].stderr)
+
+    def test_a_state_file_of_another_kind_neither_stops_nor_hangs_the_fetcher(self):
+        """wait.json, known.json, lock, columns.json and the store, each in every shape: the run ends within the bound, writes a file
+        the page can use or one that says ok: false, and nothing is made through a link."""
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        expected = {  # (name, shape) -> the journal line; any other pair reads the branches
+            ("lock", "a pipe with no writer"): "unreadable (lock)", ("lock", "a folder"): "unreadable (lock)",
+            ("lock", "a link to nowhere"): "unreadable (lock)", ("columns.json", "a folder"): "unreadable (write)"}
+        for name in ("wait.json", "known.json", "lock", "columns.json", "branches.git"):
+            for shape in self.SHAPES:
+                path = self.state / name
+                with self.subTest(file=name, shape=shape):
+                    try:
+                        self.bounded(self.fetch, [])  # a good state first
+                        self.make(path, shape, wrong=b'{"until": "soon"}')
+                        printed = self.bounded(self.fetch, [path])
+                        line = expected.get((name, shape), "read 1 branches")
+                        self.assertEqual(printed, f"board status: {line}\n")
+                        self.assertEqual(list(self.scratch.glob("nowhere-*")), [], "a file was made through a link")
+                        if line == "read 1 branches":
+                            self.assertEqual(self.shown()["AP-30"], "in-review")
+                        elif name == "lock":
+                            self.assertFalse(json.loads((self.state / "columns.json").read_text())["ok"])
+                    finally:  # a failed case leaves no pipe behind for the next one to wait on
+                        for made in self.scratch.glob("nowhere-*"):
+                            made.unlink()
+                        if name != "branches.git" or not is_bare_store(path):
+                            self.remove(path)
+
+    def test_a_state_folder_of_another_kind_is_refused_and_nothing_is_written_through_it(self):
+        aim = self.scratch / "elsewhere"
+        aim.mkdir(mode=0o755)
+        for shape in ("a pipe with no writer", "a link to nowhere", "a link to a folder", "a file"):
+            with self.subTest(shape=shape):
+                self.remove(self.state)
+                if shape == "a link to a folder":
+                    self.state.symlink_to(aim)
+                elif shape == "a file":
+                    self.state.write_text("x\n")
+                else:
+                    self.make(self.state, shape)
+                try:
+                    printed = self.bounded(self.fetch, [self.state])
+                finally:
+                    made = [p.name for p in self.scratch.glob("nowhere-*")]
+                    for name in made:
+                        (self.scratch / name).unlink()
+                self.assertEqual(made, [], "a file was made through a link")
+                self.assertEqual(printed, "board status: unreadable (state)\n")
+                self.assertEqual(os.listdir(aim), [])
+                self.assertEqual(aim.stat().st_mode & 0o777, 0o755)
+        self.remove(self.state)
+
+    def test_a_scanner_of_another_kind_passes_nothing_and_is_never_waited_on(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        checkout = self.scratch / "checkout"
+        path = checkout / "tools" / "check_private.py"
+        for shape in self.SHAPES:
+            with self.subTest(shape=shape):
+                self.make(path, shape, wrong=b"Scan = None\n")
+                with mock.patch.object(self.fetcher, "CHECKOUT", checkout):
+                    printed = self.bounded(self.fetch, [path])
+                self.assertEqual(printed, "board status: unreadable (scan)\n")
+                self.assertFalse(json.loads((self.state / "columns.json").read_text())["ok"])
+                self.assertEqual(statuses_of(self.bounded(lambda: board_page.board_answer("", 1000.0), [])[1]), "main")
+                board_page._kept.update(data=None, at=None, tried=None, stale=False)
+
+
+class BoardStatusSize(BoardStatusFixture):
+    """AP-69, items 1, 2 and 4: a full page of the longest descriptions is read, a larger answer is refused with a word
+    of its own, and a slow one ends with the run. Every description here is generated."""
+
+    SIX, TWELVE = "\x01", "\U0001f600"  # bytes of one character in JSON: a control character, and a pair of escapes
+
+    def long_ones(self, branch, state, character, count=100):
+        """`count` pull requests of a branch as large as GitHub lets them be, the newest of them merged when closed."""
+        for number in range(count):
+            self.fake.pull(branch, state=state, merged_ago=600 + number if state == "closed" else None,
+                           updated_ago=600 + number, title="t" * 256, body=character * 65536)
+            self.fake.pulls[-1]["repeats"] = "r" * 17000
+
+    def read(self, asked, listed, least):
+        """One run, and that it asked for the list under test and that this answer was as large as the test means."""
+        printed = self.fetch()
+        queries = [request["query"] for request in self.fake.requests]
+        self.assertEqual(len(queries), asked, printed)
+        self.assertLessEqual(listed.items(), queries[-1].items(), printed)
+        self.assertGreater(self.fake.sizes[-1], least)
+        self.assertEqual(printed, "board status: read 1 branches\n")
+        self.assertEqual(self.shown()["AP-30"], "in-review")
+
+    def test_a_full_open_list_of_the_longest_descriptions_is_read(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.long_ones("agent/AP-30-a", "open", self.SIX)
+        printed = self.fetch()
+        self.assertEqual(self.fake.requests[0]["query"]["state"], ["open"])
+        self.assertGreater(self.fake.sizes[0], 12_000_000)
+        self.assertEqual(printed, "board status: read 1 branches\n")
+        self.assertEqual(self.shown()["AP-30"], "in-review")
+
+    def test_a_full_closed_list_of_the_longest_descriptions_is_read(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.long_ones("agent/AP-30-a", "closed", self.SIX)
+        self.read(2, {"state": ["closed"]}, 12_000_000)
+
+    def test_a_full_closed_list_with_every_character_escaped_twice_is_read(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.long_ones("agent/AP-30-a", "closed", self.TWELVE, count=30)
+        self.read(2, {"state": ["closed"]}, 24_000_000)
+
+    def test_a_full_list_of_one_branch_of_the_longest_descriptions_is_read(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.long_ones("agent/AP-30-a", "closed", self.SIX)
+        self.fake.fill(100, 60)
+        self.read(3, {"state": ["all"], "head": ["example-owner:agent/AP-30-a"]}, 12_000_000)
+        self.assertEqual(self.fake.gave[1], ["topic"] * len(self.fake.gave[1]))  # the closed page was full of others,
+        self.assertLess(self.fake.sizes[1], 1_000_000)  # and small enough for the script of 2455557 to get this far
+
+    def test_every_query_asks_for_the_same_page_the_newest_first(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fake.fill(100, 60)
+        self.fetch()
+        self.assertEqual([r["query"]["state"][0] for r in self.fake.requests], ["open", "closed", "all"])
+        for request in self.fake.requests:
+            with self.subTest(state=request["query"]["state"][0]):
+                self.assertEqual([request["query"].get(name) for name in ("per_page", "sort", "direction")],
+                                 [[str(self.fetcher.PAGE)], ["updated"], ["desc"]])
+
+    @staticmethod
+    def head(handler, **headers):
+        handler.send_response(200)
+        for name, value in headers.items():
+            handler.send_header(name.replace("_", "-"), value)
+        handler.end_headers()
+
+    def test_an_answer_at_the_limit_is_read_and_one_byte_more_is_refused(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fetcher.API_BYTES = 200_000
+        for size, line in ((200_000, "read 1 branches"), (200_001, "unreadable (large)")):
+            with self.subTest(size=size):
+                def answer(handler, body=b"[" + b" " * (size - 2) + b"]"):
+                    self.head(handler, Content_Length=str(len(body)))
+                    handler.wfile.write(body)
+                self.fake.raw = answer
+                self.assertEqual(self.fetch(), f"board status: {line}\n")
+
+    def test_an_answer_without_end_is_dropped_just_above_the_limit(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fetcher.API_BYTES = 1_000_000
+        sent, stop = [0], 80_000_000  # the fake stops too, so that a script without a limit fails and does not hang
+
+        def answer(handler):
+            self.head(handler)
+            while sent[0] < stop:
+                handler.wfile.write(b" " * 100_000)
+                sent[0] += 100_000
+        self.fake.raw = answer
+        self.assertEqual(self.fetch(), "board status: unreadable (large)\n")
+        self.assertGreater(sent[0], 1_000_000)
+        self.assertLess(sent[0], 30_000_000)  # the limit and what the two sockets hold
+
+    def test_an_answer_that_trickles_ends_at_the_runs_deadline(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fetcher.DEADLINE = 3
+        pieces = [0]
+
+        def answer(handler):
+            self.head(handler)
+            for _ in range(80):  # 8 s, a byte at a time, with gaps far below API_SECONDS
+                handler.wfile.write(b" ")
+                pieces[0] += 1
+                time.sleep(0.1)
+        self.fake.raw = answer
+        began = time.monotonic()
+        printed = self.fetch()
+        self.assertLess(time.monotonic() - began, 4.5)
+        self.assertEqual(printed, "board status: unreadable (deadline)\n")
+        self.assertGreater(pieces[0], 3)
+
+    def test_too_large_has_a_word_of_its_own_and_no_or_a_broken_answer_stays_api(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fetcher.API_BYTES = 1000
+
+        def body(text, **headers):
+            def answer(handler):
+                self.head(handler, **headers)
+                handler.wfile.write(text)
+            return answer
+
+        def error(handler):
+            handler.send_response(500)
+            handler.end_headers()
+        cases = (("large", body(b"[" + b" " * 2000 + b"]"), "large"), ("no answer", lambda handler: None, "api"),
+                 ("error 500", error, "api"), ("broken JSON", body(b"[{"), "api"), ("no list", body(b"{}"), "api"),
+                 ("cut off", body(b"[", Content_Length="50"), "api"),
+                 ("cut off in a chunk", body(b"32\r\n[", Transfer_Encoding="chunked"), "api"))
+        for name, answer, word in cases:
+            with self.subTest(answer=name), mock.patch.object(FakePulls, "protocol_version", "HTTP/1.1"):
+                self.fake.raw = answer
+                line = self.fetch().splitlines()[0]  # with warnings on, as here, Python adds one of its own on a 500
+                self.assertEqual(line, f"board status: unreadable ({word})")
+                self.assertFalse(json.loads((self.state / "columns.json").read_text())["ok"])
+
+
+class BoardStatusMemory(BoardStatusFixture):
+    """AP-69, items 3 and 5: with a page smaller than the project's history no branch gets a wrong column, a new branch
+    is not held up by old ones, and no run asks more than three times. `now` is moved, never waited for."""
+
+    DAY = 86400
+
+    def setUp(self):
+        super().setUp()
+        self.now = time.time()
+
+    def olds(self, count, when_ago=3600, pull=True):
+        """`count` branches agent/AP-1xx-old, each in review on its own branch and merged three days ago, with GitHub's
+        reference to its pull request's head: pushed at once."""
+        numbers = range(100, 100 + count)
+        self.sh("checkout", "-q", "-B", "olds", "origin/main", where=self.work)
+        (self.work / "board" / "in-review").mkdir(exist_ok=True)
+        for number in numbers:
+            (self.work / "board" / "in-review" / f"009-AP-{number}.md").write_text("x\n")
+        self.sh("add", "-A", where=self.work)
+        tree = self.sh("write-tree", where=self.work).strip()
+        self.sh("reset", "-q", "--hard", where=self.work)
+        date = f"@{int(self.now - when_ago)} +0000"
+        refs = []
+        with mock.patch.dict(os.environ, GIT_COMMITTER_DATE=date, GIT_AUTHOR_DATE=date):
+            for number in numbers:
+                commit = self.sh("commit-tree", tree, "-m", str(number), where=self.work).strip()
+                refs += [f"{commit}:refs/heads/agent/AP-{number}-old", f"{commit}:refs/pull/{number}/head"]
+                self.fake.pull(f"agent/AP-{number}-old", state="closed", merged_ago=3 * self.DAY, now=self.now)
+        self.sh("push", "-q", "origin", *refs, where=self.work)
+
+    def run_at(self, after=0):
+        """One good run `after` seconds from now: (the columns, the branches it asked about)."""
+        before = len(self.fake.requests)
+        printed = self.fetch(self.now + after)
+        self.assertIn("board status: read ", printed)
+        self.asked = self.fake.requests[before:]
+        self.lists = self.fake.gave[before:]
+        columns = json.loads((self.state / "columns.json").read_text())["columns"]
+        return columns, [r["query"]["head"][0].split(":")[1] for r in self.asked if "head" in r["query"]]
+
+    def known(self):
+        return json.loads((self.state / "known.json").read_text())["branches"]
+
+    def test_a_branch_whose_closed_pull_request_is_outside_the_page_shows_mains_column(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fake.pull("agent/AP-30-a", state="closed", merged_ago=3 * self.DAY, now=self.now)
+        self.fake.fill(100, 3600, now=self.now)
+        self.branch("agent/AP-2-b", {"AP-2": "in-review"})  # it takes this run's question, so AP-30 stays unsettled
+        self.sh("push", "-q", "origin", "agent/AP-30-a:refs/pull/1/head", where=self.work)
+        columns, asked = self.run_at()
+        self.assertNotIn("agent/AP-30-a", self.lists[1])
+        self.assertEqual((columns, asked), ({"AP-2": "in-review"}, ["agent/AP-2-b"]))
+        columns, asked = self.run_at(300)  # asked now: closed, and merged long ago
+        self.assertEqual((columns, asked), ({"AP-2": "in-review"}, ["agent/AP-30-a"]))
+
+    def test_a_new_branch_is_asked_about_before_old_ones(self):
+        self.olds(5)
+        self.fake.fill(100, 60, now=self.now)
+        self.branch("agent/AP-30-new", {"AP-30": "in-progress"}, when=self.now - 60)
+        self.assertEqual(self.run_at(), ({"AP-30": "in-progress"}, ["agent/AP-30-new"]))
+        self.assertEqual(self.lists[1], ["topic"] * 30)  # none of the old branches is on the page
+
+    def test_a_new_branch_with_an_older_head_commit_is_still_asked_about_first(self):
+        self.olds(5)
+        self.fake.fill(100, 60, now=self.now)
+        self.branch("agent/AP-30-new", {"AP-30": "in-progress"}, when=self.now - 5 * self.DAY)
+        self.assertEqual(self.run_at(), ({"AP-30": "in-progress"}, ["agent/AP-30-new"]))
+
+    def test_two_new_branches_are_settled_in_two_runs_and_stay(self):
+        self.fake.fill(100, 3600, now=self.now)
+        self.branch("agent/AP-30-a", {"AP-30": "in-progress"}, when=self.now - 60)
+        self.branch("agent/AP-2-b", {"AP-2": "in-review"}, when=self.now - 120)
+        self.assertEqual(self.run_at()[0], {"AP-30": "in-progress"})
+        both = {"AP-30": "in-progress", "AP-2": "in-review"}
+        self.assertEqual(self.run_at(300)[0], both)
+        self.assertEqual(self.run_at(600), (both, []))
+
+    def test_old_branches_are_asked_about_once(self):
+        self.olds(3)
+        self.fake.fill(100, 3600, now=self.now)
+        asked = []
+        for number in range(3):
+            columns, more = self.run_at(300 * number)
+            asked += more
+            self.assertEqual(columns, {})
+        self.assertEqual(sorted(asked), [f"agent/AP-{n}-old" for n in (100, 101, 102)])
+        for number in (3, 4):
+            self.assertEqual(self.run_at(300 * number), ({}, []))
+            self.assertEqual(len(self.asked), 2)
+
+    def test_no_run_asks_more_than_three_times(self):
+        self.olds(40)
+        self.fake.fill(100, 3600, now=self.now)
+        timer = (HERE.parents[1] / "infra" / "prod-server" / "agent-percent-board-status.timer").read_text()
+        runs = 60 // int(re.search(r"^OnUnitActiveSec=(\d+)min$", timer, re.M)[1])
+        for number in range(3):
+            self.run_at(300 * number)
+            self.assertEqual(len(self.asked), 3)
+        self.assertLessEqual(len(self.asked) * runs, 36)
+
+    def test_a_remembered_closed_branch_that_is_reopened_counts_whatever_the_clocks_say(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fake.pull("agent/AP-30-a", state="closed", updated_ago=self.DAY, now=self.now)
+        self.fake.fill(100, 3600, now=self.now)
+        self.assertEqual(self.run_at(), ({}, ["agent/AP-30-a"]))
+        self.fake.pulls.clear()
+        self.fake.pull("agent/AP-30-a", updated_ago=600, now=self.now)  # GitHub's clock is more than 5 minutes behind
+        self.assertEqual(self.run_at(300), ({"AP-30": "in-review"}, []))
+
+    def test_a_remembered_branch_whose_pull_request_is_on_the_closed_page_is_judged_by_the_page(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fake.fill(100, 3600, now=self.now)
+        self.assertEqual(self.run_at(), ({"AP-30": "in-review"}, ["agent/AP-30-a"]))
+        self.fake.pull("agent/AP-30-a", state="closed", updated_ago=600, now=self.now)  # the clock as above
+        self.assertEqual(self.run_at(300), ({}, []))
+        self.assertIn("agent/AP-30-a", self.lists[1])
+
+    def test_a_memory_older_than_the_page_reaches_is_asked_again(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fake.fill(100, 3600, now=self.now)
+        self.assertEqual(self.run_at(), ({"AP-30": "in-review"}, ["agent/AP-30-a"]))
+        later = self.now + self.DAY  # the job was down for a day, in which the branch was merged and 40 more were closed
+        self.fake.pull("agent/AP-30-a", state="closed", merged_ago=12 * 3600, now=later)
+        self.fake.fill(40, 3600, now=later)
+        self.assertEqual(self.run_at(self.DAY), ({}, ["agent/AP-30-a"]))
+        self.assertNotIn("agent/AP-30-a", self.lists[1])
+
+    def test_a_full_page_with_an_entry_of_no_usable_time_reaches_nothing(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fake.fill(100, 3600, now=self.now)
+        self.run_at()
+        self.fake.filler[0]["updated_at"] = "zz"  # text, so it sorts first and is on the page
+        self.assertEqual(self.run_at(300), ({"AP-30": "in-review"}, ["agent/AP-30-a"]))
+
+    def test_with_a_full_open_list_a_branch_missing_from_it_is_asked_about(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fake.pull("agent/AP-30-a", state="closed", updated_ago=60, now=self.now)
+        self.fake.pull("agent/AP-30-a", updated_ago=self.DAY, now=self.now)
+        self.fake.fill(30, 3600, state="open", now=self.now)
+        self.assertEqual(self.run_at(), ({"AP-30": "in-review"}, ["agent/AP-30-a"]))
+        self.assertNotIn("agent/AP-30-a", self.lists[0])
+        self.assertIn("agent/AP-30-a", self.lists[1])
+
+    def test_with_a_full_open_list_a_remembered_open_branch_that_was_closed_ends(self):
+        for name, ago in (("after the last run", 0), ("by a clock three minutes behind", 480)):
+            with self.subTest(closed=name):
+                self.fake.pulls.clear()
+                self.fake.filler.clear()
+                (self.state / "known.json").unlink(missing_ok=True)
+                self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+                self.fake.pull("agent/AP-30-a", updated_ago=self.DAY, now=self.now)
+                self.fake.fill(30, 3600, state="open", now=self.now)
+                self.assertEqual(self.run_at(), ({"AP-30": "in-review"}, ["agent/AP-30-a"]))
+                self.fake.pulls.clear()
+                self.fake.pull("agent/AP-30-a", state="closed", updated_ago=ago, now=self.now + 300)
+                self.assertEqual(self.run_at(300), ({}, ["agent/AP-30-a"]))
+
+    def test_a_remembered_merge_ends_after_90_minutes(self):
+        self.branch("agent/AP-30-a", {"AP-30": "done"})
+        self.fake.pull("agent/AP-30-a", state="closed", merged_ago=3600, now=self.now)
+        self.fake.fill(100, 1800, now=self.now)
+        self.assertEqual(self.run_at(), ({"AP-30": "in-review"}, ["agent/AP-30-a"]))
+        self.fake.filler.clear()
+        self.fake.fill(100, 3000, now=self.now)  # the same page, reaching back beyond the first run
+        self.assertEqual(self.run_at(29 * 60), ({"AP-30": "in-review"}, []))
+        self.assertEqual(self.run_at(31 * 60), ({}, []))
+
+    def test_a_remembered_branch_without_a_pull_request_ends_after_seven_days(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-progress"}, when=self.now - 7 * self.DAY + 600)
+        self.fake.fill(100, 3600, now=self.now)
+        self.assertEqual(self.run_at(), ({"AP-30": "in-progress"}, ["agent/AP-30-a"]))
+        self.assertEqual(self.run_at(900), ({}, []))
+
+    def test_a_forks_pull_request_with_the_same_commit_does_not_hide_a_branch(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-progress"})
+        self.sh("push", "-q", "origin", "agent/AP-30-a:refs/pull/77/head", where=self.work)
+        self.fake.fill(100, 3600, now=self.now)
+        self.assertEqual(self.run_at(), ({"AP-30": "in-progress"}, ["agent/AP-30-a"]))
+
+    def test_an_entry_that_is_dropped_still_fills_the_page(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fake.pull("agent/AP-30-a", state="closed", merged_ago=3 * self.DAY, now=self.now)
+        self.fake.fill(30, 3600, now=self.now)
+        self.fake.filler[5]["head"] = None
+        self.assertEqual(self.run_at(), ({}, ["agent/AP-30-a"]))
+
+    def test_references_of_pull_requests_are_no_branches(self):
+        self.sh("push", "-q", "origin", "HEAD:refs/pull/7/head", where=self.work)
+        self.assertEqual(self.fetch(), "board status: read 0 branches\n")
+        self.assertEqual(self.fake.requests, [])
+
+    def test_what_is_not_sound_in_the_memory_is_asked_again(self):
+        """Every entry here says that the branch has no pull request, which would show it; the interface says closed."""
+        name, now = "agent/AP-30-a", int(self.now)
+        self.branch(name, {"AP-30": "in-review"})
+        self.fake.pull(name, state="closed", merged_ago=3 * self.DAY, now=self.now)
+        self.fake.fill(100, 3600, now=self.now)
+        whole = lambda entry, version=1: json.dumps({"version": version, "branches": {name: entry}})
+        entries = {"another version": whole(["none", None, now], 2), "too large": whole(["none", None, now]) + " " * 300_000,
+                   "no map": "[1]", "branches no map": '{"version": 1, "branches": ["agent/AP-30-a"]}',
+                   "nested without end": "[" * 200_000, "an entry of another type": whole("none"),
+                   "an entry that is a number": whole(7),
+                   "an entry too short": whole(["none", None]), "a state of another word": whole(["merged", now, now]),
+                   "a state of another type": whole([["open"], None, now]),
+                   "a merge time as text": whole(["closed", "x", now]), "a merge time as a truth": whole(["closed", True, now]),
+                   "a merge time from the future": whole(["closed", now + self.DAY, now]),
+                   "a merge time out of range": whole(["closed", 10 ** 400, now]),
+                   "a time as text": whole(["none", None, "x"]), "no time": whole(["none", None, None]),
+                   "a time that is not a number": whole(["none", None, float("nan")]),
+                   "a time without end": whole(["none", None, float("inf")]),
+                   "a time out of range": whole(["none", None, 10 ** 400]),
+                   "a merge time far below zero": whole(["closed", -10 ** 400, now]), "a time from the future": whole(["none", None, now + self.DAY])}
+        self.state.mkdir(parents=True)
+        for case, text in entries.items():
+            with self.subTest(memory=case):
+                (self.state / "known.json").write_text(text)
+                self.assertEqual(self.run_at(), ({}, [name]))
+                self.assertEqual(self.known(), {name: ["closed", int(self.now - 3 * self.DAY), now]})
+        (self.state / "known.json").write_text(whole(["none", None, now]))
+        self.assertEqual(self.run_at(), ({"AP-30": "in-review"}, []))  # a sound one is believed: the cases above bite
+
+    def test_the_memory_is_small_private_and_loses_branches_that_are_gone(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"}, when=self.now - 60)
+        self.branch("agent/AP-2-b", {"AP-2": "in-review"}, when=self.now - 120)
+        self.run_at()
+        self.assertEqual(set(self.known()), {"agent/AP-30-a", "agent/AP-2-b"})
+        self.assertEqual((self.state / "known.json").stat().st_mode & 0o777, 0o600)
+        with mock.patch.object(self.fetcher, "KNOWN_MAX", 1):
+            self.run_at()
+        self.assertEqual(set(self.known()), {"agent/AP-30-a"})  # the newest
+        self.delete("agent/AP-30-a")
+        self.run_at()
+        self.assertEqual(set(self.known()), {"agent/AP-2-b"})
+        run = self.fetcher.Run(self.state, "", "", REPOSITORY, self.now)
+        longest = {f"agent/AP-{n:06d}-{'x' * 60}": ["closed", self.now, int(self.now)] for n in range(1200)}
+        self.assertTrue(all(map(self.fetcher.BRANCH.fullmatch, longest)))
+        run.remember(longest)
+        self.assertEqual(run.memory(), dict(list(longest.items())[:1000]))  # as many as are kept can be read again
+
+
+class BoardStatusAgree(BoardStatusFixture):
+    """Check F (AP-61, DoD 6): the export and the page's /board show the same columns from the same file."""
+
+    def test_the_export_and_the_page_agree_and_without_the_file_the_export_says_main(self):
+        self.branch("agent/AP-30-a", {"AP-30": "in-progress"})
+        self.branch("agent/AP-2-b", {"AP-2": "done"})
+        self.fetch()
+        tool = [sys.executable, str(self.root / "tools" / "board.py"), "--root", str(self.root), "export"]
+        statuses = str(self.state / "columns.json")
+        out = self.scratch / "board.json"
+        subprocess.run([*tool, "--out", str(out), "--statuses", statuses], check=True, capture_output=True)
+        filed = json.loads(out.read_text())
+        printed = json.loads(subprocess.run([*tool, "--out", "-", "--statuses", statuses], check=True,
+                                            capture_output=True, text=True).stdout)
+        page = self.shown("done=1")
+        for data in (filed, printed):
+            self.assertEqual({t["key"]: t["status"] for t in data["tickets"]}, page)
+            self.assertEqual(data["statuses"]["source"], "branches")
+        self.assertEqual(page["AP-2"], "in-review")
+        self.assertEqual(printed["queue"][:3], ["AP-15", "AP-2", "AP-8"])  # in review first, then in progress
+        plain = json.loads(subprocess.run([*tool, "--out", "-"], check=True, capture_output=True, text=True).stdout)
+        self.assertEqual(plain["statuses"], {"source": "main", "age": None})
+        self.assertEqual({t["key"]: t["status"] for t in plain["tickets"]}["AP-30"], "backlog")
+
+
+class BoardStatusShape(BoardStatusFixture):
+    """Check G (AP-61, DoD 7) and the decision's condition 4: what the fetcher may send, statically and on the wire."""
+
+    def test_the_fetcher_has_no_push_no_gh_no_login_and_no_token(self):
+        source = FETCHER.read_text()
+        for word in (r"\bpush\b", r"\bgh\b", r"(?i)authorization", r"(?i)token", r"(?i)password"):
+            self.assertNotRegex(source, word)
+        lines = [line for line in source.splitlines() if re.search(r"(?i)credential", line)]
+        self.assertEqual(len(lines), 1, "credential appears only where it is cleared")
+        self.assertIn('["git", "-c", "credential.helper=", ', lines[0])
+        self.assertEqual(re.findall(r'"User-Agent": (\w+)', source), ["USER_AGENT"])
+        self.assertIn('USER_AGENT = "agent-percent-board-status"', source)
+        self.assertEqual(source.count("urllib.request.Request("), 1)
+        self.assertEqual(source.count('f"{self.api}/pulls?{query}", method="GET"'), 1)
+
+    def test_every_request_is_one_get_of_the_template_with_no_login(self):
+        self.fake.filler = [{"head": {"ref": "agent/AP-500-x", "repo": {"full_name": REPOSITORY}}, "state": "closed",
+                             "merged_at": None}] * 100
+        self.branch("agent/AP-30-a", {"AP-30": "in-review"})
+        self.fetch()
+        self.assertEqual(len(self.fake.requests), 3)
+        for request in self.fake.requests:
+            self.assertEqual((request["method"], request["path"], request["body"]),
+                             ("GET", f"/repos/{REPOSITORY}/pulls", 0))
+            self.assertNotIn("authorization", request["headers"])
+            self.assertNotIn("cookie", request["headers"])
+            self.assertEqual(request["headers"]["user-agent"], "agent-percent-board-status")
+            self.assertLessEqual(set(request["query"]), {"state", "sort", "direction", "per_page", "head"})
+
+
+class BoardStatusPath(BoardStatusFixture):
+    """Check B (ii) (AP-61, DoD 2): from a pushed move to the answer of /board over the page's own server."""
+
+    def test_a_pushed_move_reaches_the_page_well_inside_15_minutes(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        page = type("Page", (serve.Page,), {"results": Path(folder.name), "timeout": 0.5,
+                                            "presence": serve.Presence(Path(folder.name), every=0.05, story_for=0.3)})
+        threading.Thread(target=page.presence.run, daemon=True).start()
+        server = serve.server(page, 0)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        timer = (HERE.parents[1] / "infra" / "prod-server" / "agent-percent-board-status.timer").read_text()
+        every = int(re.search(r"^OnUnitActiveSec=(\d+)min$", timer, re.M)[1]) * 60 + int(
+            re.search(r"^AccuracySec=(\d+)s$", timer, re.M)[1])
+        for number, (key, column) in enumerate((("AP-30", "in-progress"), ("AP-2", "in-review"), ("AP-12", "in-review"))):
+            began = time.monotonic()
+            self.branch(f"agent/{key}-move", {key: column})
+            pushed = time.monotonic()
+            self.fetch()
+            fetched = time.monotonic()
+            board_page._kept.update(data=None, at=None, tried=None, stale=False)
+            line = http.client.HTTPConnection(*server.server_address, timeout=10)
+            self.addCleanup(line.close)
+            line.request("GET", "/board", headers={"Host": "127.0.0.1"})
+            items = json.loads(line.getresponse().read())["items"]
+            self.assertEqual({i["key"]: i["status"] for i in items}[key], column)
+            shown = time.monotonic()
+            projected = every + (fetched - pushed) + board_page.CACHE + (shown - fetched)
+            print(f"\nB(ii) run {number + 1}: push {pushed - began:.2f} s, fetcher {fetched - pushed:.2f} s, "
+                  f"page {shown - fetched:.2f} s; with the timer's {every} s and the cache's {board_page.CACHE} s: "
+                  f"{projected:.0f} s of 900", file=sys.stderr)
+            self.assertLess(projected, 900)
+
+
 LAB_NODE = r"""
 const vm = require("vm"), fs = require("fs");
 const html = fs.readFileSync(process.argv[1], "utf8");
@@ -2167,7 +3379,8 @@ class LabPage(unittest.TestCase):
         return json.loads(done.stdout)
 
     def listing(self, *items, **more):
-        return {"status": 200, "body": {"items": list(items), "stale": False, "now": 100.0, "fetched": 100.0, **more}}
+        return {"status": 200, "body": {"items": list(items), "stale": False, "now": 100.0, "fetched": 100.0,
+                                        "statuses": {"source": "branches", "age": 30}, **more}}
 
     def test_a_title_with_markup_is_text_and_a_comment_with_a_link_is_text(self):
         titles = [self.BAD, "</details><script>x</script>"]
@@ -2199,7 +3412,7 @@ class LabPage(unittest.TestCase):
         self.assertEqual([row["cells"][1] for row in seen["list"]], ["AP-9", "AP-3", "AP-7", "AP-2", "AP-8"])  # not sorted
         self.assertEqual([row["cells"][0] for row in seen["list"]], ["1", "2", "3", "4", "5"])
         self.assertEqual([row["cells"][6] for row in seen["list"]],
-                         ["in work", "in work", "blocked by AP-30, a request", "", ""])
+                         ["in review", "in progress", "blocked by AP-30, a request", "", ""])
         self.assertEqual([("b-work" in row["cls"]) for row in seen["list"]], [True, True, False, False, False])
         for row in seen["list"]:  # a line: rank, key, title, type, side, priority, state
             self.assertEqual(len(row["cells"]), 7)
@@ -2224,6 +3437,41 @@ class LabPage(unittest.TestCase):
                 self.assertIn("65 s old", seen[1]["state"])
                 self.assertEqual([row["cells"][1] for row in seen[2]["list"]], ["AP-5"])
                 self.assertEqual(seen[2]["state"], "")
+
+    def test_a_row_names_its_column_from_the_overlaid_answer(self):
+        """AP-61, condition 6: AP-1 and AP-2 as the page's /board gives them over a board with pushed moves."""
+        fixture = BoardStatusFixture("run")
+        fixture.setUp()
+        try:
+            fixture.branch("agent/AP-30-a", {"AP-30": "in-progress"})
+            fixture.branch("agent/AP-2-b", {"AP-2": "in-review"})
+            fixture.fetch()
+            board_page._kept.update(data=None, at=None, tried=None, stale=False)
+            answer = board_page.board_answer("", 1000.0)[1]
+        finally:
+            fixture.doCleanups()
+        seen = self.play([{"do": "start", "respond": [{"status": 200, "body": answer}]}])[-1]
+        cells = {row["cells"][1]: row["cells"][6] for row in seen["list"]}
+        self.assertEqual((cells["AP-30"], cells["AP-2"]), ("in progress", "in review"))
+        self.assertEqual(seen["state"], "")
+
+    def test_without_the_branches_columns_the_list_says_that_statuses_may_lag(self):
+        lag = "Ticket statuses may lag: only merged moves are shown just now."
+        for name, statuses in (("main", {"source": "main", "age": None}), ("missing", None), ("odd", {"source": "x"})):
+            with self.subTest(statuses=name):
+                listing = self.listing(self.item(status="in-review"))
+                if statuses is None:
+                    del listing["body"]["statuses"]
+                else:
+                    listing["body"]["statuses"] = statuses
+                seen = self.play([{"do": "start", "respond": [listing]}])[-1]
+                self.assertEqual(seen["state"], lag)
+                self.assertEqual(len(seen["list"]), 1)
+        stale = self.listing(self.item(), stale=True, now=500.0, fetched=300.0, statuses={"source": "main", "age": None})
+        seen = self.play([{"do": "start", "respond": [stale]}])[-1]
+        self.assertIn("3 min old", seen["state"])
+        self.assertTrue(seen["state"].endswith(lag))
+        self.assertIn("const LAB_LAG = " + json.dumps(lag) + ";", self.PAGE.read_text())
 
     def test_a_stale_list_from_the_server_is_shown_with_its_age(self):
         seen = self.play([{"do": "start", "respond": [self.listing(self.item(), stale=True, now=500.0, fetched=300.0)]}])[-1]

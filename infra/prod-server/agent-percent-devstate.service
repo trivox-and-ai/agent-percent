@@ -1,0 +1,17 @@
+# The development system's state for the page (AP-25): one export of tools/devstate.py, as the project's user, the same
+# user the development sessions run as, without administrator rights. It runs from the show's own checkout of main, like
+# the monitor: the file it writes and the monitor code it reads are found beside the script, never in the development
+# repository. @CHECKOUT@ is that checkout. The two settings below are given at install in a drop-in of this unit and are
+# never committed with a value: the development repository, and the folder the development sessions work in.
+#   Environment=AGENT_PERCENT_DEV_REPO=...
+#   Environment=AGENT_PERCENT_DEV_WORK=...
+[Unit]
+Description=Agent% development state export (AP-25)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 @CHECKOUT@/tools/devstate.py export
+Nice=10
+IOSchedulingClass=idle
+# One export takes well under 5 s (a test asserts it on 5000 processes); a stuck one is ended before the next is due.
+TimeoutStartSec=15

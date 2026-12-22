@@ -45,7 +45,25 @@ HARMLESS = [GOOD, "noreply@anthropic.com", "someone@example.com", "git@github.co
             "the secret: never print it", "Jane Sample", "commit: " + "0a1b2c3d" * 5]
 
 
-class PrivateTest(unittest.TestCase):
+# The one exception (AP-66): its path and its eight values, a second time, so that a change of the list shows twice.
+SCRIPT = "infra/worker/install-worker.sh"
+RANGES = tuple(value.replace(" ", "") for value in (
+    "10. 0. 0. 0/8", "172. 16. 0. 0/12", "192. 168. 0. 0/16", "169. 254. 0. 0/16", "100. 64. 0. 0/10", "224. 0. 0. 0/4"))
+DNS4, DNS6 = "100. 100. 100. 100".replace(" ", ""), "fd7a: 115c: a1e0: :53".replace(" ", "")
+SAMPLE = f"""#!/usr/bin/env bash
+  elements = {{ {", ".join(RANGES[:4])},
+      {RANGES[4]}, 127.0.0.0/8, {RANGES[5]} }}
+    ip daddr {DNS4} accept
+    ip6 daddr {DNS6} accept
+"""  # the shape of the script; an address in it stands on lines 2 to 5, and what a test adds is line 6
+OTHER = "192.168" + ".1.20"
+IP, MAIL = "an IP address", "an email address"
+ALL = ("files", "staged", "commits")
+
+
+class RepositoryTest(unittest.TestCase):
+    """A throwaway repository for each test, with a private list of its own."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -91,6 +109,14 @@ class PrivateTest(unittest.TestCase):
         path.write_bytes(content if isinstance(content, bytes) else content.encode())
         self.git("add", "-f", name)
 
+    def module(self):
+        spec = importlib.util.spec_from_file_location("check_private", TOOL)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+class PrivateTest(RepositoryTest):
     def test_no_reply_addresses_pass(self):
         self.commit("x\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
         self.commit(GIT_COMMITTER_EMAIL="noreply@github.com")
@@ -210,12 +236,6 @@ class PrivateTest(unittest.TestCase):
         self.assertIn("a branch or tag name holds a value from the private list", result.stderr)
 
     # the private list
-
-    def module(self):
-        spec = importlib.util.spec_from_file_location("check_private", TOOL)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
 
     def test_install_creates_the_list_for_its_owner_only(self):
         module = self.module()
@@ -501,6 +521,397 @@ class PrivateTest(unittest.TestCase):
     def test_the_merge_hook_denies_input_it_cannot_read(self):
         result = subprocess.run([sys.executable, str(MERGE_HOOK)], capture_output=True, text=True, input="not json")
         self.assertEqual(result.returncode, 2)
+
+
+class ExceptionTest(RepositoryTest):
+    """The one path and the eight values that pass there (AP-66). The numbers are the rows of runs/AP-66/01-plan.md; each
+    row has a broken version in seen_to_fail_private_exception.py that lets its case through."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit()
+
+    def checked(self, mode, *revisions, cwd=".", timeout=None):
+        args = [mode, *(revisions or ["HEAD~1..HEAD"])] if mode == "commits" else [mode]
+        return subprocess.run([sys.executable, str(TOOL), *args], cwd=self.repo / cwd, capture_output=True, text=True,
+                              env=self.env, timeout=timeout)
+
+    def assert_finds(self, result, *findings):
+        """Refused for exactly these findings: the whole output is compared, so no value can be in it."""
+        self.assertNotEqual(result.returncode, 0, "let through")
+        self.assertEqual(result.stderr, "\n".join(("refused: something private would be published", *findings, "")))
+        self.assertEqual(result.stdout, "")
+
+    def assert_passes(self, result):
+        self.assertEqual(result.returncode, 0, f"a good one refused: {result.stderr}")
+
+    def each_mode(self, judge, modes=ALL, cwd=".", revisions="HEAD~1..HEAD"):
+        """Hands the result of each mode to `judge`, for what is staged now; `commits` commits it first."""
+        for mode in modes:
+            if mode == "commits":
+                self.commit()
+            with self.subTest(mode=mode):
+                judge(self.checked(mode, *([revisions] if mode == "commits" else []), cwd=cwd))
+
+    def refuses(self, content, *findings, name=SCRIPT, modes=ALL, cwd="."):
+        self.write(name, content)
+        expected = [f"{name}, line {line}: {kind}" for line, kind in findings]
+        self.each_mode(lambda result: self.assert_finds(result, *expected), modes, cwd)
+
+    def refuses_line(self, *lines, kind=IP):
+        """Each line, added to the good script, is refused, and nothing else in the script is."""
+        for line in lines:
+            with self.subTest(line=line):
+                self.refuses(SAMPLE + line + "\n", (6, kind))
+
+    # what must pass
+
+    def test_the_script_passes_in_every_mode(self):
+        self.write(SCRIPT, SAMPLE)
+        self.each_mode(self.assert_passes)
+
+    def test_the_installed_hooks_pass_the_script_and_refuse_a_copy(self):
+        self.assertEqual(self.check("install").returncode, 0)
+        self.assertFalse((self.repo / "tools").exists(), "the installed copy has to stand alone")
+        self.write(SCRIPT, SAMPLE)
+        self.assert_passes(self.git("commit", "-q", "-m", "the script"))
+        self.assert_passes(self.git("push", "-q", "origin", "main"))
+        self.write("z/copy.sh", SAMPLE)
+        refused = self.git("commit", "-q", "-m", "a copy")
+        self.assert_finds(refused, *(f"z/copy.sh, line {line}: {IP}" for line in (2, 3, 4, 5)))
+        self.git("commit", "-q", "--no-verify", "-m", "a copy past the hook")
+        refused = self.git("push", "-q", "origin", "main")
+        self.assertNotEqual(refused.returncode, 0, "let through")
+        self.assertIn(f"z/copy.sh, line 2: {IP}", refused.stderr)
+
+    def test_the_script_deleted_and_added_again_passes(self):
+        self.write(SCRIPT, SAMPLE)
+        self.commit()
+        self.git("rm", "-q", SCRIPT)
+        self.assert_passes(self.checked("staged"))
+        self.commit()
+        self.write(SCRIPT, SAMPLE)
+        self.each_mode(self.assert_passes, revisions="HEAD~3..HEAD")
+
+    def test_a_merge_that_brings_the_script_in_passes(self):
+        self.assertEqual(self.check("install").returncode, 0)
+        self.git("checkout", "-q", "-b", "side")
+        self.write(SCRIPT, SAMPLE)
+        self.assert_passes(self.git("commit", "-q", "-m", "the script"))
+        self.git("checkout", "-q", "main")
+        self.commit("something else")
+        self.assert_passes(self.git("merge", "-q", "--no-ff", "-m", "merge", "side"))
+        self.assert_passes(self.checked("commits", "HEAD~1..HEAD"))
+
+    # the path
+
+    def refuses_all_four(self, name, **more):
+        self.refuses(SAMPLE, *((line, IP) for line in (2, 3, 4, 5)), name=name, **more)
+
+    def test_01_the_content_in_another_file(self):
+        self.refuses_all_four("infra/worker/other.sh")
+
+    def test_02_the_path_below_another_folder(self):
+        self.refuses_all_four("x/" + SCRIPT)
+
+    def test_03_the_path_in_other_letter_case(self):
+        self.refuses_all_four("infra/worker/Install-Worker.sh")
+
+    def assert_finds_the_copy(self, result, name="z/copy.sh"):
+        self.assert_finds(result, *(f"{name}, line {line}: {IP}" for line in (2, 3, 4, 5)))
+
+    def test_04_a_copy_in_the_same_commit(self):
+        for copy in ("a/copy.sh", "z/copy.sh"):  # git names one of the two for the version, by the order of the names
+            with self.subTest(copy=copy):
+                self.write(SCRIPT, SAMPLE)
+                self.write(copy, SAMPLE)
+                self.commit()
+                self.assert_finds_the_copy(self.checked("commits"), copy)
+                self.git("rm", "-rq", ".")
+                self.commit()
+
+    def test_05_a_copy_in_a_later_commit(self):
+        self.write(SCRIPT, SAMPLE)
+        self.commit()
+        self.write("z/copy.sh", SAMPLE)
+        self.commit()
+        self.assert_finds_the_copy(self.checked("commits"))
+
+    def test_06_a_rename_away(self):
+        self.write(SCRIPT, SAMPLE)
+        self.commit()
+        (self.repo / "z").mkdir()
+        self.git("mv", SCRIPT, "z/copy.sh")
+        self.each_mode(self.assert_finds_the_copy, ("staged", "commits"))
+
+    def test_07_a_copy_added_and_removed_in_the_range(self):
+        for script_first in (False, True):
+            with self.subTest(script_first=script_first):
+                self.setUp()
+                if script_first:
+                    self.write(SCRIPT, SAMPLE)
+                    self.commit()
+                self.write("z/copy.sh", SAMPLE)
+                self.commit()
+                self.git("rm", "-q", "z/copy.sh")
+                self.commit()
+                if not script_first:
+                    self.write(SCRIPT, SAMPLE)
+                    self.commit()
+                self.assert_finds_the_copy(self.checked("commits", "HEAD~3..HEAD"))
+
+    def test_08_a_copy_added_by_a_merge_commit(self):
+        self.git("config", "log.diffMerges", "off")
+        self.write(SCRIPT, SAMPLE)
+        self.commit()
+        self.git("branch", "base")
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("beside")
+        self.git("checkout", "-q", "main")
+        self.commit("something else")
+        self.git("merge", "-q", "--no-ff", "--no-commit", "side")
+        self.write("z/copy.sh", SAMPLE)
+        self.commit("merge")
+        self.assertEqual(len(self.git("rev-list", "--parents", "-1", "HEAD").stdout.split()), 3, "not a merge")
+        self.assert_finds_the_copy(self.checked("commits", "base..HEAD"))
+
+    def test_09_the_path_followed_by_a_line_break(self):
+        for more in ("\nx", "\n"):
+            with self.subTest(more=more):
+                self.setUp()
+                self.refuses_all_four(SCRIPT + more)
+
+    def test_10_a_tag_straight_to_the_file_version(self):
+        self.assertEqual(self.check("install").returncode, 0)
+        self.assertEqual(self.git("push", "-q", "origin", "main").returncode, 0)
+        (self.repo / "loose").write_text(SAMPLE)
+        version = self.git("hash-object", "-w", "loose").stdout.strip()
+        self.git("tag", "light", version)
+        self.git("tag", "-a", "-m", "x", "noted", version)
+        for tag in ("light", "noted"):
+            with self.subTest(tag=tag):
+                result = self.git("push", "-q", "origin", tag)
+                self.assertNotEqual(result.returncode, 0, "let through")
+                self.assertIn(f"a file, line 2: {IP}", result.stderr)
+
+    def test_11_a_symlink_at_the_path(self):
+        (self.repo / SCRIPT).parent.mkdir(parents=True)
+        (self.repo / SCRIPT).symlink_to(RANGES[0])
+        self.git("add", SCRIPT)
+        self.each_mode(lambda result: self.assert_finds(result, f"{SCRIPT}, line 1: {IP}"), ("staged", "commits"))
+
+    def test_12_a_symlink_at_the_path_on_the_disk(self):
+        (self.repo / SCRIPT).parent.mkdir(parents=True)
+        (self.repo / SCRIPT).symlink_to(RANGES[0])  # a link to nowhere: its target text is what is checked
+        self.assert_finds(self.checked("files"), f"{SCRIPT}, line 1: {IP}")
+
+    def test_13_a_check_run_from_a_folder_with_relative_names(self):
+        self.git("config", "diff.relative", "true")
+        self.refuses_all_four("x/" + SCRIPT, modes=("staged", "commits"), cwd="x")
+
+    # the values
+
+    def test_14_an_unlisted_address(self):
+        self.refuses_line(f"ip daddr {OTHER} accept", "8.8" + ".8.8", "2a01:4f8" + ":1:2::1")
+
+    def test_14b_an_unlisted_address_on_the_line_of_a_listed_value(self):
+        self.refuses_line(f"{RANGES[0]}, {OTHER}", f"{OTHER}, {DNS4}", f"ip daddr {DNS4} from {OTHER}", f"{DNS6},{OTHER}")
+
+    def test_15_a_host_inside_a_listed_range(self):
+        self.refuses_line("10.1" + ".2.3", "100.64" + ".1.2")
+
+    def test_16_a_listed_range_with_another_prefix_length(self):
+        self.refuses_line(RANGES[0].replace("/8", "/9"), RANGES[2].replace("/16", "/24"))
+
+    def test_17_a_listed_range_with_one_more_digit(self):
+        self.refuses_line(RANGES[0] + "0", RANGES[5] + "1")
+
+    def test_18_a_listed_range_without_its_prefix(self):
+        self.refuses_line(*(value.split("/")[0] for value in RANGES))
+
+    def test_19_the_dns_address_with_its_last_digit_changed(self):
+        self.refuses_line(DNS4[:-1] + "1")
+
+    def test_20_the_ipv6_dns_address_with_its_last_digit_changed(self):
+        self.refuses_line(DNS6[:-1] + "4")
+
+    def test_21_the_dns_address_with_a_prefix_length(self):
+        self.refuses_line(DNS4 + "/10", DNS6 + "/48")
+
+    def test_22_a_listed_value_glued_to_text_before_it(self):
+        self.refuses_line(f"net={RANGES[0]}", f"[{DNS4}", f"my-office/{DNS6}")
+
+    def test_23_a_listed_value_glued_to_text_after_it(self):
+        self.refuses_line(f"{DNS4}:53", f"{DNS6}#office", f"{RANGES[0]};")
+
+    def test_24_the_script_in_utf_16(self):
+        self.refuses(SAMPLE.encode("utf-16"), *((line, IP) for line in (2, 3, 4, 5)))
+
+    # the other kinds, at the path
+
+    def test_25a_an_email_address(self):
+        self.refuses_line(f"# ask {BAD}", kind=MAIL)
+
+    def test_25b_a_credential(self):
+        self.refuses_line(f"# {PRIVATE['a credential'][0]}", kind="a credential")
+
+    def test_25c_a_home_path(self):
+        self.refuses_line(f"# {PRIVATE['a home directory path'][0]}", kind="a home directory path")
+
+    def test_25d_a_phone_number(self):
+        self.refuses_line(f"# {PRIVATE['a phone number'][0]}", kind="a phone number")
+
+    def test_25e_a_value_of_the_private_list(self):
+        self.refuses_line(f"# {LISTED}", kind="a value from the private list")
+
+    def test_25f_a_listed_value_that_is_also_on_the_private_list(self):
+        self.list.write_text(DNS4 + "\n")
+        self.refuses(SAMPLE, (4, "a value from the private list"))
+
+    def test_25g_an_email_address_on_the_line_of_a_listed_value(self):
+        self.refuses_line(f"ip daddr {DNS4} accept  # {BAD}", f"{BAD} {RANGES[0]}", kind=MAIL)
+
+    # texts and names without a path
+
+    def test_26a_a_listed_value_in_a_commit_message(self):
+        message = f"allow {RANGES[0]} in {SCRIPT}"
+        (self.repo / "message").write_text(message)
+        with self.subTest(mode="message"):
+            self.assert_finds(self.check("message", "message"), f"the commit message, line 1: {IP}")
+        self.commit(message)
+        with self.subTest(mode="commits"):
+            commit = self.git("log", "-1", "--format=%h").stdout.strip()
+            self.assert_finds(self.checked("commits"), f"{commit}, message, line 1: {IP}")
+
+    def test_26b_a_listed_value_in_a_branch_name(self):
+        self.assertEqual(self.check("install").returncode, 0)
+        name = f"{SCRIPT},{DNS4}"  # after a comma, so that it is a whole word
+        self.assertEqual(self.git("branch", name).returncode, 0)
+        result = self.git("push", "-q", "origin", name)
+        self.assertNotEqual(result.returncode, 0, "let through")
+        self.assertIn(f"a branch or tag name holds {IP}", result.stderr)
+
+    def test_26c_a_listed_value_in_the_message_of_a_tag(self):
+        self.assertEqual(self.check("install").returncode, 0)
+        self.git("tag", "-a", "v1", "-m", f"{SCRIPT} {DNS4}")
+        result = self.git("push", "-q", "origin", "v1")
+        self.assertNotEqual(result.returncode, 0, "let through")
+        self.assertRegex(result.stderr, rf"(?m)^tag \w{{7}}, line \d+: {IP}$")
+
+    def test_27_the_script_sent_with_gh(self):
+        self.write(SCRIPT, SAMPLE)
+        call = {"tool_name": "Bash", "cwd": str(self.repo),
+                "tool_input": {"command": f"gh pr comment 5 --body-file {SCRIPT}"}}
+        result = subprocess.run([sys.executable, str(DATA_HOOK)], capture_output=True, text=True, env=self.env,
+                                input=json.dumps(call))
+        self.assertEqual(result.returncode, 2, "let through")
+        self.assertIn(f"install-worker.sh, line 2: {IP}", result.stderr)
+
+    # nothing widens the list
+
+    def test_28_a_line_in_the_script_that_asks_for_another_address(self):
+        self.refuses(f"{SAMPLE}# check_private: allow {OTHER}\nip daddr {OTHER} accept\n", (6, IP), (7, IP))
+
+    def test_29_a_longer_list_in_the_script(self):
+        pieces = ", ".join(f'"{value.replace(".", ". ")}"' for value in (*RANGES, DNS4, OTHER))
+        self.refuses(f"{SAMPLE}EXCEPTED = ({pieces})\nip daddr {OTHER} accept\n", (7, IP))
+
+    def test_30_a_listed_value_written_plainly_in_the_check(self):
+        self.refuses(f"EXCEPTED = {DNS4} , {RANGES[0]} ,\n", (1, IP), name="tools/check_private.py")
+
+    def test_31a_the_list_holds_these_eight_values_and_no_other(self):
+        self.assertEqual(sorted(self.module().EXCEPTED), sorted((*RANGES, DNS4, DNS6)))
+
+    def test_31b_the_exception_holds_at_one_path(self):
+        self.assertEqual(self.module().EXCEPTED_PATH, SCRIPT)
+
+    def test_32_a_list_of_changes_that_cannot_be_read(self):
+        module = self.module()
+        head, name = f":000000 100644 {'0' * 40} {'1' * 40} A", SCRIPT
+        for fields in ([head], [name], [head, name, head], [head, name, name], [head, head, name], [head, ""],
+                       [head[:-2], name], [head, name, "", head, name]):
+            for mode, command in (("staged", "diff"), ("commits", "log")):
+                with self.subTest(fields=len(fields), mode=mode):
+                    asked = []
+
+                    def answer(*args, data=None):
+                        if "--raw" in args:
+                            asked.append(args[0])
+                            return "".join(f"{field}\0" for field in fields).encode()
+                        if args[0] == "cat-file":
+                            return b"".join(sha + b" blob 0\n\n" for sha in data.split())
+                        return f"x <{GOOD}>".encode() if args[0] == "var" else b""
+
+                    with mock.patch.object(module, "git", answer), mock.patch.object(module, "private_list", list):
+                        with self.assertRaises(module.Refused):
+                            getattr(module.Scan(), mode)()
+                    self.assertEqual(asked, [command], "the faked answer was not used exactly once")
+
+    # what is printed, bad input and size
+
+    def test_a_refusal_at_the_path_shows_place_and_kind_only(self):
+        near = RANGES[2].replace("/16", "/24")
+        for value, kind in ((OTHER, IP), (near, IP), (DNS6[:-1] + "4", IP), (BAD, MAIL)):
+            def shows_nothing(result, value=value, kind=kind):
+                self.assertNotEqual(result.returncode, 0, "let through")
+                said = result.stdout + result.stderr
+                for part in (value, *(part for part in re.split(r"[.:/@]+", value) if len(part) > 1)):
+                    self.assertNotIn(part, said, "part of the value is printed")
+                self.assertIn(f"{SCRIPT}, line 6: {kind}", said)
+
+            self.write(SCRIPT, f"{SAMPLE}{value}\n")
+            self.each_mode(shows_nothing)
+
+    def test_bad_input_at_the_path(self):
+        with self.subTest("a byte that does not decode, beside a listed value"):
+            self.refuses(SAMPLE.encode() + b"\xfa" + DNS4.encode() + b"\n", (6, IP))
+        with self.subTest("a folder"):
+            self.git("rm", "-rqf", SCRIPT)
+            self.refuses_all_four(f"{SCRIPT}/x")
+
+    def test_a_file_at_the_path_that_cannot_be_read(self):
+        self.write(SCRIPT, SAMPLE)
+        path = self.repo / SCRIPT
+        if os.geteuid():  # root can read everything
+            path.chmod(0)
+            result = self.checked("files")
+            self.assertEqual((result.returncode, result.stderr), (1, "refused: the check failed (PermissionError)\n"))
+        path.unlink()
+        os.mkfifo(path)  # git cannot hold a pipe; the check passes over it and does not wait
+        self.assert_passes(self.checked("files", timeout=20))
+
+    def test_a_large_script_is_checked_quickly(self):
+        for content in (f"{RANGES[0]}\n" * 60000, f"{RANGES[0]};" * 60000):
+            self.write(SCRIPT, content)
+            start = time.monotonic()
+            try:
+                self.checked("files", timeout=20)
+            except subprocess.TimeoutExpired:
+                self.fail("too slow")
+            self.assertLess(time.monotonic() - start, 5, "too slow")
+
+
+class WorkerScriptTest(unittest.TestCase):
+    """The script itself and the guide beside it (AP-66, rows 33 to 35)."""
+
+    def test_33_the_script_holds_exactly_the_listed_values(self):
+        module = RepositoryTest.module(self)
+        text = (TOOLS.parent / SCRIPT).read_text(encoding="utf-8")
+        found = [module.whole_word(text, match) for pattern in (module.IP4, module.IP6) for match in pattern.finditer(text)
+                 if module.unsafe_ip(match[0])]
+        self.assertEqual(sorted(found), sorted((*RANGES, DNS4, DNS6)))
+
+    def test_34_the_script_is_executable_in_git(self):
+        listed = subprocess.run(["git", "ls-files", "-s", SCRIPT], cwd=TOOLS.parent, capture_output=True, text=True)
+        self.assertEqual(listed.stdout.split()[:1], ["100755"], "not an executable file in git")
+
+    def test_35_what_the_guide_names_stands_beside_it(self):
+        folder = (TOOLS.parent / SCRIPT).parent
+        guide = (folder / "README.md").read_text(encoding="utf-8")
+        scripts = set(re.findall(r"\b[\w-]+-worker\.sh\b", guide))
+        self.assertEqual(scripts, {"install-worker.sh", "uninstall-worker.sh"})
+        links = {link for link in re.findall(r"\]\(([^)\s#]+)", guide) if "://" not in link}
+        self.assertEqual([name for name in sorted(scripts | links) if not (folder / name).exists()], [], "a dead name")
 
 
 if __name__ == "__main__":

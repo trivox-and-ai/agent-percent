@@ -47,9 +47,16 @@ which names the lab from the show's settings.
 The unit reads its settings from `~/show.env`, which is not in the repository. Neither the script nor these steps
 print it; never `cat` it on the server, the screen may be on air.
 
-One optional setting there is for the CV screen (AP-33): `AGENT_PERCENT_CV`, the absolute path of a folder outside every
-clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It has no default; without it
-the screen shows its placeholder. Its value is never written in this repository, in a record or on a screen.
+The CV screen (AP-33) has one setting of its own, and it is not in `~/show.env`: `AGENT_PERCENT_CV`, the absolute path
+of a folder outside every clone that holds `cv.json` and `email.txt` (format and checker: `services/web/live/cv.py`). It
+lives only in a drop-in of the page's unit, `~/.config/systemd/user/agent-percent-page.service.d/cv.conf` (AP-54,
+`runs/AP-54/03-plan-decision.md`, ruling 1), because `~/show.env` is loaded by every shell of this user and by the show's
+unit: there it would hand the real CV to every test, screenshot and page server an agent starts. The deploy leaves the
+drop-in alone, so every restart keeps it. A page server started by hand gets no setting and shows the placeholder;
+give it a made-up folder for a screenshot. It has no default. Its value is never written in this repository, in a record
+or on a screen. `infra/prod-server/cv_live.py` writes and removes the drop-in from a one-line file, restarts the page
+under the deploy's lock, and checks the live screen with counts only (`/cv/text`, the checker of `cv.py` on the page process's
+folder, the picture, the setting found nowhere else, the leak scan); its tests are `test_cv_live.py`.
 
 ## The deploy: `deploy` (AP-24)
 
@@ -144,13 +151,49 @@ Starting values; a change names its reason in a run record. Inputs the deploy di
 | L10 the public record | 288 polls a day, a long hold | no record for nothing new; one per hold; 1 MB with two old copies; 50 on the page |
 | L11 only the project's images pruned | tagged, unlabelled or used images | `docker image prune --filter label=agent-percent.project=1`, never `-a` |
 | L12 the stand-in, a server viewers reach | slow clients, long requests, odd paths (outside) | 5 s and 8 KB for a request head, 1 KB for its line, 64 at once; fixed routes; nothing echoed |
+| L13 the board status: a pushed move on the page within 15 minutes, and nothing but the column (AP-61) | GitHub's interface or the repository slow, refusing (403, 429) or answering garbage (outside); many branches; a dead timer; a clock step | a run every 5 min, a deadline of 120 s for the whole run (30 s list, 60 s fetch, 10 s for each wait and 30 MiB a call, 30 pull requests in each, so that the longest descriptions fit); at most 3 calls a run and, after a refusal, none until it is allowed, at most an hour; names only, matched in full; any failure writes a failed file at once, and the board tool ignores a file that is failed, older than 12 min, from the future or of any other word; the store is made again above 64 MB; `known.json`, at most 1,000 branches and 256 KB, remembers each branch's pull request, and one that cannot be used counts as empty (AP-69). Not held: the first run, or one after a lost memory, needs one run for each old branch, new branches first; a third new branch pushed at once can pass 15 minutes; while outsiders keep both lists turning over faster than a run, the same first branch can take the question every time and the others show `main`'s column. Measured on the live page, one push at a time, by board-lag (AP-63) |
+| L14 a unit that a merge adds is in place, its timer on, in the first run after the deploy that took it (AP-68) | a script that knows only the units of its own commit; a unit folder that cannot be written, a reload or an enable that fails or hangs (outside); a run killed half-way; a lost or damaged `units.json`; a person who turned a timer off | every run looks at the units before anything else; 20 s for the reload and for each timer; a failure ends the run with 1 whatever else it did, leaves one record and one alarm per commit, and every poll tries again; nothing is restarted or rolled back for it |
+
+### How a unit that a merge adds gets installed and enabled (AP-68)
+
+By itself, with no step by hand. `deploy` holds the lists: a unit file in `UNIT_FILES`, its timer also in `TIMERS`; a
+unit in neither list is never touched.
+
+1. The poll after the merge deploys it, but with the script from before the merge, whose lists lack the new unit.
+2. The next poll, five minutes later, runs the merged script. Every run starts by looking at the units of the
+   checked-out commit, also when nothing is new, `main`'s newest commit failed, a hold is on or the repository does not
+   answer. It writes a file that is missing or differs, reloads the manager and switches the new timer on
+   (`enable --now`). It restarts neither the show nor the page and runs no health check; the first deploy of a merge that
+   adds a unit under this folder still restarts the show once (L2). A new service that no timer starts is installed, not
+   enabled.
+3. Every later poll finds all in place, calls nothing and writes only the time of the poll.
+
+So the timer is on about ten minutes after the merge, plus the length of a deploy that was running when it landed. When
+its first run comes after that is the timer's own business.
+
+- **Told as:** `units-installed` in the record when something was put in place. When something could not be, the output
+  says "the units of ... are not all in place" and what is wrong, the run ends with 1 (also when it is held or the
+  repository does not answer), the record says `units-failed` and `deploy brief` shows an alarm, both once per commit.
+  Every poll tries again; the alarm goes when it works.
+- **To turn a timer off for good:** disable it with `--now`, or only stop it until the server restarts. The deploy
+  switches each timer on once and keeps that in `units.json` in its state folder, so it stays as you left it. If that
+  file is lost, each timer is switched on once more, with a record; the deploy's own timer and the monitor's never are,
+  only `deploy install` switches those on. `deploy install` switches every timer on.
+- **To change a unit on the server for good:** use a drop-in (`systemctl --user edit`). A change in the installed file
+  itself is written back at the next poll.
+- **A unit that a merge removes** stays installed and may keep running: such a merge needs its own step to disable the
+  timer and delete the files. Added again later, its timer is switched on again.
+- **A commit on the failed list** gets no units: they come with the next merge that passes.
 
 ### Install, and the cutover to the deploy (AP-46 runs it on the live show)
 
 `deploy install` writes `~/deploy.env` (mode 600, never printed, created with its mode before any value is written),
-installs the units of the deploy, the page and its port's socket, the stand-in and the monitor from the checkout into
-`~/.config/systemd/user` (the checkout's path and the show's port filled in), reloads the manager when one changed and enables the timers of
-the deploy and of the monitor; a second run changes nothing. Run it again after any change to `~/show.env`. These are
+installs the units of the deploy, the page and its port's socket, the stand-in, the monitor and the board status (AP-61)
+from the checkout into `~/.config/systemd/user` (the checkout's path and the show's port filled in), reloads the
+manager when one changed and enables the timers of the deploy, the monitor and the board status; a second run changes
+nothing. The development state's units (`agent-percent-devstate.*`, AP-25) sit beside them but are not installed:
+`NOT_YET_INSTALLED` in `deploy` names AP-47 as the ticket that installs them, and a test requires every other unit file
+here to be installed. Run it again after any change to `~/show.env`. These are
 the steps of AP-23's setup script to take over. On this server, in this order:
 
     ~/show/agent-percent/infra/prod-server/show-checkout          # the show's checkout at AP-24's merge; the show restarts and starts its page itself, since no page unit is installed yet
@@ -165,10 +208,44 @@ page's) just before the stand-in takes the port, so the stand-in answers through
 
 Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its own `show.env`, and `SHOW_ENV`,
 `DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and
-`AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) in the environment of
+`AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) and
+`AGENT_PERCENT_BOARD_STATE` (the board status's own folder, written into every unit) in the environment of
 `deploy install`.
-To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer`, then remove the
-unit files and reload.
+To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer agent-percent-board-status.timer`,
+then remove the unit files and reload.
+
+### The board status (AP-61)
+
+The live page's board shows a ticket in progress or in review as soon as its own branch is pushed, not only once it
+is merged. The script board-status beside this file runs every five minutes under its own user timer, installed by
+the deploy, and never in a terminal. It reads the public repository with no login: the names of the branches
+`agent/AP-n-topic`, the file names under `board/` on each (a blob-less fetch into a bare store of its own, so no
+file's content is on the server) and, from GitHub's public interface, the state of the pull requests. It writes
+`columns.json` into its state folder, `~/.local/state/agent-percent-board` (mode 700, outside every checkout, not in
+Git), and the page's board tool lays those columns over `main`'s. Titles and texts stay `main`'s. When the file
+cannot be used, the page shows `main`'s columns and says that statuses may lag. Its journal holds fixed words only:
+"board status: read N branches" or "board status: unreadable (fetch)" and the like; `large` means that GitHub's answer was
+above the limit, `api` that it never came or was broken. A second file there, `known.json`, is the job's own memory of
+each branch's pull request (AP-69, `docs/decisions/2026-12-21-board-status-remembers-branches.md`). It can be deleted at
+any time: the job then asks about the old branches again, one a run. The rule and its numbers are in
+`docs/decisions/2026-12-18-board-columns-from-pushed-branches.md`; its limit is L13. Its first install restarts the show once, because its units are under this folder
+(the decider's ruling 1).
+
+#### Measuring the lag (AP-63)
+
+The script board-lag beside this file times one pushed move of a ticket to the live page's board. It is read-only and
+light: it asks the user manager whether `agent-percent-board-status.timer` is active and enabled, then reads the page
+on loopback every 30 seconds, its own HTML and `/board`, and renders that answer with the page's own Lab script under
+`node`, with the hand-made DOM that the show's tests use (`LAB_NODE` in `services/runner/test_show.py`, read, never
+imported). The page reaches `node` through an inherited pipe, so the check writes no file. The ticket counts only when
+its rendered row names the column and the answer says the columns come from the branches. It fails above 15 minutes
+from the push time it is given, and it prints fixed words, numbers, the key and a commit hash only. One read with no
+time is its `--look` form. Its tests, with each case seen to fail, are `test_board_lag.py` and `runs/AP-63/seen_to_fail.py`.
+
+Its limits: it measures one push, not a lasting watch; a third new ticket branch pushed in the same minutes can pass
+15 minutes (L13), so a measurement is made when no other ticket branch is pushed and nothing is merged; and a Lab
+script that `LAB_NODE` no longer fits gives "cannot render" with exit 2, which is no result at all, neither a pass nor
+a fail of the board status.
 
 ## Checks that print no public name and no home path (AP-43)
 

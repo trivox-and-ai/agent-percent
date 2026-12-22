@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-17
+last_updated: 2026-12-18
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -18,7 +18,7 @@ enforce it are tickets AP-2, AP-3 and AP-6.
 | 3 | Architecture (only when structure, stack, hosting or data changes) | `architect` proposes, `decider` picks | options with pros and cons, an ADR | ADR accepted by the decider | todo |
 | 4 | Design (only when something is seen: site, overlay, video) | `designer` proposes, `decider` picks | prototype or mock, notes | design accepted by the decider | todo |
 | 5 | Test intent | `tester` | per DoD item: what must be proven, the kind of proof, what the build must expose | every DoD item has an intent | todo |
-| 6 | Plan | `developer` proposes, `decider` approves | implementation plan | plan approved by the decider | todo |
+| 6 | Plan | `developer` proposes, `decider` approves | implementation plan | plan approved by the decider; the plan and the decision name `.claude/skills/finish/SKILL.md` as read and check the plan against its first paragraph | todo |
 | 7 | Compliance, first look | `compliance` | what private, outside or licensed things the plan touches, where each ends up, what it can do without | `clear`; `block` loops to 6; the board tool starts no ticket without it | todo |
 | 8 | Build | `developer` | branch, focused commits, unit tests, docs, a happy-path run | checks clean, run record written | in-progress |
 | 9 | Compliance, second look | `compliance` | the finished change, its records and evidence: does anything get out that should not | `clear`; `block` loops to 8 whatever the others say | in-review |
@@ -31,6 +31,13 @@ enforce it are tickets AP-2, AP-3 and AP-6.
 Compliance (9), review (10) and test (11), retro (14) and close (13) run in that order inside the ticket's pull request,
 through the `finish` skill, and the merge completes the close. The merge needs no person once compliance, reviewer and
 tester agree on the same code; `tools/board.py` refuses to close a ticket otherwise.
+
+The page's Agentic Lab shows which agent works on which ticket and stage (AP-25). A run record marks the end of a stage,
+never its start, so whoever starts a stage agent marks it: `python3 tools/devstate.py begin <KEY> <stage> <role>`
+before, and `python3 tools/devstate.py end <KEY> <stage>` after (a record of that stage also ends it). Marking is for
+the viewer only: a refused or failing `begin` or `end` is noted in the record and the stage goes on, and no gate
+depends on it. Until the run-log tool (AP-3) or the foreman (AP-8) writes the marks, a stage nobody marked shows as
+"no stage is running".
 
 Releases are rolling (`docs/decisions/2026-12-17-rolling-release.md`): every merge into `main` goes live by itself,
 and there are no release candidates. The deploy (12) runs after the merge, by itself (AP-24, `infra/prod-server/README.md`). A user timer on the server looks
@@ -50,11 +57,13 @@ at its start; the admin session reopens the ticket whose merge failed. Later the
 | `architect` | options with pros and cons, ADR drafts | picks its own option |
 | `designer` | what the viewer sees: site, overlay, video look | approves its own design |
 | `tester` | intent before the build, cases after it | writes cases before the code exists |
+| `planner` | writes a ticket's plan when the developer hands that stage to an agent of its own | builds or approves its own plan |
 | `developer` | plans and builds | reviews its own diff |
 | `reviewer` | missing and extra, against the DoD and the plan | fixes what it finds |
 | `decider` | decides on another agent's proposal and records why | proposes |
 | `supervisor` | the retro; improves the process | judges anything but the process |
 | `foreman` | takes the ticket the `pm` names before each pick, starts `/run`, deploys | decides inside a stage |
+| `coordinator` | the session that runs the `finish` skill: starts the checking agents, closes the ticket (13) and merges it | writes a verdict, a test result, a compliance result or the retro |
 
 ## The decider
 

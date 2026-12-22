@@ -23,7 +23,9 @@ from pilot import HALTED, fly, most_looks, order_text, read_route, route_text
 from search import search
 
 GOALS = [("blue key", (1504, -960)), ("red key", (672, -2960)), ("yellow key", (2272, 768)), ("exit", (1840, 1200))]
-USED = [3, 17, 34]  # switches that the way needs; for measuring how far it still is
+USED = [3, 17, 32, 34]  # switch groups that the way needs; for measuring how far it still is (`ways.py groups`)
+CLOSED = 50000  # on top of the length of a way that goes through a group which is not in USED
+NO_WAY = 99999
 RESULTS = Path(os.environ.get("RESULTS", "/results"))
 BEAT = 2  # seconds between two beats
 
@@ -122,10 +124,19 @@ class Lab:
             reached.append(["exit", attempt.time])
             return reached, 0
         keys = frozenset(name.split()[0] for name, _ in reached)
-        if keys not in self.ways:
-            self.ways[keys] = self.level.walker(keys, USED)
-        left, _ = self.ways[keys].way(places[-1][:2], GOALS[len(reached)][1])
-        return reached, left if left is not None else 99999
+        return reached, self.far(keys, places[-1][:2], GOALS[len(reached)][1])
+
+    def far(self, keys, place, goal):
+        """The length of the way with the groups of USED opened; without one, that with every group opened plus CLOSED;
+        without that, NO_WAY. The caps keep the three apart whatever the level holds."""
+        every = frozenset(tag for *_, tag, _, _ in self.level.lines if tag)
+        for opened, offset, most in ((frozenset(USED), 0, CLOSED - 1), (every, CLOSED, NO_WAY - 1)):
+            if (keys, opened) not in self.ways:
+                self.ways[keys, opened] = self.level.walker(keys, opened)
+            left, _ = self.ways[keys, opened].way(place, goal)
+            if left is not None:
+                return min(offset + left, most)
+        return NO_WAY
 
     def attempt(self, route, halt):
         kept, earlier = 0, None
@@ -173,7 +184,7 @@ class Lab:
                      "route_version": route_version(route_text(route)), "versions": self.versions}
             self.story.tell("attempt", **facts)
             return facts
-        self.beat.now(id=order["id"], phase="judging")  # one engine run and one way on the map
+        self.beat.now(id=order["id"], phase="judging")  # one engine run and at most two ways on the map
         places, _ = play(route.level, attempt.steps, whole=True)
         reached, left = self.judge(attempt, places)
         score = [len(reached), -(attempt.time or left)]

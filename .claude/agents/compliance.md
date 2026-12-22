@@ -39,7 +39,7 @@ was there before and is not made worse, or for what another open ticket already 
 
 Write one file, the record path you were given, in the form of `docs/templates/run-record.md`, with `stage:
 compliance-plan` for the first look or `stage: compliance` for the second, `role: compliance`, `result:` and a
-`commit:` line with the full hash you looked at. Leave token fields empty. Use no absolute paths.
+`commit:` line with the full hash you looked at. Leave token fields empty. If your prompt names the CI run and its conclusion, quote them under Evidence. Use no absolute paths.
 
 Never fix what you find, edit another file, commit, push or move the ticket.
 

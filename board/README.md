@@ -21,7 +21,7 @@ to reproduce, expected and actual. Epic: a container.
 **Rules.** No ticket without a checkable Definition of Done. Comments are append-only, dated and signed with a
 role. The board is rendered read-only on the website, so write for a stranger.
 
-**Next free key: AP-61.**
+**Next free key: AP-71.**
 
 ## Commands
 
@@ -34,7 +34,7 @@ role. The board is rendered read-only on the website, so write for a stranger.
 | `ready AP-n` | checks a closed ticket's branch just before the merge | the same (including an empty `model:` or `tokens_out:`), and uncommitted changes |
 | `rank AP-n <position>` | sets the position in the column and renumbers it | a position outside the column |
 | `validate` | lists every inconsistency; CI runs it | |
-| `export` | writes `dist/board.json` for the website | an invalid board |
+| `export [--out F] [--statuses F]` | writes `dist/board.json` for the website (`--out -` prints it). With `--statuses`, the file of `infra/prod-server/board-status`, an open ticket shows the column of its own pushed branch where that is further along; only `status` and the queue change, and `statuses.source` says `branches` or `main` (AP-61, `docs/decisions/2026-12-18-board-columns-from-pushed-branches.md`) | an invalid board |
 
 **What `ready` and `move done` compare.** Each check names a commit. The tool lists the files that differ between
 that commit and the working tree, minus the board, run records and other documents (`RECORDS` in the tool). It then

@@ -1,0 +1,13 @@
+# Exports the development state every 20 s (AP-25). With AccuracySec at 1 s the worst case from a session's end to the
+# page's resting line is 20 + 1 + 5 (export) + 10 (the page's poll) = 36 s, under the minute the ticket promises; the
+# systemd default accuracy of one minute alone would break it.
+[Unit]
+Description=Agent% development state every 20 s (AP-25)
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=20s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
