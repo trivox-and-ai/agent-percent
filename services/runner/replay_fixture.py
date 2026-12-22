@@ -6,6 +6,13 @@
     python3 -B services/runner/replay_fixture.py fixture <ideas.jsonl> <first> <last>
         writes runs/AP-52/replay/ideas.jsonl with the ideas numbered first to last, only the fields of FIELDS, and
         runs/AP-52/replay/best.json with the route of the last better idea up to `last`
+    python3 -B services/runner/replay_fixture.py answers [dropped numbers, comma-separated]
+        writes runs/AP-52/replay/answers.jsonl, the stand-in model's fixed answers: for each fixture idea that ended
+        within WALL_RADIUS of the fixture's wall, the change of the best route that gives that idea's route, search 0
+        (condition 8); the ideas named are left out
+    python3 -B services/runner/replay_fixture.py report <results folder>
+        what the last run of a replay did, in numbers only: each idea's end, mode, keys, band and distance from the
+        fixture's wall, whether it was better or a new place, the run's `rest` event and the stand-in's counts
     python3 -B services/runner/replay_fixture.py seed
         makes this clone's services/runner/results from the committed fixture; refuses when it is there already, so that
         no replay starts from what an earlier one left behind
@@ -148,11 +155,101 @@ def seed(fixture_folder=FIXTURE, results=RESULTS):
     return 0
 
 
+def fixture_ideas():
+    ideas, bad = records(read(FIXTURE / "ideas.jsonl"))
+    best = json.loads(read(FIXTURE / "best.json") or "null")
+    if bad or shape(ideas, best):
+        raise SystemExit("the fixture is not of its shape")
+    return ideas, best
+
+
+def agent_module():
+    sys.path[:0] = [str(REPO / "services" / "runner" / "agent"), str(REPO / "services" / "runner" / "lab")]
+    import agent
+    return agent
+
+
+def orders_of(route, agent):
+    return agent.route_text(agent.read_route(route)).splitlines()
+
+
+def answers(dropped):
+    """The stand-in's answers: each reproduces a recorded idea at the wall when it changes the best route."""
+    agent = agent_module()
+    ideas, best = fixture_ideas()
+    wall, _ = agent.spell(ideas)
+    if not wall:
+        print("the fixture has no wall")
+        return 1
+    base = orders_of(best["route"], agent)
+    kept, left_out = [], []
+    for idea in ideas:
+        stop = agent.stop_of(idea)
+        if not stop or stop["keys"] != wall["keys"] or math.dist(stop["at"], wall["at"]) > agent.WALL_RADIUS:
+            continue
+        if idea["number"] in dropped:
+            left_out.append(idea["number"])
+            continue
+        mine = orders_of(idea["route"], agent)
+        if mine[:2] != base[:2]:
+            left_out.append(idea["number"])
+            continue
+        old, new = base[2:], mine[2:]
+        same = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+        tail = next((i for i, (a, b) in enumerate(zip(reversed(old[same:]), reversed(new[same:]))) if a != b),
+                    min(len(old), len(new)) - same)
+        change = new[same:len(new) - tail]
+        made = old[:same] + change + old[len(old) - tail:]
+        if len(change) > 40 or made != new:
+            left_out.append(idea["number"])
+            continue
+        kept.append({"idea": f"I try the change of idea {idea['number']} again.", "reason": "It may pass now.",
+                     "base": "best", "replace_from": same + 1, "replace_to": len(old) - tail, "orders": change,
+                     "search_seconds": 0, "x": stop["at"][0], "y": stop["at"][1], "from": idea["number"]})
+    (FIXTURE / "answers.jsonl").write_text("".join(json.dumps(answer) + "\n" for answer in kept))
+    print(f"wall at order {wall['order']} with {wall['keys']} keys; {len(kept)} answers from ideas "
+          f"{[a['from'] for a in kept]}; left out {left_out}")
+    return 0
+
+
+def report(folder):
+    agent = agent_module()
+    ideas, _ = fixture_ideas()
+    wall, _ = agent.spell(ideas)
+    results = Path(folder)
+    done, _ = records(read(results / "ideas.jsonl"))
+    run = max((idea.get("run") for idea in done if numeric(idea.get("run")) is not None), default=None)
+    mine = [idea for idea in done if idea.get("run") == run]
+    for idea in mine:
+        stop = agent.stop_of(idea)
+        away = round(math.dist(stop["at"], wall["at"])) if stop else None
+        left = numeric(idea.get("left"))
+        band = next((name for name, low, high in BANDS if left is not None and low <= left <= high), "-")
+        further = bool(stop and (stop["keys"] > wall["keys"] or agent.further(stop, wall)))
+        print(f"idea {idea['number']}: {idea['end']}, mode {idea.get('mode', '-')}, again {idea.get('again', '-')}, "
+              f"keys {stop['keys'] if stop else '-'}, end {stop['how'] if stop else '-'} at order "
+              f"{stop['order'] if stop else '-'}, left {left} ({band}), {away} units from the wall, better "
+              f"{idea.get('better') is True}, new place {further}, tokens {idea.get('tokens')}")
+    told, _ = records(read(results / "story.jsonl"))
+    print("stuck events:", [event.get("mode") for event in told if event.get("kind") == "stuck"],
+          "unstuck events:", sum(event.get("kind") == "unstuck" for event in told),
+          "re-flies told:", [event.get("idea") for event in told if event.get("kind") == "again"])
+    rest = [event for event in told if event.get("kind") == "rest"][-1:]
+    print("last rest:", {key: rest[0].get(key) for key in ("why", "tokens", "uncounted", "ideas", "better", "new_places",
+                                                           "stuck", "modes")} if rest else None)
+    print("stand-in counts:", read(results / "stand-in-counts.json"))
+    return 0
+
+
 def main(arguments):
     if arguments[:1] == ["live"] and len(arguments) == 2:
         return live(arguments[1])
     if arguments[:1] == ["fixture"] and len(arguments) == 4 and all(a.isdigit() for a in arguments[2:]):
         return fixture(arguments[1], int(arguments[2]), int(arguments[3]))
+    if arguments[:1] == ["answers"] and len(arguments) <= 2:
+        return answers({int(n) for n in arguments[1].split(",") if n.isdigit()} if len(arguments) == 2 else set())
+    if arguments[:1] == ["report"] and len(arguments) == 2:
+        return report(arguments[1])
     if arguments == ["seed"]:
         return seed()
     print(__doc__)

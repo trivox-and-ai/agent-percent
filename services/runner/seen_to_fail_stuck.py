@@ -142,6 +142,24 @@ BROKEN = [
 ]
 
 
+# The broken replay of condition 11: the rotation off, the merged measure kept. Applied to a clone of its own that
+# runs the replay, never to this checkout: python3 -B services/runner/seen_to_fail_stuck.py --rotation-off <clone>
+ROTATION_OFF = (AGENT, "            plan = self.situation(kept)\n", "            plan = None\n")
+
+
+def rotation_off(clone):
+    path, old, new = ROTATION_OFF
+    target = Path(clone) / path
+    if target.resolve() == (REPO / path).resolve():
+        sys.exit("only in a clone of its own")
+    text = target.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        sys.exit(f"the text to replace occurs {text.count(old)} times")
+    target.write_text(text.replace(old, new), encoding="utf-8")
+    print("rotation off in", target.name)
+    return 0
+
+
 def tests(root, names):
     done = subprocess.run([sys.executable, "-B", str(root / "services/runner/test_show.py"), *names], cwd=root,
                           capture_output=True, text=True, timeout=600, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
@@ -176,4 +194,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(rotation_off(sys.argv[2]) if sys.argv[1:2] == ["--rotation-off"] and len(sys.argv) == 3 else main())
