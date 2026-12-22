@@ -22,7 +22,7 @@ CHECKER = REPO / "tools" / "check_ci_tests.py"
 CANARY = "ap62canary" + "qzx7"  # made when the test runs, so this file holds no whole copy of it
 SECONDS = 30
 # What the checker may print: a plain path or a place, then its own words; nothing of the workflow's commands.
-FIXED = re.compile(r"(?:[A-Za-z0-9._/-]+(?: line [0-9]+)?|\(a path that is not plain\)): [a-z][A-Za-z0-9 ,.:'_*/()>\[\]-]*"
+FIXED = re.compile(r"(?:[A-Za-z0-9._/-]+(?: line [0-9]+)?|\(a path that is not plain\)): [a-z][A-Za-z0-9 ,.:;'_*/()>\[\]-]*"
                    r"|every test file is run or listed: [0-9]+ run, [0-9]+ listed|git could not list the tracked files"
                    r"|usage: python3 tools/check_ci_tests\.py \[--table\] \[--root FOLDER\]")
 
@@ -175,6 +175,17 @@ class Accounts(unittest.TestCase):
         self.assertEqual(fixture.run()[0], 0)
         fixture.add()
         self.assertEqual(fixture.run(), (1, [f"tools/tests/test_zzz_new.py: {NOT_RUN}"]))
+
+    def test_an_untracked_test_file_named_by_the_workflow_is_named_first(self):
+        # AP-63 retro, proposal 4: the job goes uncounted as before, and a fixed sentence first names the cause.
+        fixture = Fixture(self, workflow=changed(A, A + "      - run: python3 -B tools/tests/test_new.py\n"))
+        fixture.write("tools/tests/test_new.py", "")
+        code, lines = fixture.run()
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(lines[0], "tools/tests/test_new.py: named by ci.yml but not tracked by Git; stage it")
+        self.assertIn(f"tools/tests/test_a.py: {NOT_RUN}", lines[1:])
+        fixture.add()
+        self.assertEqual(fixture.run()[0], 0)
 
     def test_a_test_file_in_any_folder_is_found(self):
         fixture = Fixture(self, files={"services/x/deep/test_far.py": ""})

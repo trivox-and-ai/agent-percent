@@ -27,7 +27,9 @@ above. Anything else on a run line (`echo`, `|| true`, `;`, `&`, a trailing `#`,
 and the job uncounted. A `continue-on-error:`, `if:` or `shell:` key anywhere in the workflow fails outright. A list
 entry that does not exist, is not tracked, is a folder or a pattern, has a short reason or is also run fails as well. A
 file that cannot be read (missing, not UTF-8, not a regular file, a link, a pipe) is a failure, never a wait: the list
-is this guard's own policy, so missing means deny.
+is this guard's own policy, so missing means deny. When a job goes uncounted and one of its steps is `python3 [-B] <path>`
+for a path that exists in the tree but is not tracked, a fixed sentence says to stage it before the job's files are
+named (AP-63 retro, proposal 4); the check stays as strict.
 
 Not in scope: what the repository's own code does when a counted step runs it (a tool run before a test could change the
 tree; that code is reviewed like any other), test code under other names, among them the `seen_to_fail*.py` scripts,
@@ -76,6 +78,7 @@ TRIGGERS = {"pull_request": [], "push": ["branches: [main]"]}
 RUN = re.compile(r"python3(?: -B)? ([A-Za-z0-9._/-]+\.py)((?: [A-Za-z0-9_-]+)*)")
 DISCOVER = re.compile(r"python3 -m unittest discover -s (\S+) -p (\S+)")
 SHAPE = f"{WORKFLOW}: is not of the shape this guard reads"
+UNTRACKED = "named by ci.yml but not tracked by Git; stage it"
 MULTI_LINE = ("a multi-line run: block names a test, and a test counts only as the whole one-line run: value of its "
               "own step")
 ON_SHAPE = ("the on: block is not exactly a bare pull_request:, push: to branches [main] and at most a bare "
@@ -199,6 +202,20 @@ def known_run(value, files):
     return bool((run and tracked_path(run[1], files)) or (discover and not GLOB.search(discover[1] + discover[2])))
 
 
+def untracked_runs(rows, files, root):
+    """The paths that a step's run: value `python3 [-B] <path>` names, that exist in the tree but are not tracked."""
+    named = []
+    for _, _, text in rows:
+        key = KEY.fullmatch(text)
+        run = RUN.fullmatch(key[3] or "") if key and key[2] == "run" else None
+        if not run or run[2] or run[1] in files or run[1] in named:
+            continue
+        path = run[1]
+        if PLAIN_PATH.fullmatch(path) and ".." not in path.split("/") and os.path.lexists(root / path):
+            named.append(path)
+    return named
+
+
 def job_steps(rows, files):
     """(None, [(step number, run value)]) for a job of the counted shape, else ((line number, why), [])."""
     keys, steps, in_steps = set(), [], False
@@ -258,7 +275,7 @@ def blocks(workflow, files, problems):
             problems.append(f"{WORKFLOW} line {number}: {MULTI_LINE}")
 
 
-def runs(workflow, files, problems):
+def runs(workflow, files, problems, root):
     """{test file: where the workflow runs it}, from the steps of the counted shape only; the rest goes to problems."""
     for number, raw in enumerate(workflow.splitlines(), 1):
         if HIDING_KEY.match(raw):
@@ -291,6 +308,8 @@ def runs(workflow, files, problems):
     for name, rows in jobs.items():
         why, counted = job_steps(rows, files)
         if why:
+            for path in untracked_runs(rows, files, root):
+                problems.append(f"{say(path)}: {UNTRACKED}")
             if names_a_test([text for _, _, text in rows], files):
                 problems.append(f"{WORKFLOW} line {why[0]}: job {name} names a test, but {why[1]}")
             continue
@@ -348,7 +367,7 @@ def check(root):
     listing = read(root, NOT_RUN)
     if not re.search(r"^jobs:\s*$", workflow, re.M):
         raise Unreadable(f"{WORKFLOW}: is not a workflow with jobs")
-    found = runs(workflow, files, problems)
+    found = runs(workflow, files, problems, root)
     listed = not_run(listing, files, problems)
     table = {}
     for test in sorted(path for path in files if is_test(path)):
