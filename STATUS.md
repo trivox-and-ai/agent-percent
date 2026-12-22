@@ -37,9 +37,9 @@ light, built after AP-57's merge because both change the deploy), with AP-61 bef
 system's state that the Lab reads (AP-25, done 2026-12-18; live once the deploy takes the merge), the Lab's backlog as a table with ticket types in colour and the ticket in work
 marked with its stage and agent (AP-60, the maintainer's feedback of 2026-12-17, `admin/sessions/2026-12-17-lab-backlog-view.md`;
 it reads the agent from AP-25's file and follows it in the heavy slot), the worker pool (AP-64, the maintainer's item 4 of
-admin session 2026-12-18: jobs on the lent worker PCs, built and checked against a stand-in, light, beside AP-60's
-build; its contract is the maintainer's guide `infra/worker/README.md`; its first real job is AP-65, which waits only on
-AP-64 now that the first worker is registered), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
+admin session 2026-12-18: jobs on the lent worker PCs, done 2026-12-22 against a stand-in after one round of checks; its
+contract is the maintainer's guide `infra/worker/README.md`; its tests fail at random under load, which AP-71 fixes first,
+then AP-65 runs its first real job), every agent at work on the Lab (AP-32), the Lab's pictures of the workflow and
 the operational agent (AP-19), the Lab's matrix (AP-31) and the stuck speedrun agent (AP-52, parts B to D, built after
 AP-55's merge), with the support tickets AP-59 (the lab image rebuildable from nothing), AP-23 and AP-47 taking their
 turns where support falls behind. Beside them as light work: AP-68 (done; an obvious bug: the automatic deploy took AP-61's merge without installing its timer; built
