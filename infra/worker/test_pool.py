@@ -716,6 +716,7 @@ class Job(Base):
         job_id = self.submit(self.counter(20, 0.2))
         job = self.until(job_id, ("counted", "failed"), ticks=80)
         self.assertEqual(job["state"], "counted", job)
+        self.assertEqual(job["attempts"], 1, "the job was started again: the cut ended it")
         self.assertEqual((self.state / "results" / job_id / "count").read_text().strip(), "20")
         self.assertGreaterEqual(int((self.world / host / "cuts").read_text()), 1, "no connection was cut")
 
