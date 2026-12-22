@@ -45,7 +45,8 @@ command). Do not soften a failure and do not invent one.
 Write one file, the record path you were given, in the form of `docs/templates/run-record.md`, with `stage: test`,
 `role: tester`, `result:` and a `commit:` line with the full hash you tested. Under Evidence put a table of every
 case: what was run, what was expected, what happened. Leave token fields empty. If your prompt names the CI run and its conclusion, quote them under Evidence. Use no absolute paths: the record
-is public.
+is public. Before your final message, run `python3 tools/check_private.py files` in your clone. Name every input it
+refuses by its form, in words, and never quote it.
 
 Never fix what you find, edit another file, commit, push or move the ticket.
 

@@ -35,14 +35,19 @@ marked as an estimate, and the decider does not approve a plan whose pass rests 
 server is written for the agent's shell: every command stands alone, with values written as literals and nothing
 carried in variables; a step that can outlast the command timeout runs detached and writes its exit code to a file;
 processes are found by their pid file, never by `pgrep -f` or `pkill -f`; and each step that touches a checkout,
-service or folder other than the ticket's own is marked, so that whoever owns it can refuse before the decision.
+service or folder other than the ticket's own is marked, so that whoever owns it can refuse before the decision;
+`python3 tools/check_private.py install` writes to the hooks folder that `git rev-parse --git-path hooks` names, which
+in a worktree is the main checkout's, so a step that installs the hooks runs in a throwaway `git clone`.
 
 Runs after the build of `<KEY>` is committed on its branch with a build record. The session that built the ticket
 runs these steps but never writes a verdict, a test result, a compliance result or the retro itself.
 
 Every commit on the branch holds only this ticket's work and records. Other tickets and decisions that travel along
 get a commit of their own. The branch starts from `main`. Work on another unmerged branch, the ticket's own text
-included, reaches `main` through its own pull request first; never merge such a branch into a ticket branch.
+included, reaches `main` through its own pull request first; never merge such a branch into a ticket branch. When the change makes `tools/check_private.py` refuse more, the plan
+runs `python3 tools/check_private.py commits base..HEAD` with the new check, as it runs `files`. If a merge of `main`
+in the range brings a version the new check refuses, the branch is rebuilt on `base` under a new name, with its own
+commits in order and without the merge. It is never force-pushed.
 
 1. **In review.** `python3 tools/board.py move <KEY> in-review`. Before every push, merge `origin/main` into the
    branch and run `python3 tools/board.py validate`. Then run every tracked `test_*.py` that names a file the branch
