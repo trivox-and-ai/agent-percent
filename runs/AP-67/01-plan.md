@@ -71,6 +71,7 @@ address and passes, as today.
 | `::G` and any two-colon form in the first eighth | no host has such an address; refusing it would refuse every slice | the reason above; the compliance agent reads for addresses in context |
 | an IPv4 address after two colons | the IPv6 part is in the first eighth | the IPv4 pattern refuses the IPv4 part (row R12) |
 | an address in pieces, split over lines, encoded, in a picture, in a file with a NUL byte | as before this ticket | the compliance agent |
+| an address directly after a colon (a key and its value with no space), with two colons or more; added by condition 2 of `03-plan-decision.md` | a match may not start inside a longer row of colons | the compliance agent; the docstring and `tools/README.md` say so |
 | a clone whose installed hooks are older | an old copy sees less: it fails **open**, unlike AP-66's change | CI runs `files` and `commits` on every pull request; the commit order below installs the new copy |
 
 **Cost, not gap.** A slice that starts at 2000 or more, or a hex-letter name whose first part is four letters of value 2000
@@ -87,7 +88,7 @@ The pattern is used in one place, `Scan.found`, so every mode gets the change; e
 | `files` (CI, records) | every file of the checkout, symlink targets | |
 | `pre-push` | branch and tag names, then `commits` | Git refuses a colon in a ref name (`git check-ref-format` exit 1, seen), so the test feeds the hook's input line with such a name directly |
 | `message` (commit-msg) | the message file | |
-| `.claude/hooks/private_data.py` | a shell command's text and a `gh` body file | a seventh way, beyond the ticket's list |
+| `.claude/hooks/private_data.py` | the text of a `gh` command that sends text, and the files it names (condition 3 of `03-plan-decision.md`) | a seventh way, beyond the ticket's list |
 
 **Other users of the pattern.** `services/runner/agent/agent.py` and the field check in `tools/devstate.py` use `IP6`
 together with their own `COLONS` pattern, which already matches every text the wider pattern matches; they do not change.
@@ -159,7 +160,7 @@ text is on `main` at 1f0eae6), which the DoD asks for.
 | R16 | F1 in a commit message (`message`, `commits`) | `message` reads the file with the address kind off |
 | R17 | F1 in a branch name, fed as the hook's input (`pre-push`) | `push` checks only the local ref |
 | R18 | F1 in a tag message (`pre-push`) | the tag branch of `objects` is skipped |
-| R19 | F1 in a shell command and in a `gh` body file (`private_data.py`) | the hook passes `binary=True` |
+| R19 | F1 in a `gh` command that sends text, in `--body` (R19a) and in a `--body-file` (R19b) (`private_data.py`) | as condition 3 of `03-plan-decision.md`: R19a without the two `scan.text("the command", ...)` calls, R19b without the `scan.content(...)` call |
 | R20 | a fourth IPv6 range in the worker script | the exception compares by "starts with f" |
 
 Rows R15 to R19 also fail with version 0 alone, which shows the mode uses the new pattern.

@@ -33,7 +33,7 @@ PRIVATE = {
                      '"api_' + 'key": "abcdefgh1"'],
     "a home directory path": ["/ho" + "me/jane/work", "/Us" + "ers/jane", "C:" + "\\Users\\jane",
                               "x/-ho" + "me-jane-work"],
-    "an IP address": ["192.168" + ".1.20", "8.8" + ".8.8", "2a01:4f8" + ":1:2::1"],
+    "an IP address": ["192.168" + ".1.20", "8.8" + ".8.8", "2a01:4f8" + ":1:2::1", "fe80" + "::1"],
     "a phone number": ["+49 151 " + "2345 6789", "+1 (415) " + "555-0132"],
     "a value from the private list": [LISTED, "jane q sample", "see JANE-Q-SAMPLE.md", "janeqsample", "0151 23 45 67 89",
                                       "Grüner Weg"],
@@ -45,18 +45,22 @@ HARMLESS = [GOOD, "noreply@anthropic.com", "someone@example.com", "git@github.co
             "the secret: never print it", "Jane Sample", "commit: " + "0a1b2c3d" * 5]
 
 
-# The one exception (AP-66): its path and its eight values, a second time, so that a change of the list shows twice.
+# The one exception (AP-66, three IPv6 ranges added by AP-67): its path and its eleven values, a second time, so that a
+# change of the list shows twice.
 SCRIPT = "infra/worker/install-worker.sh"
 RANGES = tuple(value.replace(" ", "") for value in (
-    "10. 0. 0. 0/8", "172. 16. 0. 0/12", "192. 168. 0. 0/16", "169. 254. 0. 0/16", "100. 64. 0. 0/10", "224. 0. 0. 0/4"))
+    "10. 0. 0. 0/8", "172. 16. 0. 0/12", "192. 168. 0. 0/16", "169. 254. 0. 0/16", "100. 64. 0. 0/10", "224. 0. 0. 0/4",
+    "fc00: :/7", "fe80: :/10", "ff00: :/8"))
 DNS4, DNS6 = "100. 100. 100. 100".replace(" ", ""), "fd7a: 115c: a1e0: :53".replace(" ", "")
 SAMPLE = f"""#!/usr/bin/env bash
   elements = {{ {", ".join(RANGES[:4])},
-      {RANGES[4]}, 127.0.0.0/8, {RANGES[5]} }}
+      {RANGES[4]}, 127.0.0.0/8, {RANGES[5]} }} elements6 = {{ {", ".join(RANGES[6:])}, ::1/128 }}
     ip daddr {DNS4} accept
     ip6 daddr {DNS6} accept
 """  # the shape of the script; an address in it stands on lines 2 to 5, and what a test adds is line 6
 OTHER = "192.168" + ".1.20"
+LINK = "fe" + "80"  # the first group of a link-local address
+F1 = LINK + "::1"
 IP, MAIL = "an IP address", "an email address"
 ALL = ("files", "staged", "commits")
 
@@ -108,6 +112,15 @@ class RepositoryTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content if isinstance(content, bytes) else content.encode())
         self.git("add", "-f", name)
+
+    def data_hook(self, command, tool="Bash", **given):
+        if command is not None:
+            given["command"] = command
+        result = subprocess.run([sys.executable, str(DATA_HOOK)], capture_output=True, text=True, env=self.env,
+                                input=json.dumps({"tool_name": tool, "cwd": str(self.repo), "tool_input": given}))
+        self.assert_silent(result.stderr)
+        self.denial = result.stderr
+        return result.returncode
 
     def module(self):
         spec = importlib.util.spec_from_file_location("check_private", TOOL)
@@ -273,15 +286,6 @@ class PrivateTest(RepositoryTest):
         self.assertEqual(self.check("files").returncode, 0, "an entry is text, not a pattern")
 
     # the hook on shell commands
-
-    def data_hook(self, command, tool="Bash", **given):
-        if command is not None:
-            given["command"] = command
-        result = subprocess.run([sys.executable, str(DATA_HOOK)], capture_output=True, text=True, env=self.env,
-                                input=json.dumps({"tool_name": tool, "cwd": str(self.repo), "tool_input": given}))
-        self.assert_silent(result.stderr)
-        self.denial = result.stderr
-        return result.returncode
 
     def test_text_for_github_is_checked(self):
         self.write("good.md", "all fine")
@@ -523,9 +527,8 @@ class PrivateTest(RepositoryTest):
         self.assertEqual(result.returncode, 2)
 
 
-class ExceptionTest(RepositoryTest):
-    """The one path and the eight values that pass there (AP-66). The numbers are the rows of runs/AP-66/01-plan.md; each
-    row has a broken version in seen_to_fail_private_exception.py that lets its case through."""
+class ModeTest(RepositoryTest):
+    """Helpers to judge what is staged in each mode of the check."""
 
     def setUp(self):
         super().setUp()
@@ -557,6 +560,13 @@ class ExceptionTest(RepositoryTest):
         self.write(name, content)
         expected = [f"{name}, line {line}: {kind}" for line, kind in findings]
         self.each_mode(lambda result: self.assert_finds(result, *expected), modes, cwd)
+
+
+
+class ExceptionTest(ModeTest):
+    """The one path and the eleven values that pass there (AP-66, AP-67). The numbers are the rows of
+    runs/AP-66/01-plan.md; each row has a broken version in seen_to_fail_private_exception.py that lets its case through.
+    Row r20 is AP-67's (runs/AP-67/01-plan.md), in seen_to_fail_private_short_ipv6.py."""
 
     def refuses_line(self, *lines, kind=IP):
         """Each line, added to the good script, is refused, and nothing else in the script is."""
@@ -744,6 +754,9 @@ class ExceptionTest(RepositoryTest):
     def test_23_a_listed_value_glued_to_text_after_it(self):
         self.refuses_line(f"{DNS4}:53", f"{DNS6}#office", f"{RANGES[0]};")
 
+    def test_r20_a_fourth_ipv6_range_in_the_script(self):
+        self.refuses_line("fec0" + "::/10")
+
     def test_24_the_script_in_utf_16(self):
         self.refuses(SAMPLE.encode("utf-16"), *((line, IP) for line in (2, 3, 4, 5)))
 
@@ -813,13 +826,13 @@ class ExceptionTest(RepositoryTest):
         self.refuses(f"{SAMPLE}# check_private: allow {OTHER}\nip daddr {OTHER} accept\n", (6, IP), (7, IP))
 
     def test_29_a_longer_list_in_the_script(self):
-        pieces = ", ".join(f'"{value.replace(".", ". ")}"' for value in (*RANGES, DNS4, OTHER))
+        pieces = ", ".join(f'"{value.replace(".", ". ").replace(":", ": ")}"' for value in (*RANGES, DNS4, OTHER))
         self.refuses(f"{SAMPLE}EXCEPTED = ({pieces})\nip daddr {OTHER} accept\n", (7, IP))
 
     def test_30_a_listed_value_written_plainly_in_the_check(self):
         self.refuses(f"EXCEPTED = {DNS4} , {RANGES[0]} ,\n", (1, IP), name="tools/check_private.py")
 
-    def test_31a_the_list_holds_these_eight_values_and_no_other(self):
+    def test_31a_the_list_holds_these_eleven_values_and_no_other(self):
         self.assertEqual(sorted(self.module().EXCEPTED), sorted((*RANGES, DNS4, DNS6)))
 
     def test_31b_the_exception_holds_at_one_path(self):
@@ -889,6 +902,151 @@ class ExceptionTest(RepositoryTest):
             except subprocess.TimeoutExpired:
                 self.fail("too slow")
             self.assertLess(time.monotonic() - start, 5, "too slow")
+
+
+class ShortTest(ModeTest):
+    """IPv6 addresses with only two colons (AP-67). The names are the rows of runs/AP-67/01-plan.md and its decision
+    (r21, r22, p13); each has a broken version in seen_to_fail_private_short_ipv6.py, and every refusal row but r12 to
+    r14 is also seen to fail with the pattern of 1d985de. An address is put together from pieces here."""
+
+    def found_in_each_mode(self, *lines):
+        """Each line, alone in a file, is refused as an IP address in every mode, and no part of it is printed."""
+        for line in lines:
+            with self.subTest(line=line):
+                self.write("a.txt", f"first\n{line}\n")
+                self.each_mode(lambda result: self.assert_finds(result, f"a.txt, line 2: {IP}"))
+
+    def passes_in_each_mode(self, *lines):
+        self.write("a.txt", "".join(f"{line}\n" for line in lines))
+        self.each_mode(self.assert_passes)
+
+    # must be refused
+
+    def test_r01_alone(self):
+        self.found_in_each_mode(F1)
+
+    def test_r02_a_network_without_a_host(self):
+        self.found_in_each_mode(LINK + "::")
+
+    def test_r03_with_a_prefix(self):
+        self.found_in_each_mode(F1 + "/64")
+
+    def test_r04_a_network_with_a_prefix(self):
+        self.found_in_each_mode(LINK + "::/10")
+
+    def test_r05_in_brackets_with_a_port(self):
+        self.found_in_each_mode(f"[{F1}]:8080", f"see http://[{F1}]:8080/x")
+
+    def test_r06_with_a_zone(self):
+        self.found_in_each_mode(F1 + "%eth0")
+
+    def test_r07_brackets_an_encoded_zone_and_a_port(self):
+        self.found_in_each_mode(f"[{F1}%25eth0]:8080")
+
+    def test_r08_upper_case(self):
+        self.found_in_each_mode(F1.upper())
+
+    def test_r09_a_global_address_that_looks_decimal(self):
+        self.found_in_each_mode("3000" + "::1")
+
+    def test_r10a_unique_local(self):
+        self.found_in_each_mode("fd12" + "::3")
+
+    def test_r10b_multicast(self):
+        self.found_in_each_mode("ff02" + "::1")
+
+    def test_r10c_global(self):
+        self.found_in_each_mode("2a01" + "::5")
+
+    def test_r11_glued_to_punctuation(self):
+        self.found_in_each_mode(f"host={F1},", f"call({F1})")
+
+    def test_r12_an_ipv4_address_after_two_colons(self):
+        self.found_in_each_mode("::" + OTHER)
+
+    def test_r13_three_colons_in_the_first_eighth(self):
+        self.found_in_each_mode("1:2" + "::3")
+
+    def test_r14_three_colons_or_more(self):
+        self.found_in_each_mode(PRIVATE[IP][2])
+
+    def test_r15_in_a_file_name(self):
+        self.write(f"notes-{F1}.txt", "x")
+        self.each_mode(lambda result: self.assert_finds(result, f"a file name holds {IP}"))
+
+    def test_r16_in_a_commit_message(self):
+        message = f"fix\n\nseen on {F1}"
+        (self.repo / "message").write_text(message)
+        with self.subTest(mode="message"):
+            self.assert_finds(self.check("message", "message"), f"the commit message, line 3: {IP}")
+        self.commit(message)
+        with self.subTest(mode="commits"):
+            commit = self.git("log", "-1", "--format=%h").stdout.strip()
+            self.assert_finds(self.checked("commits"), f"{commit}, message, line 3: {IP}")
+
+    def test_r17_in_a_branch_name(self):
+        # Git refuses a colon in a branch name, so the hook's input line is written here as Git would send it.
+        sha = self.git("rev-parse", "HEAD").stdout.strip()
+        for local, remote in ((f"refs/heads/x-{F1}", "refs/heads/x"), ("refs/heads/x", f"refs/heads/x-{F1}")):
+            with self.subTest(local=local, mode="pre-push"):
+                result = subprocess.run([sys.executable, str(TOOL), "pre-push", "origin"], cwd=self.repo, env=self.env,
+                                        capture_output=True, text=True, input=f"{local} {sha} {remote} {'0' * 40}\n")
+                self.assert_finds(result, f"a branch or tag name holds {IP}")
+
+    def test_r18_in_a_tag_message(self):
+        self.assertEqual(self.check("install").returncode, 0)
+        self.assertEqual(self.git("push", "-q", "origin", "main").returncode, 0)
+        self.git("tag", "-a", "v1", "-m", f"seen on {F1}")
+        with self.subTest(mode="pre-push"):
+            result = self.git("push", "-q", "origin", "v1")
+            self.assertNotEqual(result.returncode, 0, "let through")
+            self.assertRegex(result.stderr, rf"(?m)^tag \w{{7}}, line \d+: {IP}$")
+            self.assertNotIn(F1, result.stderr)
+
+    def test_r19a_in_the_body_of_a_gh_command_that_sends_text(self):
+        self.assertEqual(self.data_hook(f"gh pr comment 5 --body 'seen on {F1}'"), 2, "let through")
+        self.assertIn(f"the command, line 1: {IP}", self.denial, "let through")
+        self.assertNotIn(F1, self.denial)
+
+    def test_r19b_in_a_body_file_of_a_gh_command_that_sends_text(self):
+        self.write("body.md", f"seen on {F1}\n")
+        self.assertEqual(self.data_hook("gh pr comment 5 --body-file body.md"), 2, "let through")
+        self.assertIn(f"body.md, line 1: {IP}", self.denial, "let through")
+
+    def test_r21_two_colons_followed_by_a_colon(self):
+        self.found_in_each_mode(f"the gateway {F1}: up")
+
+    def test_r22_three_colons_followed_by_a_colon(self):
+        self.found_in_each_mode(f"the gateway {PRIVATE[IP][2]}: up")
+
+    # must still pass
+
+    def test_p01_loopback(self):
+        self.passes_in_each_mode("::1", "::1/128", "0:0::1", "127.0.0.1")
+
+    def test_p02_unspecified(self):
+        self.passes_in_each_mode("::", "0:0::0", "0.0.0.0")
+
+    def test_p03_a_documentation_address(self):
+        self.passes_in_each_mode("2001:db8:1::5", "[2001:db8::7]:80")
+
+    def test_p04_a_slice_with_a_step(self):
+        self.passes_in_each_mode("x = row[1::2]")
+
+    def test_p05_other_slices(self):
+        self.passes_in_each_mode("row[::2]", "row[::-1]", "row[10::]", "row[1999::3]")
+
+    def test_p06_a_time_of_day(self):
+        self.passes_in_each_mode("12:30:45")
+
+    def test_p07_a_cpp_or_rust_name(self):
+        self.passes_in_each_mode("std::vector", "u8::add")
+
+    def test_p08_a_name_of_hex_letters(self):
+        self.passes_in_each_mode("dec::add")
+
+    def test_p13_a_slice_before_a_colon(self):
+        self.passes_in_each_mode("for x in row[1::2]:", "1::2: the second item")
 
 
 class WorkerScriptTest(unittest.TestCase):

@@ -8,11 +8,18 @@ Each tool has `--help` and a `--self-test`.
   credential, a home path or a phone number. Run `python3 tools/check_private.py install` once in every clone that
   commits. It also creates the maintainer's private list, outside the repository: names, streets and other values that
   have no form to recognise. CI checks every pull request for all kinds but that list, which it never gets.
-  One exception exists: eight general network values pass in `infra/worker/install-worker.sh` and nowhere else. Only the
+  One exception exists: eleven general network values pass in `infra/worker/install-worker.sh` and nowhere else. Only the
   maintainer widens it, and every later change of that script is read whole by the compliance agent for personal details
-  (`docs/decisions/2026-12-21-worker-script-address-exception.md`). An installed copy from before the exception refuses
+  (`docs/decisions/2026-12-22-worker-script-ipv6-ranges.md`, which supersedes in part
+  `docs/decisions/2026-12-21-worker-script-address-exception.md`). An installed copy from before the exception refuses
   the script, in a commit, a merge or a push: run `install` again. `tests/seen_to_fail_private_exception.py` puts each
   broken version of the exception into a copy and sees the tests fail (run by hand, a few minutes).
+  An IPv6 address with only two colons is refused unless it lies in the first eighth of the IPv6 space, which no network
+  gives to a host and where every slice with a step falls (AP-67); one followed directly by a colon is judged without
+  that colon. It does not find an IPv6 address directly after a colon (a key and its value with no space); the compliance
+  agent reads for that. An installed copy from before AP-67 does not see the two-colon forms and fails open: run
+  `install` again; CI checks every pull request with the current copy. `tests/seen_to_fail_private_short_ipv6.py` sees
+  each broken version of that rule fail (run by hand, a few minutes).
 - `devstate.py`: the development system's state for the page and the Agentic Lab (AP-25). `begin <KEY> <stage> <role>`
   before a stage agent starts and `end <KEY> <stage>` after it (a run record of that stage also ends it); `export`
   writes `services/runner/results/dev-state.json` beside it, which the page reads at `/dev-state`. It says whether
