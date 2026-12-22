@@ -55,6 +55,14 @@ jobs:
       - name: The deploy, with stubs for the service manager and the container daemon (AP-24)
         run: python3 infra/prod-server/test_deploy.py
 
+  worker-pool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: The worker pool against a stand-in worker, each check seen to fail (AP-64)
+        run: python3 -B infra/worker/test_pool.py
+
   private:
     runs-on: ubuntu-latest
     timeout-minutes: 5

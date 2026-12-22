@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Stand-in `systemd-run` (AP-64). Accepts the guide's form only: `--user --unit=<id> [--collect]
+--working-directory=<absolute> -p CPUQuota=<n>% -p MemoryMax=<size> -p RuntimeMaxSec=<s> <command>...`. Starts the
+command in a session of its own under a small supervisor (`_unit.py`), so a cut SSH connection does not end it, records
+pid and start time in the unit book, enforces RuntimeMaxSec with SIGKILL (no EXIT is written) and forgets the unit when
+it ends. CPUQuota and MemoryMax are checked and recorded, not enforced: there are no cgroups here."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import _world as W  # noqa: E402
+
+
+def fail(text):
+    print(text, file=sys.stderr)
+    sys.exit(1)
+
+
+hostdir = W.host_dir()
+where = hostdir.parent
+argv = sys.argv[1:]
+W.log(where, {"prog": "systemd-run", "host": hostdir.name, "argv": argv})
+user = collect = False
+unit = workdir = None
+properties, env, i = {}, {}, 0
+while i < len(argv) and argv[i].startswith("-"):
+    word = argv[i]
+    if word == "--user":
+        user = True
+    elif word == "--collect":
+        collect = True
+    elif word.startswith("--unit="):
+        unit = word[7:]
+    elif word.startswith("--working-directory="):
+        workdir = word[20:]
+    elif word in ("-p", "--property") or word in ("-E", "--setenv"):
+        key, _, value = argv[i + 1].partition("=")
+        (properties if word in ("-p", "--property") else env)[key] = value
+        i += 1
+    else:
+        fail(f"stand-in systemd-run: unknown option {word}")
+    i += 1
+command = argv[i:]
+if not user:
+    fail("Failed to connect to bus: the stand-in only runs --user units")
+if not unit or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", unit):
+    fail("Invalid unit name")
+if not workdir or not os.path.isabs(workdir):
+    fail(f"Working directory path is not absolute: {workdir}")
+if not os.path.isdir(workdir):
+    fail(f"Working directory does not exist: {workdir}")
+if not re.fullmatch(r"[0-9]+%", properties.get("CPUQuota", "")):
+    fail("CPUQuota missing or malformed")
+if not re.fullmatch(r"[0-9]+[KMGT]?", properties.get("MemoryMax", "")):
+    fail("MemoryMax missing or malformed")
+if not re.fullmatch(r"[0-9]+", properties.get("RuntimeMaxSec", "")):
+    fail("RuntimeMaxSec missing or malformed")
+if not command:
+    fail("no command")
+book = hostdir / "units"
+book.mkdir(exist_ok=True)
+if (book / f"{unit}.json").exists():
+    fail(f"Unit {unit}.service was already loaded or has a fragment file.")
+spec = {"unit": unit, "workdir": workdir, "runtime": int(properties["RuntimeMaxSec"]), "collect": collect,
+        "command": command, "env": env, "properties": properties}
+supervisor = subprocess.Popen([sys.executable, "-I", str(W.HERE / "_unit.py"), str(hostdir), json.dumps(spec)],
+                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, cwd="/")
+W.remember(where, supervisor.pid)
+for _ in range(200):
+    if (book / f"{unit}.json").exists():
+        break
+    time.sleep(0.01)
+print(f"Running as unit: {unit}.service")
