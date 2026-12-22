@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 2026-12-22: the privacy check refuses an IPv6 address written directly after the colon of a key, as in a key and
+  its value with no space between; three forms it still does not find are named in `tools/README.md` (AP-72).
 - 2026-12-22: the privacy check refuses an IPv6 address written with only two colons, and one followed directly by a
   colon; the first eighth of the IPv6 space, where every slice with a step falls, still passes. The worker script's
   exception holds three more general IPv6 ranges, eleven values in all (AP-67).

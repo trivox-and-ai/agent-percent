@@ -33,7 +33,7 @@ PRIVATE = {
                      '"api_' + 'key": "abcdefgh1"'],
     "a home directory path": ["/ho" + "me/jane/work", "/Us" + "ers/jane", "C:" + "\\Users\\jane",
                               "x/-ho" + "me-jane-work"],
-    "an IP address": ["192.168" + ".1.20", "8.8" + ".8.8", "2a01:4f8" + ":1:2::1", "fe80" + "::1"],
+    "an IP address": ["192.168" + ".1.20", "8.8" + ".8.8", "2a01:4f8:1" + ":2::1", "fe80" + "::1"],
     "a phone number": ["+49 151 " + "2345 6789", "+1 (415) " + "555-0132"],
     "a value from the private list": [LISTED, "jane q sample", "see JANE-Q-SAMPLE.md", "janeqsample", "0151 23 45 67 89",
                                       "Grüner Weg"],
@@ -722,7 +722,7 @@ class ExceptionTest(ModeTest):
     # the values
 
     def test_14_an_unlisted_address(self):
-        self.refuses_line(f"ip daddr {OTHER} accept", "8.8" + ".8.8", "2a01:4f8" + ":1:2::1")
+        self.refuses_line(f"ip daddr {OTHER} accept", "8.8" + ".8.8", "2a01:4f8:1" + ":2::1")
 
     def test_14b_an_unlisted_address_on_the_line_of_a_listed_value(self):
         self.refuses_line(f"{RANGES[0]}, {OTHER}", f"{OTHER}, {DNS4}", f"ip daddr {DNS4} from {OTHER}", f"{DNS6},{OTHER}")
@@ -1047,6 +1047,184 @@ class ShortTest(ModeTest):
 
     def test_p13_a_slice_before_a_colon(self):
         self.passes_in_each_mode("for x in row[1::2]:", "1::2: the second item")
+
+
+# AP-72: host addresses for the rows of AfterColonTest, put together from pieces.
+A2 = "2a01" + "::5"  # two colons
+A3 = "2a01:4f8" + "::1"  # three colons
+A8 = "2a01:4f8:1:2" + ":3:4:5:6"  # all eight groups
+ULA = "fd12" + "::3"  # unique-local
+
+
+class AfterColonTest(ModeTest):
+    """An IPv6 address directly after the colon of a key (AP-72). The names are the rows of runs/AP-72/01-plan.md; each
+    has a broken version in seen_to_fail_private_after_colon.py, and every K row is also seen to fail with version 0, the
+    check of the ref base."""
+
+    found_in_each_mode = ShortTest.found_in_each_mode
+    passes_in_each_mode = ShortTest.passes_in_each_mode
+
+    # must be refused
+
+    def test_k01_a_key_and_two_colons(self):
+        self.found_in_each_mode("addr:" + A2)
+
+    def test_k02_a_key_and_three_colons_or_more(self):
+        self.found_in_each_mode("addr:" + A3, "addr:" + PRIVATE[IP][2])
+
+    def test_k03a_a_key_that_ends_in_a_hex_digit(self):
+        self.found_in_each_mode("ip6:" + A2)
+
+    def test_k03b_a_longer_key_that_ends_in_a_hex_digit(self):
+        self.found_in_each_mode("inet6:" + A3)
+
+    def test_k03c_a_short_key_of_letters(self):
+        self.found_in_each_mode("id:" + ULA)
+
+    def test_k04a_a_key_of_eight_hex_letters(self):
+        self.found_in_each_mode("deadbeef:" + A2)
+
+    def test_k04b_a_key_of_five_digits(self):
+        self.found_in_each_mode("12345:" + A2)
+
+    def test_k05a_a_quoted_key(self):
+        self.found_in_each_mode('{"ip":' + A2 + "}")
+
+    def test_k05b_a_closing_bracket(self):
+        self.found_in_each_mode("[eth0]:" + A2)
+
+    def test_k06a_a_chain_of_keys(self):
+        self.found_in_each_mode("eth0:inet6:" + A2)
+
+    def test_k06b_a_chain_of_keys_with_a_hex_key_between(self):
+        self.found_in_each_mode("link:cafe:inet6:" + A2)
+
+    def test_k07a_followed_by_a_colon(self):
+        self.found_in_each_mode("addr:" + A2 + ":")
+
+    def test_k07b_followed_by_a_colon_and_a_space(self):
+        self.found_in_each_mode("addr:" + A2 + ": up")
+
+    def test_k08a_a_network_with_a_prefix(self):
+        self.found_in_each_mode("net:" + "2a01" + "::/32")
+
+    def test_k08b_an_address_with_a_prefix(self):
+        self.found_in_each_mode("net:" + A2 + "/64")
+
+    def test_k08c_with_a_zone(self):
+        self.found_in_each_mode("addr:" + A2 + "%eth0")
+
+    def test_k09a_a_colon_at_the_start_of_the_text(self):
+        self.write("a.txt", ":" + A2 + "\n")
+        self.each_mode(lambda result: self.assert_finds(result, f"a.txt, line 1: {IP}"))
+
+    def test_k09b_a_colon_after_white_space(self):
+        self.found_in_each_mode("key :" + A3)
+
+    def test_k10_upper_case(self):
+        self.found_in_each_mode(("addr:" + A2).upper())
+
+    def test_k11_all_eight_groups(self):
+        self.found_in_each_mode("addr:" + A8)
+
+    def test_k12a_a_dotted_key(self):
+        self.found_in_each_mode("net.ipv6.addr:" + A2)
+
+    def test_k12b_a_dashed_key(self):
+        self.found_in_each_mode("link-local:" + A2)
+
+    def test_k13_an_address_that_starts_with_two_colons(self):
+        self.found_in_each_mode("addr:" + "::" + "2a01:5")
+
+    def test_k14_in_a_file_name(self):
+        for value in (A2, A3):
+            with self.subTest(value=value):
+                self.write(f"notes-addr:{value}.txt", "x")
+                self.each_mode(lambda result: self.assert_finds(result, f"a file name holds {IP}"))
+                self.git("rm", "-q", f"notes-addr:{value}.txt")
+                self.commit()
+
+    def test_k15_in_a_commit_message(self):
+        for value in (A2, A3):
+            with self.subTest(value=value):
+                message = f"fix\n\nseen on addr:{value}"
+                (self.repo / "message").write_text(message)
+                with self.subTest(mode="message"):
+                    self.assert_finds(self.check("message", "message"), f"the commit message, line 3: {IP}")
+                self.commit(message)
+                with self.subTest(mode="commits"):
+                    commit = self.git("log", "-1", "--format=%h").stdout.strip()
+                    self.assert_finds(self.checked("commits"), f"{commit}, message, line 3: {IP}")
+
+    def test_k16_in_a_branch_name(self):
+        # Git refuses a colon in a branch name, so the hook's input line is written here as Git would send it.
+        sha = self.git("rev-parse", "HEAD").stdout.strip()
+        line = f"refs/heads/addr:{A2} {sha} refs/heads/x {'0' * 40}\n"
+        result = subprocess.run([sys.executable, str(TOOL), "pre-push", "origin"], cwd=self.repo, env=self.env,
+                                capture_output=True, text=True, input=line)
+        self.assert_finds(result, f"a branch or tag name holds {IP}")
+
+    def test_k17_in_a_tag_message(self):
+        self.assertEqual(self.check("install").returncode, 0)
+        self.assertEqual(self.git("push", "-q", "origin", "main").returncode, 0)
+        self.git("tag", "-a", "v1", "-m", f"seen on addr:{A2}")
+        result = self.git("push", "-q", "origin", "v1")
+        self.assertNotEqual(result.returncode, 0, "let through")
+        self.assertRegex(result.stderr, rf"(?m)^tag \w{{7}}, line \d+: {IP}$")
+        self.assertNotIn(A2, result.stderr)
+
+    def test_k18a_in_the_body_of_a_gh_command_that_sends_text(self):
+        self.assertEqual(self.data_hook(f"gh pr comment 5 --body 'seen on addr:{A2}'"), 2, "let through")
+        self.assertIn(f"the command, line 1: {IP}", self.denial, "let through")
+        self.assertNotIn(A2, self.denial)
+
+    def test_k18b_in_a_body_file_of_a_gh_command_that_sends_text(self):
+        self.write("body.md", f"seen on addr:{A2}\n")
+        self.assertEqual(self.data_hook("gh pr comment 5 --body-file body.md"), 2, "let through")
+        self.assertIn(f"body.md, line 1: {IP}", self.denial, "let through")
+
+    def test_k19_a_listed_value_glued_to_a_key_in_the_worker_script(self):
+        self.refuses(SAMPLE + f"dns:{DNS6}\n", (6, IP))
+
+    # must still pass
+
+    def test_p01_times(self):
+        self.passes_in_each_mode("at:12:30:45", "12:30:45", "t=10:20:30.123", "2026-12-22T12:30:45Z",
+                                 "2026-12-22T12:30:45+01:00")
+
+    def test_p02a_slices_that_do_not_parse(self):
+        self.passes_in_each_mode("x[lo:hi:2]", "x[a:b:c]", "a[f(x):1:2]", "key:x[a:b:c]")
+
+    def test_p02b_slices_in_the_first_eighth(self):
+        self.passes_in_each_mode("x[1::2]", "x[i::2]", "x[::-1]", "x[10::]", "key: x[1::2]", "key:1::2")
+
+    def test_p03_rows_of_hex_groups(self):
+        self.passes_in_each_mode("aa:bb:cc:dd:ee:ff:11:22:33", "mac:aa:bb:cc:dd:ee:ff")
+
+    def test_p04a_unspecified(self):
+        self.passes_in_each_mode("::", "0:0::0", "key:0:0::")
+
+    def test_p04b_loopback_after_a_key(self):
+        self.passes_in_each_mode("key:::1", "key:0:0::1")
+
+    def test_p05_a_documentation_address_after_a_key(self):
+        self.passes_in_each_mode("key:2001:db8::7")
+
+    def test_p06_a_name_of_hex_letters_after_a_namespace(self):
+        self.passes_in_each_mode("Foo::" + "cafe" + "::beef", "std::chrono::abc::def")
+
+    def test_p07_a_name_after_a_trait(self):
+        self.passes_in_each_mode("<T as Trait>::" + "cafe" + "::beef", "Vec::<u8>::new")
+
+    def test_p08_other_text_with_colons(self):
+        self.passes_in_each_mode("error: x", "error:bad", "warning:x:y:z", "error:ab:cd:ef", "sha256:" + "ab12" * 16,
+                                 "urn:uuid:12345678-1234-1234-1234-123456789abc", "a:hover:not(.x)", ":smile::+1:",
+                                 "a:b:c:d", "{a:1,b:2}", "image:tag:latest", "host:8080", "localhost:8080:80")
+
+    def test_p10_the_pattern_of_ip6_is_the_body_after_its_look_behind(self):
+        module = self.module()
+        self.assertEqual(module.IP6.pattern, r"(?<![\w:.])" + module.BODY.pattern)
+        self.assertEqual(module.IP6.flags, module.BODY.flags)
 
 
 class WorkerScriptTest(unittest.TestCase):
