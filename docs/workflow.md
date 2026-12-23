@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -78,6 +78,13 @@ options it considered, the choice and the reason, and what would make it revisit
 fresh context and reads only the proposal and the ticket, so that it cannot be talked into the proposer's
 framing by the proposer's transcript. A decider that cannot choose escalates; it does not flip a coin.
 
+A plan decision that sends work to a worker PC, or could, records where the work runs and how a worker job that
+starts a container or builds an image relates to the server's heavy slot: beside it, holding it, a slot per worker, or
+another strategy the plan argues for. It gives the reason in that case's terms: what the job reads or writes on the
+server while it runs, its load there, what else runs, whether the worker is idle, and what a failure costs the live show.
+There is no default (`docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`). On the server itself, one heavy
+job at a time still holds.
+
 ## Escalation
 
 The list is in `RULES.md` §4. A request is one file in `admin/requests/` from the template: what is needed,
@@ -95,7 +102,8 @@ request), its order stands and it is not run again (admin
 session 2026-12-16, `admin/sessions/2026-12-16-pm-before-pick.md`). Then the foreman takes the
 top-ranked unblocked ticket of the highest column that has one: in-review before
 in-progress before todo before backlog, so that work in flight finishes before new work starts. One heavy job runs
-at a time and light work, light builds included, runs beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`).
+at a time on the server and light work, light builds included, runs beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`);
+a worker PC's job follows the strategy its plan decision chose (`docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`).
 While the maintainer is connected, a background agent keeps the page's agent thinking in short runs (`show think 15`),
 one at a time; it starts none while the maintainer is away (admin session 2026-12-16, `admin/sessions/2026-12-16-builds-and-forge.md`).
 

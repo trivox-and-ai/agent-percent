@@ -2,7 +2,7 @@
 title: Agent% status
 status: active
 owner: the maintainer
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 ---
 
 # Status
@@ -46,8 +46,8 @@ turns where support falls behind. Beside them as light work: AP-68 (done; an obv
 2026-12-21: every run of the deploy puts missing units in place and switches a new timer on once; seen live the same day), AP-63 (done 2026-12-22). AP-60 is built (2026-12-22, in the heavy slot, free since AP-55's lab image deploy ended at 10:42 UTC; its plan was approved again after AP-25's merge changed three field meanings, `runs/AP-60/09-plan-decision.md`) and is done 2026-12-22 after one round of checks; AP-52 (parts B to D) is next in that slot. Light beside it: the process branch of AP-63's retro fixes, then AP-67 (the privacy check misses an IPv6 address in its shortest form, a bug; done 2026-12-22 after the maintainer allowed three general IPv6 ranges in the worker script, `docs/decisions/2026-12-22-worker-script-ipv6-ranges.md`; after its merge the main checkout runs `python3 tools/check_private.py install` again, since an older installed copy fails open for these forms), AP-72 (the privacy check misses an IPv6 address directly after the colon of a key, a bug; built 2026-12-22, three forms still not found are named in `tools/README.md`; the install in the main checkout after its merge is AP-76), AP-58's stages up to the plan once AP-57 merges, AP-64, AP-70 (an alarm for a timer job that keeps failing), the stages up to
 the plan of AP-19 and then AP-32, and the proposal of AP-29 with AP-30 for the matrix. The live page shows the Lab's
 backlog list (a table once AP-60 merges; on the live page a ticket is marked in work, with its agent, only once the deploy installs the exporter on the server (AP-77, which AP-47 then measures); until then the live list shows what the board says, since AP-61 each ticket's column from its pushed branch), AP-21's header and the maintainer's real CV now (AP-54), the agents at work once AP-32 merges. The `show think 15` runs wait for a free heavy slot. The CI job
-`deploy` takes about 4.5 of its 12 minutes (2026-12-21); AP-12 owns that. One heavy job runs at a time and
-light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Product and support take turns, and an obvious bug goes
+`deploy` takes about 4.5 of its 12 minutes (2026-12-21); AP-12 owns that. One heavy job runs at a time on the server and
+light builds run beside it (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`); worker jobs follow their plan decision (`docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`). Product and support take turns, and an obvious bug goes
 before both; the pm re-applies these rules at every pick. The order is
 the rank of the tickets in `board/backlog/`; the pm keeps it; the Agentic Lab is EPIC-07.
 
@@ -73,10 +73,6 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] Whether a measurement that only a ticket's own push can make may start before CI has passed:
       `admin/requests/2026-12-22-measure-before-ci.md`, the maintainer's answer (AP-63's retro). AP-63 did it once on a
       decider's ruling; nothing waits for the answer.
-- [ ] Whether a pre-push failure in a test of code the branch does not change may let the push go when the same test
-      also fails on `base` under the same load or an open Bug names it:
-      `admin/requests/2026-12-22-push-with-failures-in-untouched-code.md`, the maintainer's answer (AP-72's retro). Until
-      then such a failure holds the push (finish step 1).
 - [ ] Whether only the reviewer, not compliance and the tester, is told the CI run:
       `admin/requests/2026-12-22-ci-run-in-check-prompts.md`, the maintainer's answer (AP-72's retro). Until then all
       three prompts name it.
@@ -102,9 +98,13 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 - [ ] Whether compliance may look before the first push when a change publishes something under a privacy exception:
       `admin/requests/2026-12-21-compliance-before-the-first-push.md`, the maintainer's.
-- [ ] Whether a job that starts a container or builds an image on a worker PC holds the server's heavy slot:
-      `admin/requests/2026-12-22-worker-jobs-and-the-heavy-slot.md`, the maintainer's. Until it is answered the worker
-      pool (`infra/worker/pool.py`, AP-64) starts such a job nowhere without the slot.
+- [ ] Visitor counts on this server, with no identifier unless the visitor agrees in a consent dialog
+      (`docs/decisions/2026-12-23-visitor-counting-with-consent.md`, which supersedes in part item 5 of
+      `docs/decisions/2026-12-15-cv-no-phone-no-images.md`): AP-86 counts, AP-87 makes the Lab's views tabs, AP-88 adds a
+      Visits tab.
+- [ ] AP-85: the worker pool follows the heavy-slot strategy each plan decision chooses for a worker job (decided case
+      by case, `docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`). Until it is built the pool still places
+      such a job nowhere without the server's slot.
 - [ ] Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's. The first
       worker is registered on the server (`admin/requests/2026-12-18-first-worker.md`, answered).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).

@@ -1,11 +1,11 @@
 ---
 title: May a pre-push failure in a test of code the branch does not change let the push go?
-status: open
+status: answered
 kind: rule-loosening
 raised_by: the supervisor (`runs/AP-72/retro.md`, proposal 2)
 blocks:
 created: 2026-12-22
-answered:
+answered: 2026-12-23
 ---
 
 ## What is needed
@@ -52,3 +52,6 @@ or the flaky Bugs (AP-71, AP-80, AP-81) are ranked before every ticket their tes
 
 ## Answer
 
+Option (b), with a condition: "yes, but then the bug should be opened high prio" (the maintainer, admin session
+2026-12-23). The Bug that lets such a push go is filed, or raised, at `priority: P1`. Recorded in
+`docs/decisions/2026-12-23-push-with-failures-in-untouched-code.md`.

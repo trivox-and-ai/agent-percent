@@ -59,8 +59,9 @@ on the ticket, and carry on with other tickets:
 - The speedrun inner loop is code. A model chooses strategy and reads results; it never plays frame by frame.
 - Use the cheapest model that does the stage (table in `docs/token-budget.md`); record tokens in the run record.
 - Read a run record's summary before its body; read a file range, not the file.
-- One heavy job at a time (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`): start a browser, a container or a
-  show only when whoever started you said you hold the heavy slot. Whoever starts an agent says whether it does.
+- One heavy job at a time on the server (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`): start a browser, a
+  container or a show only when whoever started you said you hold the heavy slot. Whoever starts an agent says whether it
+  does. A worker PC's job follows the strategy its plan decision chose (`docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`).
 
 ## 7. Documentation and style
 
