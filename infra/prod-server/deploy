@@ -6,7 +6,8 @@ itself (AP-24). It replaces show-checkout for every later step; the steps and th
     deploy auto           the timer's call: the newest main when it is new and has not failed before
     deploy health [commit]  the four health parts against the running show, by hand (the deployed commit by default)
     deploy install        the deploy's settings file and the units of the deploy, the page, the stand-in, the
-                          monitor and the board status, from this checkout, as timers of the project's user; idempotent
+                          monitor, the board status and the development state, from this checkout, as timers of the
+                          project's user; idempotent
     deploy brief          the deploy's open alarms, for the admin session's start (nothing when there is none)
 
 A deploy, by the timer or by hand, first puts missing or different units in place and switches a timer it has never
@@ -90,19 +91,19 @@ UNIT_FILES = {  # the units a deploy installs, from the commit it deploys
     "monitor.timer": "infra/monitor/agent-percent-monitor.timer",
     "board-status.service": "infra/prod-server/agent-percent-board-status.service",
     "board-status.timer": "infra/prod-server/agent-percent-board-status.timer",
+    "devstate.service": "infra/prod-server/agent-percent-devstate.service",
+    "devstate.timer": "infra/prod-server/agent-percent-devstate.timer",
 }
-TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer")
+TIMERS = ("deploy.timer", "monitor.timer", "board-status.timer", "devstate.timer")
 # Switched on by `deploy install` before units.json existed: the automatic path never switches these on, so that a lost
 # units.json does not bring back a monitor that a person turned off (AP-68).
 BY_HAND = ("deploy.timer", "monitor.timer")
 # Unit files that sit beside the installed ones but that no deploy installs yet, each with the ticket that installs it.
 # That ticket moves its files into UNIT_FILES; a test requires every other unit file of the folders in UNIT_FILES and
 # every ticket named here to be still open (AP-61).
-NOT_YET_INSTALLED = {
-    # AP-25 built the development-state exporter; installing and proving it on the server is AP-47's (AP-25's plan).
-    "infra/prod-server/agent-percent-devstate.service": "AP-47",
-    "infra/prod-server/agent-percent-devstate.timer": "AP-47",
-}
+NOT_YET_INSTALLED = {}  # AP-77 installs AP-25's development-state exporter, the last unit that waited here
+# The roles a test install renames to its own units in every unit text: each unit the deploy installs (AP-77).
+NAMED = "|".join(sorted({role.split(".")[0] for role in UNIT_FILES}, key=len, reverse=True))
 # What a changed path restarts; a path that is not listed restarts the show (more, never less).
 NOTHING = ("docs/", "board/", "runs/", "tools/", ".claude/", ".github/", "admin/", "infra/monitor/", "infra/worker/",
            "infra/prod-server/", "infra/README.md", "README.md", "STATUS.md", "CHANGELOG.md", "CLAUDE.md")
@@ -577,8 +578,7 @@ def render(text, settings):
         return text
     text = (text.replace(LIVE_CHECKOUT, str(CHECKOUT)).replace("%h/show.env", str(settings.show_env))
             .replace("%h/deploy.env", str(settings.deploy_env)))
-    text = re.sub(r"(?<![\w/.-])agent-percent-(show|page|updating|deploy|monitor|board-status)\b",
-                  lambda m: f"{settings.units}-{m[1]}", text)
+    text = re.sub(rf"(?<![\w/.-])agent-percent-({NAMED})\b", lambda m: f"{settings.units}-{m[1]}", text)
     extra = [f"Environment=AGENT_PERCENT_UNITS={settings.units}", f"Environment=AGENT_PERCENT_DEPLOY_STATE={settings.state}",
              f"Environment=DEPLOY_ENV={settings.deploy_env}", f"Environment=SHOW_ENV={settings.show_env}"]
     if settings.monitor_state:
@@ -587,6 +587,10 @@ def render(text, settings):
         extra.append(f"Environment=AGENT_PERCENT_BOARD_STATE={settings.board_state}")
     if settings.monitor_home and "infra/monitor/monitor.py run" in text:  # the monitor's own unit only
         extra.append(f"Environment=HOME={settings.monitor_home}")
+    if "tools/devstate.py export" in text:  # the exporter's own unit only: its markers and lock, never the live ones (AP-77)
+        extra.append(f"Environment=AGENT_PERCENT_DEV_STATE={settings.state / 'dev'}")
+    if "services/web/live/serve.py" in text:  # the page's own unit: /dev-state reads the test exporter's folder (AP-77)
+        extra.append(f"Environment=AGENT_PERCENT_DEV_STATE={settings.state / 'dev'}")
     for line in extra:
         if any(c in line for c in "\n\r\"'\\ ") or "%" in line:
             raise Refused("a test path holds a character a unit file cannot carry")
