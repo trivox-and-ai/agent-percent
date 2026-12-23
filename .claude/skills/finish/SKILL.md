@@ -29,8 +29,9 @@ lists everything that can grow or run against it, including input the code did n
 shape, a clock step, two runs at once, a default of a library or a timer the code relies on, such as systemd's
 `AccuracySec`), and its check feeds each one. The plan lists every file the code reads, including those it wrote itself, and its tests feed each one bytes that do not decode, content of another shape, and a path that is a folder, a pipe or a link to nowhere. A file that cannot be read counts as missing, never as a crash or a wait; for a guard's own policy file, missing means deny.
 The plan runs step 1's search (`git grep -l -F -e <base name> -- '*test_*.py'`) for each file it will change, names
-every test file found and reads those that check a file's text. A plan that moves where a file is written or read lists
-every caller of the function that does it, commands included.
+every test file found and reads those that check a file's text. A plan that moves where a file is written or read, or
+installs or starts something that writes one, lists every caller of the function that does it, commands included, and
+every check that reads that folder (such as `results-check` on `services/runner/results/`) and how it treats the file.
 The plan names, for each Definition-of-Done item, the check that proves it before the merge, and the check is one the tester can run in its own clone with its own permissions; a command that a hook of `.claude/hooks/` refuses is not one, and the decider checks each command it sets as a condition against them and against the rules of the agent it gives the command to (`.claude/agents/<role>.md`), and that each command exists on the decision's commit; a step ordered before the build names a command that exists then, or says that a throwaway script is allowed and how the reviewer checks it. A proof that only the builder can make (a resource the checkers may not touch, such as the live user manager) counts as one that cannot be made here. An item that only a deploy
 or a run on the server after the merge can prove is moved word for word into the Definition of Done of a follow-up
 ticket whose own work runs that check, before the build; the same holds for any proof the plan leaves to another
