@@ -5,7 +5,7 @@ role: developer
 result: done
 commit: 03b565bdc600e7ec54df94b331d8bcbef12ced97
 model: opus
-tokens_out:
+tokens_out: total 86959 (the continuing builder; the interrupted one is not counted)
 started: 2026-12-22
 ended: 2026-12-23
 ---
