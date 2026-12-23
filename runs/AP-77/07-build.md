@@ -122,3 +122,18 @@ a test failure.
 Main merged in before the push (883d0c3): it brings process text, records and board files only, none of them a file this
 ticket changes, so the builder's pre-push run stands. `test_deploy_live.py` (H1) and the live install (H0) need the heavy
 slot and are given to the tester between two think runs.
+
+## Round 2 (coordinator)
+
+Review 10 said `change`: the reviewer's clone was made before the test record 09 (with the live suite H1) was
+committed, so it saw no H1 evidence. That kind of fault: a check that needs another check's record got a clone without
+it. Members of the kind tried: compliance needs none, and the tester's clone needs only the build. The fix is the order:
+commit every record before the next clone. Changes: README sentence that `deploy install` switches a stopped timer on
+again (review note 2), `blocked_by: AP-82` cleared (note 5). The unit comment (note 3) is left, because a change to a
+`.service` file restarts the show; it joins the stale-comment item in STATUS.md.
+
+Pre-push run again, one file at a time at `nice -n 10`, beside a think run; all passed.
+
+| File | Load | Tests | Result |
+|---|---|---|---|
+
