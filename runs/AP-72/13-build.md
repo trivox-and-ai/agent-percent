@@ -69,3 +69,13 @@ visitor who declines, so the dialog may be asked again on a later visit.
 
 Pre-push for the fix, one file at a time at `nice -n 10`, beside a think run: `tools/tests/test_devstate.py` (load 3.95,
 92 tests), `tools/tests/test_board.py` (4.15, 42), `infra/worker/test_pool.py` (3.04, 178), all OK.
+
+## Round 3 (coordinator)
+
+Compliance 16 said `block`: AP-86's fourth Definition-of-Done item still allowed a remembered "no". It is the same kind
+of fault as round 2, a second time, so the way of working changes, not only the case: round 2 read the files it had
+changed, and round 3 searched every term of the decision across `board/`, `docs/`, `admin/` and `STATUS.md`
+(`grep -rn -i 'remembered\|day is folded'`), and that search now finds nothing. The item now says that nothing is left,
+"not even a word that remembers "no"". It also says "once the day closes (also after a crash or a restart)" instead of
+"once the day is folded" (compliance 16, note; compliance 14, note 1). The round 2 tester was stopped before it reported,
+because its commit was already known to need a change.
