@@ -74,9 +74,10 @@ commits in order and without the merge. It is never force-pushed.
    `runs/<KEY>/NN-compliance.md`, `NN-review.md` and `NN-test.md`, `NN` being the next free two-digit numbers. Do not
    describe the change to any of them. Tell each of the three whether it holds the heavy slot
    (`docs/decisions/2026-12-16-one-heavy-build-light-beside.md`). Give it to one at a time: the tester first. When the build
-   held the heavy slot, or its record lists a run in a browser, a page server or a container, the reviewer starts only
-   after the test record is in and holds the slot then; its prompt names the test record's path. A review started
-   before that record is in does not count and is not run again with a new agent of the same kind; start it once, after
+   held the heavy slot, its record lists a run in a browser, a page server or a container, or an item is proven by a
+   heavy step the tester runs, the reviewer starts only after the test record is committed, from a clone of that commit,
+   and holds the slot then; its prompt names the test record's path and the commit. A review started
+   before that record is committed does not count and is not run again with a new agent of the same kind; start it once, after
    the test; compliance may run beside the tester. When an item can be proven only by a running service,
    and the slot is free, tell the tester it may run one test show of its own (`LAB_NAME=agent-percent-lab-<suffix>` and
    a port of its own), never the live one.
