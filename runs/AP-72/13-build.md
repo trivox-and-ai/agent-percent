@@ -100,3 +100,6 @@ STATUS.md).
 
 Test 19's notes are left to AP-86's plan: AP-88 hides small counts that the report does not, and "different people" is
 defined per day only.
+
+Pre-push for round 4, one file at a time at `nice -n 10`: `tools/tests/test_board.py` (load 3.91, 42 tests),
+`tools/tests/test_devstate.py` (4.47, 92), `infra/worker/test_pool.py` (3.81, 178), all OK.
