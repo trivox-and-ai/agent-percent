@@ -55,3 +55,17 @@ The two pm records said `stage: pm`, because the coordinator's prompt told the p
 stage is `product-review`. 25cb243 fixes both records, and `test_devstate.py` then passed (92 tests). The first three
 files ran before 1e5b343 and 25cb243; those two commits change only board files and records, which the five later files
 cover. `test_deploy_live.py` is heavy and runs in CI.
+
+## Round 2 (coordinator)
+
+Test 15 said `fail` on three surfaces: AP-86 allowed one stored "no" word against the consent decision, AP-88 asked for
+different people over a week and a month that AP-86 cannot count, and the heavy-slot answer was missing from
+`infra/worker/POOL.md`, AP-65, AP-85's list, `RULES.md` section 6, `docs/workflow.md` and `STATUS.md`. The kind of fault:
+a decision written down but not propagated to every surface (`RULES.md` section 7). It was possible because the
+coordinator wrote the decisions and checked only the files it had just touched. Members of the kind tried: every
+surface that names the heavy slot (`grep -rn -i 'one heavy job'`) and every ticket that names the request; the visitor
+decision against AP-86, AP-87 and AP-88. All are fixed in the commit after the test record; AP-86 now stores nothing for a
+visitor who declines, so the dialog may be asked again on a later visit.
+
+Pre-push for the fix, one file at a time at `nice -n 10`, beside a think run: `tools/tests/test_devstate.py` (load 3.95,
+92 tests), `tools/tests/test_board.py` (4.15, 42), `infra/worker/test_pool.py` (3.04, 178), all OK.
