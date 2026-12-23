@@ -223,8 +223,8 @@ then remove the unit files and reload.
 ### The development state (AP-25, AP-77)
 
 `agent-percent-devstate.timer` runs `tools/devstate.py export` from the show's checkout every 20 s, a short job
-(`TimeoutStartSec=15`, `Nice=10`, idle I/O) that writes `dev-state.json` into its markers folder, which the page serves at `/dev-state`;
-nothing it writes is under the show's results. The deploy installs both units and switches the timer on once, at the poll after the poll that took the
+(`TimeoutStartSec=15`, `Nice=10`, idle I/O) that writes `dev-state.json` into its markers folder, which the page serves at `/dev-state`.
+Nothing the exporter writes lies under the show's results folder. The deploy installs both units and switches the timer on once, at the poll after the poll that took the
 merge of AP-77; that merge restarts nothing (its paths are all of group `nothing`, a test holds them to it).
 
 - **Its settings** live in a drop-in of `agent-percent-devstate.service` that the coordinator writes by hand, mode 600:
