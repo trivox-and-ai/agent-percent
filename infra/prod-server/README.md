@@ -214,9 +214,9 @@ Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its ow
 `DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and
 `AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) and
 `AGENT_PERCENT_BOARD_STATE` (the board status's own folder, written into every unit) in the environment of
-`deploy install`. A test install gives the exporter's unit alone `AGENT_PERCENT_DEV_STATE`, a markers folder `dev` in the
-test's deploy state folder, so that a test copy never takes the live exporter's lock nor reads the live markers; a live
-install names none.
+`deploy install`. A test install gives the exporter's unit and the page's unit, and no other, the same `AGENT_PERCENT_DEV_STATE`, a
+markers folder `dev` in the test's deploy state folder, so that a test copy never takes the live exporter's lock nor
+reads the live markers, and the test page serves the test exporter's file; a live install names none.
 To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer agent-percent-board-status.timer agent-percent-devstate.timer`,
 then remove the unit files and reload.
 
