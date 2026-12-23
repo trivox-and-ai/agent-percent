@@ -1,11 +1,11 @@
 ---
 title: Does a job that starts a container or builds an image on a worker PC hold the server's heavy slot?
-status: open
+status: answered
 kind: rule-loosening
 raised_by: the decider (runs/AP-64/14-plan-decision.md)
 blocks:
 created: 2026-12-22
-answered:
+answered: 2026-12-23
 ---
 
 ## What is needed
@@ -44,4 +44,7 @@ of (a) or (c) becomes your dated decision, and a later ticket changes the one ch
 
 ## Answer
 
-(written in the admin dialogue; never by the agent that raised the request)
+None of (a), (b) or (c) as a fixed rule: "decide based on situation, feel free use different strategies for different
+cases, decide each time. Make worker involvement flexiple and reflect on how it is used on retro to tune the workflow"
+(the maintainer, admin session 2026-12-23). Recorded in `docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`;
+AP-85 makes the pool follow the choice of each plan decision.

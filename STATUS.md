@@ -98,9 +98,9 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 - [ ] Whether compliance may look before the first push when a change publishes something under a privacy exception:
       `admin/requests/2026-12-21-compliance-before-the-first-push.md`, the maintainer's.
-- [ ] Whether a job that starts a container or builds an image on a worker PC holds the server's heavy slot:
-      `admin/requests/2026-12-22-worker-jobs-and-the-heavy-slot.md`, the maintainer's. Until it is answered the worker
-      pool (`infra/worker/pool.py`, AP-64) starts such a job nowhere without the slot.
+- [ ] AP-85: the worker pool follows the heavy-slot strategy each plan decision chooses for a worker job (decided case
+      by case, `docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`). Until it is built the pool still places
+      such a job nowhere without the server's slot.
 - [ ] Whether the workers answer the forge request (AP-49) or option (c) of AP-57's R2 is the maintainer's. The first
       worker is registered on the server (`admin/requests/2026-12-18-first-worker.md`, answered).
 - [ ] How impact and complexity choose the next ticket: a proposal for the maintainer to accept (AP-29).

@@ -2,7 +2,7 @@
 title: Agent% workflow
 status: draft
 owner: the supervisor
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 ---
 
 # Workflow: stages, owners, exit criteria
@@ -77,6 +77,13 @@ Where the baseline workflow stopped for a person, the decider decides. Its recor
 options it considered, the choice and the reason, and what would make it revisit the choice. It runs with a
 fresh context and reads only the proposal and the ticket, so that it cannot be talked into the proposer's
 framing by the proposer's transcript. A decider that cannot choose escalates; it does not flip a coin.
+
+A plan decision that sends work to a worker PC, or could, records where the work runs and how a worker job that
+starts a container or builds an image relates to the server's heavy slot: beside it, holding it, a slot per worker, or
+another strategy the plan argues for. It gives the reason in that case's terms: what the job reads or writes on the
+server while it runs, its load there, what else runs, whether the worker is idle, and what a failure costs the live show.
+There is no default (`docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`). On the server itself, one heavy
+job at a time still holds.
 
 ## Escalation
 
