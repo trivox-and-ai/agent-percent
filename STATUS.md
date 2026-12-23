@@ -2,7 +2,7 @@
 title: Agent% status
 status: active
 owner: the maintainer
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 ---
 
 # Status
@@ -73,10 +73,6 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] Whether a measurement that only a ticket's own push can make may start before CI has passed:
       `admin/requests/2026-12-22-measure-before-ci.md`, the maintainer's answer (AP-63's retro). AP-63 did it once on a
       decider's ruling; nothing waits for the answer.
-- [ ] Whether a pre-push failure in a test of code the branch does not change may let the push go when the same test
-      also fails on `base` under the same load or an open Bug names it:
-      `admin/requests/2026-12-22-push-with-failures-in-untouched-code.md`, the maintainer's answer (AP-72's retro). Until
-      then such a failure holds the push (finish step 1).
 - [ ] Whether only the reviewer, not compliance and the tester, is told the CI run:
       `admin/requests/2026-12-22-ci-run-in-check-prompts.md`, the maintainer's answer (AP-72's retro). Until then all
       three prompts name it.

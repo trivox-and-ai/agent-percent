@@ -64,7 +64,9 @@ commits in order and without the merge. It is never force-pushed.
    most one test-running agent beside the live show's thinking. The build record names the load (`uptime`) at the
    start of each file. A failure is the build's
    to fix before the push, even one that passes on a second run. Keep each failed test's name and message in the build
-   record, not only the summary line. A `rank` on `main` renames the ticket's file while the branch moves it, which
+   record, not only the summary line. A failure in a test of code the branch does not change holds the push unless the same
+   test also fails on `base` under the same load, or an open Bug already names it. Then the record names that Bug, the Bug
+   is filed or raised to `priority: P1`, and the push goes on (`docs/decisions/2026-12-23-push-with-failures-in-untouched-code.md`). A `rank` on `main` renames the ticket's file while the branch moves it, which
    leaves the key in two files. Keep the branch's file and `git rm` the other. Commit, push, open the pull request.
    Wait for CI on that commit with `gh pr checks <number> --watch`. Its exit code is the gate. The prompt of each of
    the three agents in step 2 names the CI run and its conclusion, and each record quotes them under Evidence. A red CI
