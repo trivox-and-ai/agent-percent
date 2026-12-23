@@ -98,6 +98,10 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       there though the page no longer shows it (`docs/decisions/2026-12-15-cv-no-phone-no-images.md`).
 - [ ] Whether compliance may look before the first push when a change publishes something under a privacy exception:
       `admin/requests/2026-12-21-compliance-before-the-first-push.md`, the maintainer's.
+- [ ] Visitor counts on this server, with no identifier unless the visitor agrees in a consent dialog
+      (`docs/decisions/2026-12-23-visitor-counting-with-consent.md`, which supersedes in part item 5 of
+      `docs/decisions/2026-12-15-cv-no-phone-no-images.md`): AP-86 counts, AP-87 makes the Lab's views tabs, AP-88 adds a
+      Visits tab.
 - [ ] AP-85: the worker pool follows the heavy-slot strategy each plan decision chooses for a worker job (decided case
       by case, `docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`). Until it is built the pool still places
       such a job nowhere without the server's slot.

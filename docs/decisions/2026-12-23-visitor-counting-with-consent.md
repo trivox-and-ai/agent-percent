@@ -10,6 +10,9 @@ last_updated: 2026-12-23
 **Decided by:** the maintainer, 2026-12-23, answering
 [the request](../../admin/requests/2026-12-23-visitor-counting.md) with "yes, deal with consent dialog"
 (`admin/sessions/2026-12-23-visitor-counting.md`).
+**Supersedes in part** item 5 of [the CV screen's decision](2026-12-15-cv-no-phone-no-images.md), "No analytics. The CV
+screen sets no cookies and loads no tracker, like the rest of the page": the page, the CV screen included, now counts
+visits on this server as below. What stays: no cookie and no tracker or other third party, on any screen.
 
 ## The decision
 
