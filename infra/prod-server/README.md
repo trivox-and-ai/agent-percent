@@ -236,6 +236,8 @@ merge of AP-77; that merge restarts nothing (its paths are all of group `nothing
   every later poll, also when a merge changes its files. The timer is not one the deploy leaves to `deploy install`
   alone, so if `units.json` is lost the next poll switches it on once more, with a record: disable it again then. A stop
   that holds without that note is a merge that takes the timer out of `TIMERS` (or into `BY_HAND`) in `deploy`.
+  **`deploy install` undoes the stop:** run by hand, for example after a change to `~/show.env`, it switches every
+  timer of the deploy on again, this one included (also a `BY_HAND` one). After it, disable the timer once more.
 
 ### The board status (AP-61)
 
