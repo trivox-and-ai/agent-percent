@@ -130,7 +130,9 @@ committed, so it saw no H1 evidence. That kind of fault: a check that needs anot
 it. Members of the kind tried: compliance needs none, and the tester's clone needs only the build. The fix is the order:
 commit every record before the next clone. Changes: README sentence that `deploy install` switches a stopped timer on
 again (review note 2), `blocked_by: AP-82` cleared (note 5). The unit comment (note 3) is left, because a change to a
-`.service` file restarts the show; it joins the stale-comment item in STATUS.md.
+`.service` file restarts the show. It is not yet in STATUS.md (compliance 11, note 1): the coordinator adds it to
+the stale-comment item on the next process branch after this merge, so that no change to a non-record file follows
+the checks.
 
 Pre-push run again, one file at a time at `nice -n 10`, beside a think run; all passed.
 
