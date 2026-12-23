@@ -3,7 +3,7 @@ ticket: AP-72
 stage: build
 role: developer
 result: done
-commit: 25cb2439ff0ed1fd5e1eb5ddafff3b9a2cbcd06d
+commit: 25cb24313b1217bc60ddaf1b1ca1fa922d1c0609
 model: opus
 tokens_out: total 0 (written by the coordinator; the pm passes are counted in runs/AP-86/)
 started: 2026-12-23
