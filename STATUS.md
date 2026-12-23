@@ -2,7 +2,7 @@
 title: Agent% status
 status: active
 owner: the maintainer
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 ---
 
 # Status
@@ -80,6 +80,12 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
 - [ ] Whether only the reviewer, not compliance and the tester, is told the CI run:
       `admin/requests/2026-12-22-ci-run-in-check-prompts.md`, the maintainer's answer (AP-72's retro). Until then all
       three prompts name it.
+- [ ] Whether a heavy run recorded at an earlier commit counts for a later one when the diff outside `runs/` and
+      `board/` touches no file the run uses: `admin/requests/2026-12-23-heavy-run-at-an-earlier-commit.md`, the
+      maintainer's answer (AP-77's retro). Until then each check counts only for the code it saw.
+- [ ] The deploy's live test fails step 7 by a race in `remedy()`, which reads the show unit's start stamp while the
+      unit is still activating (AP-89, a P1 Bug from AP-77's retro). With AP-74's leftovers, the live suite exits 1 on
+      a clean run until both are fixed.
 - [ ] `board.py new` can give the same key in two clones that have not pushed; keys are reserved by hand in prompts
       until AP-83 (from AP-72's retro) is built.
 - [ ] A deploy that restarts the show failed its health check and rolled back while test suites ran beside it on
@@ -134,12 +140,15 @@ Decisions are in `docs/decisions/`, one file each; structural ones are ADRs in `
       AP-25's build (2026-12-17) proves the exporter, the route and the Lab's block beside the show, with a loop for the
       timer and a stand-in session. AP-77 (built 2026-12-22) has the deploy install it: the exporter runs as a user
       timer every 20 s (`agent-percent-devstate.timer`), its settings live in a drop-in of its unit that nobody prints,
-      and `systemctl --user disable --now agent-percent-devstate.timer` stops it for good (`infra/prod-server/README.md`).
+      and `systemctl --user disable --now agent-percent-devstate.timer` stops it for good, until a `deploy install` by
+      hand switches it on again (`infra/prod-server/README.md`).
       A real alarm, a real session and the CPU share over an hour on the installed timer remain AP-47's.
 - [ ] A stale unit comment, deferred by AP-82 (`runs/AP-82/04-plan-decision.md`, condition 4): since AP-82 the exporter
       writes `dev-state.json` into its markers folder, so in `infra/prod-server/agent-percent-devstate.service` the half
-      sentence "the file it writes and the monitor code it reads are found beside the script" is false for the file.
-      Changing a `.service` file restarts the show, so it waits for the next ticket whose deploy restarts the show
+      sentence "the file it writes and the monitor code it reads are found beside the script" is false for the file. A
+      second sentence of the same comment is stale too: it names two settings given in the drop-in, where the README and
+      the decision name three (the page's host name too) (`runs/AP-77/10-review.md` note 3,
+      `runs/AP-77/11-compliance.md` note 1). Changing a `.service` file restarts the show, so it waits for the next ticket whose deploy restarts the show
       anyway. In the same way `services/runner/test_show.py`'s `written()` stays a test-only caller of `publish` with an
       explicit folder (`publish`'s second parameter is the folder it writes into).
 

@@ -38,8 +38,8 @@ Each tool has `--help` and a `--self-test`.
   monitor, as a user timer every 20 s (`infra/prod-server/agent-percent-devstate.{service,timer}`, installed and
   switched on by the deploy since AP-77). It reads the development repository, the sessions' work folder and the page's
   host name from a drop-in of its unit that nobody prints; without it the page says the state is not known. To stop it
-  for good: `systemctl --user disable --now agent-percent-devstate.timer` (`infra/prod-server/README.md`, "The
-  development state"). A refused or failing `begin` or `end` never stops a stage.
+  for good: `systemctl --user disable --now agent-percent-devstate.timer`, until a `deploy install` by hand switches it
+  on again (`infra/prod-server/README.md`, "The development state"). A refused or failing `begin` or `end` never stops a stage.
   `tests/seen_to_fail_devstate_place.py` sees each broken version of AP-82 fail (run by hand, a few minutes; it needs
   the ref `base`).
 - `check_ci_tests.py`: CI accounts for every committed test file (AP-62). Every tracked `test_*.py` must be run by
