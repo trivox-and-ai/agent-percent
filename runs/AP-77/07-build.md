@@ -136,4 +136,11 @@ Pre-push run again, one file at a time at `nice -n 10`, beside a think run; all 
 
 | File | Load | Tests | Result |
 |---|---|---|---|
-
+| `infra/prod-server/test_readme_commands.py` | 3.02 | 8 | OK |
+| `tools/tests/test_devstate.py` | 3.02 | 92 | OK |
+| `tools/tests/test_board.py` | 3.40 | 42 | OK |
+| `tools/tests/test_check_private.py` | 4.36 | 159 | OK |
+| `infra/prod-server/test_cv_live.py` | 3.13 | 35 | OK |
+| `services/runner/test_show.py` | 3.21 | 352 | OK |
+| `infra/worker/test_pool.py` | 3.60 | 178 | OK |
+| `infra/prod-server/test_deploy.py` | 4.44 | 152 | OK |
