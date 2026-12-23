@@ -80,9 +80,9 @@ constant, an unknown name or another form is refused with one line, and then no 
 A job submitted with `--heavy` (it starts a container or builds an image) is started on no worker and not on the
 server unless the pool command that would start it was given `--heavy-slot held`, and only one heavy job runs at a time,
 wherever it runs. Without it the job waits with one line, `waiting for the heavy slot`, and `run --heavy` ends at once
-with 75. That is the rule of `docs/decisions/2026-12-16-one-heavy-build-light-beside.md` read as it stands; whether a
-job on a worker should hold the server's slot is the maintainer's question in
-`admin/requests/2026-12-22-worker-jobs-and-the-heavy-slot.md`, and until it is answered the pool does not assume it.
+with 75. That is the strategy "holding" of `docs/decisions/2026-12-23-worker-jobs-heavy-slot-per-case.md`: the maintainer
+decided that each plan decision chooses how a worker job relates to the server's slot, and until AP-85 lets a job carry
+its strategy the pool holds every heavy job to this one.
 A light job (one that starts no container and builds no image) holds no slot wherever it runs.
 
 ## When no worker answers
