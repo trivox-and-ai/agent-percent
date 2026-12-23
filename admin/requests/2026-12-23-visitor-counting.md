@@ -1,11 +1,11 @@
 ---
 title: May the public page count visits and clicks as AP-86 describes, and should it tell people apart?
-status: open
+status: answered
 kind: legal
 raised_by: the pm (AP-86, the maintainer's idea of 2026-12-23)
 blocks: AP-86
 created: 2026-12-23
-answered:
+answered: 2026-12-23
 ---
 
 ## What is needed
@@ -45,4 +45,11 @@ peak simultaneous viewers, never people.
 
 ## Answer
 
-(written in the admin dialogue; never by the agent that raised the request)
+"yes, deal with consent dialog" (the maintainer, admin session 2026-12-23). Read as:
+
+1. Yes: the default design stands for every visitor, with no identifier, counts only and the footer sentence.
+2. People are told apart only by option (b), a random identifier in the visitor's browser storage, set only after the
+   visitor agrees in a consent dialog. Declining, or not answering, means default counting with nothing stored in the
+   browser. The choice can be changed from the footer at any time, and withdrawing deletes the identifier.
+
+Recorded in `docs/decisions/2026-12-23-visitor-counting-with-consent.md`.
