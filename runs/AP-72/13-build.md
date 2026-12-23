@@ -79,3 +79,24 @@ changed, and round 3 searched every term of the decision across `board/`, `docs/
 "not even a word that remembers "no"". It also says "once the day closes (also after a crash or a restart)" instead of
 "once the day is folded" (compliance 16, note; compliance 14, note 1). The round 2 tester was stopped before it reported,
 because its commit was already known to need a change.
+
+## Round 4 (coordinator): what three rounds have in common
+
+Test 15, compliance 16 and test 19 each found a place that the visitor decision should have changed and did not:
+first the tickets, then one item of a ticket, then an older decision (`2026-12-15-cv-no-phone-no-images.md` item 5,
+"No analytics"), `STATUS.md` and the page's own guards in `services/runner/test_show.py`. What they share: the visitor
+decision changes a promise the page made in many places, and each round looked for the decision's words rather than for
+the old promise. The design of the search changes: round 4 searched for the promise itself (`analytics`, `tracker`,
+`cookie`, `localStorage`, `sessionStorage`, `sendBeacon`) across `docs/`, `services/`, `STATUS.md`, `README.md`,
+`CLAUDE.md` and the rules. That search finds the old decision, the CV spec decision (it only defers analytics to the
+private folder, which stays true), `test_show.py`, `seen_to_fail_page.py` and CLAUDE.md (the word "tracker" there means
+STATUS.md).
+
+- The new decision now says which part of item 5 it supersedes and which part stays: no cookie, no third party.
+- What cannot be met on a documents branch moves to the ticket it belongs to. AP-86 gets an item that changes the page's
+  guards in `test_show.py` to allow exactly the consented storage and events to this server, and still refuse a cookie,
+  any other address and storage before consent, each change seen to fail.
+- `STATUS.md` names the visitor counting, its decision and AP-86 to AP-88.
+
+Test 19's notes are left to AP-86's plan: AP-88 hides small counts that the report does not, and "different people" is
+defined per day only.
