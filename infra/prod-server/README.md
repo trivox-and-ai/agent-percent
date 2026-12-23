@@ -188,15 +188,16 @@ its first run comes after that is the timer's own business.
 ### Install, and the cutover to the deploy (AP-46 runs it on the live show)
 
 `deploy install` writes `~/deploy.env` (mode 600, never printed, created with its mode before any value is written),
-installs the units of the deploy, the page and its port's socket, the stand-in, the monitor and the board status (AP-61)
-from the checkout into `~/.config/systemd/user` (the checkout's path and the show's port filled in), reloads the
-manager when one changed and enables the timers of the deploy, the monitor and the board status; a second run changes
-nothing. The development state's units (`agent-percent-devstate.*`, AP-25) sit beside them but are not installed:
-`NOT_YET_INSTALLED` in `deploy` names AP-47 as the ticket that installs them, and a test requires every other unit file
-here to be installed. The exporter writes `dev-state.json` into its markers folder (the user's state folder,
-`agent-percent-dev`), and the page's `/dev-state` finds the same folder by the same rule (AP-82). No unit and no
-`~/show.env` sets `AGENT_PERCENT_DEV_STATE` live: `deploy install` writes only the keys of `SETTINGS_KEYS`, so both
-take the default. Run it again after any change to `~/show.env`. These are
+installs the units of the deploy, the page and its port's socket, the stand-in, the monitor, the board status (AP-61)
+and the development state's exporter (AP-77) from the checkout into `~/.config/systemd/user` (the checkout's path and
+the show's port filled in), reloads the manager when one changed and enables the timers of the deploy, the monitor, the
+board status and the development state; a second run changes nothing. A test requires every unit file here to be
+installed, except those `NOT_YET_INSTALLED` in `deploy` names with the open ticket that installs them (none now). The
+exporter writes `dev-state.json` into its markers folder (the user's state folder, `agent-percent-dev`), and the page's
+`/dev-state` finds the same folder by the same rule (AP-82). No live unit, no `~/show.env` and no drop-in sets
+`AGENT_PERCENT_DEV_STATE`: `deploy install` writes only the keys of `SETTINGS_KEYS`, so both take the default. Only a
+test render gives the page and the exporter the same test markers folder (AP-77). Run it again after any change to
+`~/show.env`. These are
 the steps of AP-23's setup script to take over. On this server, in this order:
 
     ~/show/agent-percent/infra/prod-server/show-checkout          # the show's checkout at AP-24's merge; the show restarts and starts its page itself, since no page unit is installed yet
@@ -213,9 +214,30 @@ Test names (AP-24's build, `test_deploy_live.py`): a clone marked `test`, its ow
 `DEPLOY_ENV`, `AGENT_PERCENT_UNITS`, `AGENT_PERCENT_DEPLOY_STATE`, `AGENT_PERCENT_MONITOR_STATE` and
 `AGENT_PERCENT_MONITOR_HOME` (a home of its own for the monitor's unit, so that it sends no push) and
 `AGENT_PERCENT_BOARD_STATE` (the board status's own folder, written into every unit) in the environment of
-`deploy install`.
-To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer agent-percent-board-status.timer`,
+`deploy install`. A test install gives the exporter's unit and the page's unit, and no other, the same `AGENT_PERCENT_DEV_STATE`, a
+markers folder `dev` in the test's deploy state folder, so that a test copy never takes the live exporter's lock nor
+reads the live markers, and the test page serves the test exporter's file; a live install names none.
+To remove it: `systemctl --user disable --now agent-percent-deploy.timer agent-percent-monitor.timer agent-percent-board-status.timer agent-percent-devstate.timer`,
 then remove the unit files and reload.
+
+### The development state (AP-25, AP-77)
+
+`agent-percent-devstate.timer` runs `tools/devstate.py export` from the show's checkout every 20 s, a short job
+(`TimeoutStartSec=15`, `Nice=10`, idle I/O) that writes `dev-state.json` into its markers folder, which the page serves at `/dev-state`.
+Nothing the exporter writes lies under the show's results folder. The deploy installs both units and switches the timer on once, at the poll after the poll that took the
+merge of AP-77; that merge restarts nothing (its paths are all of group `nothing`, a test holds them to it).
+
+- **Its settings** live in a drop-in of `agent-percent-devstate.service` that the coordinator writes by hand, mode 600:
+  the development repository, the folder the development sessions work in, and the page's public host name. They are
+  never committed, and nobody prints the drop-in (no `systemctl --user cat`, no `show -p Environment`, no `cat`); check
+  it only by its mode and by `/dev-state` showing a known state. Without it the page says that the state of development
+  is not known. The deploy never writes or reads drop-ins.
+- **To stop it for good:** `systemctl --user disable --now agent-percent-devstate.timer`. `units.json` keeps it off at
+  every later poll, also when a merge changes its files. The timer is not one the deploy leaves to `deploy install`
+  alone, so if `units.json` is lost the next poll switches it on once more, with a record: disable it again then. A stop
+  that holds without that note is a merge that takes the timer out of `TIMERS` (or into `BY_HAND`) in `deploy`.
+  **`deploy install` undoes the stop:** run by hand, for example after a change to `~/show.env`, it switches every
+  timer of the deploy on again, this one included (also a `BY_HAND` one). After it, disable the timer once more.
 
 ### The board status (AP-61)
 

@@ -35,7 +35,7 @@ PORT = 8124
 HOST = "ap24-test.invalid"
 UNITS = Path.home() / ".config" / "systemd" / "user"
 ROLES = ("show.service", "page.socket", "page.service", "updating.service", "deploy.service", "deploy.timer", "monitor.service",
-         "monitor.timer", "fixture.service", "oneshot.service")
+         "monitor.timer", "fixture.service", "oneshot.service", "devstate.service", "devstate.timer")
 JPEG = b"\xff\xd8\xff\xe0" + bytes(64) + b"\xff\xd9"
 FAILURES = []
 
@@ -310,6 +310,35 @@ class Suite:
             time.sleep(5)
         check("the test monitor's timer wrote a reading", readings.exists())
 
+    def exporter_runs(self):
+        """AP-77: the test copy of the development-state exporter, installed and switched on by `deploy install`, runs
+        once by its timer with its own markers folder, and its timer stays on: it writes `dev-state.json` beside its
+        markers, never into the test results, so the deploys below compare those with it running (AP-82). Prints only
+        fixed words and systemd's own fields."""
+        say("## 3b. The test copy of the development-state exporter runs once by its timer, with result success")
+        unit = f"{P}-devstate.service"
+        fields = "--property=Result,ExecMainStatus,ExecMainExitTimestampMonotonic,NRestarts"
+        deadline = time.monotonic() + 90
+        while True:
+            shown = dict(line.split("=", 1) for line in systemctl("show", unit, fields).stdout.splitlines() if "=" in line)
+            if shown.get("ExecMainExitTimestampMonotonic", "0") not in ("", "0") or time.monotonic() > deadline:
+                break
+            time.sleep(1)
+        shown = dict(line.split("=", 1) for line in systemctl("show", unit, fields).stdout.splitlines() if "=" in line)
+        say("exporter: " + " ".join(f"{k}={shown.get(k, '?')}" for k in ("Result", "ExecMainStatus", "NRestarts")))
+        check("the test exporter ran by its timer", shown.get("ExecMainExitTimestampMonotonic", "0") not in ("", "0"))
+        check("the test exporter's run ended with result success",
+              shown.get("Result") == "success" and shown.get("ExecMainStatus") == "0" and shown.get("NRestarts") == "0")
+        check("the test exporter used its own markers folder", (self.state / "dev" / "export.lock").is_file())
+        check("the test exporter wrote its file beside its own markers", (self.state / "dev" / "dev-state.json").is_file())
+        self.exporter_on("3b")
+
+    def exporter_on(self, step):
+        """The test exporter's timer is on, and nothing of the exporter is under the test checkout's results."""
+        check(f"{step}: the test exporter's timer is on", systemctl("is-active", f"{P}-devstate.timer").stdout.strip() == "active")
+        check(f"{step}: the test exporter wrote nothing into the test checkout's results",
+              not [name for name in os.listdir(self.results) if "dev-state" in name])
+
     def deploy_unit(self, why, every=0.05):
         """Starts the test deploy's unit and polls the page beside it at `every` and at 1 s."""
         fast, slow = Poller(every), Poller(1.0)
@@ -344,12 +373,18 @@ class Suite:
               systemctl("is-active", f"{P}-page").stdout.strip() == "active"
               and systemctl("is-active", f"{P}-page.socket").stdout.strip() == "active")
         check("all four health parts passed", all(v == "pass" for v in record["health"].values()), record["health"])
+        check("the show deploy's results check is ok", record.get("checks", {}).get("results_check") == "ok",
+              record.get("checks", {}).get("results_check"))
+        self.exporter_on("5")
 
     def page_deploy(self):
         say("## 6. A change of the page alone: the page restarts through its unit and outlives the deploy (04 cond. 2)")
         target = self.commit("Merge pull request #2 from t24/agent/AP-24-page", {"services/web/live/t24-note.txt": "a note\n"})
         fast, record = self.deploy_unit("page")
         check("deployed as a page change", record["result"] == "deployed" and record["group"] == "page")
+        check("the page deploy's results check is ok", record.get("checks", {}).get("results_check") == "ok",
+              record.get("checks", {}).get("results_check"))
+        self.exporter_on("6")
         check("no failed sample at the page's restart", fast.longest_gap() == 0, fast.longest_gap())
         time.sleep(3)
         status, marker = answer()
@@ -493,9 +528,10 @@ class Suite:
 
     def clean(self):
         say("## 13. Everything removed; the leftovers counted")
-        for timer in ("deploy.timer", "monitor.timer"):
+        for timer in ("deploy.timer", "monitor.timer", "devstate.timer"):
             systemctl("disable", "--now", f"{P}-{timer}", timeout=120)
-        for role in ("deploy.service", "monitor.service", "updating.service", "page.service", "page.socket", "show.service", "fixture.service"):
+        for role in ("deploy.service", "monitor.service", "updating.service", "page.service", "page.socket", "show.service", "fixture.service",
+                     "devstate.service"):
             systemctl("stop", f"{P}-{role}", timeout=300)
         for role in ROLES:
             (UNITS / f"{P}-{role}").unlink(missing_ok=True)
@@ -538,6 +574,7 @@ def main(argv):
         suite.prepare()
         suite.cutover()
         suite.install()
+        suite.exporter_runs()
         suite.monitor_runs()
         suite.show_deploy()
         suite.page_deploy()
