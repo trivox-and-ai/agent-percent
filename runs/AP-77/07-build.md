@@ -5,7 +5,7 @@ role: developer
 result: done
 commit: 03b565bdc600e7ec54df94b331d8bcbef12ced97
 model: opus
-tokens_out: total 86959 (the continuing builder; the interrupted one is not counted)
+tokens_out: total 99252 (the continuing builder; the interrupted one is not counted)
 started: 2026-12-22
 ended: 2026-12-23
 ---
@@ -116,3 +116,9 @@ a test failure.
   code commit, filled in as checks finish, would lose less.
 - A merge resolution can break a documentation test of another ticket (here AP-82's sentence rule); the full search for
   tests by base name caught it, the plan's own list would not have.
+
+## After the build (coordinator)
+
+Main merged in before the push (883d0c3): it brings process text, records and board files only, none of them a file this
+ticket changes, so the builder's pre-push run stands. `test_deploy_live.py` (H1) and the live install (H0) need the heavy
+slot and are given to the tester between two think runs.
